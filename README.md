@@ -91,9 +91,10 @@ at all, the mod runs with the defaults. The mod never overwrites your file.
 
 With an incompatible mod installed (table above) the conflicting parts are not enabled even if the config says `true`.
 
-**Pool size on hosted servers.** Java sees the CPU threads of the host machine, not of your plan: on a 6 vCPU plan it
-may see 8, and the default pool will be 6. If `/threads` shows a pool larger than your vCPU count minus two, set it
-yourself: `"poolThreads": 4` for 6 vCPU, `6` for 8 vCPU, `3` for 4–5 vCPU.
+**Pool size on hosted servers.** The default pool is three quarters of the CPU threads Java sees. Usually Java sees
+what your plan gives, but on some hosts it sees all threads of the machine, and the pool comes out too large. If
+`/threads` shows a pool larger than three quarters of your plan's vCPU count, set it yourself: `"poolThreads": 3` for
+4–5 vCPU, `4` for 6 vCPU, `6` for 8 vCPU.
 
 ## What to watch and what to switch off
 
