@@ -25,7 +25,7 @@ Log messages and the `/threads` status output are in Russian.
 | Loader | Fabric Loader 0.19.3 or newer, Java 25 or newer |
 | Required | Fabric API 0.154.2 or newer |
 | Recommended | VMP (Very Many Players): without it the tracker phase is not enabled. Tested together with Lithium, C2ME, ServerCore, Carpet, ScalableLux |
-| Hardware | 4 vCPU or more; on 2 vCPU there is almost no gain. Memory — the same as without the mod |
+| Hardware | Gains start at 3 CPU threads, 4 or more is better; no gain on 2. Needs more memory than without the mod: with 85 players a 10 GB heap already causes long GC pauses, 12 GB or more is better |
 
 The more cores and the more spread out the players, the bigger the gain: with 90 bots scattered over the world the
 mod keeps 20 TPS where a single thread no longer does. When all players stand in one place there is little to
