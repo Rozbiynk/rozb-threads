@@ -1,0 +1,38 @@
+accessWidener	v2	official
+# Этап 1 (фаза трекера): типы трекера сущностей нужны в сигнатурах миксинов и логики (у VMP — тот же виденер)
+accessible	class	net/minecraft/server/level/ChunkMap$TrackedEntity
+accessible	class	net/minecraft/server/level/ChunkMap$DistanceManager
+# Этап 2.2, соседские обновления на поток (AreaNeighborUpdaterMixin, AreaNeighborUpdaterAccess): тип нужен в сигнатуре addAndRun
+accessible	class	net/minecraft/world/level/redstone/CollectingNeighborUpdater$NeighborUpdates
+# Этап 2.2: трекер расстояний до деревни — тип нужен в сигнатуре обёртки вызова runAllUpdates
+accessible	class	net/minecraft/world/entity/ai/village/poi/PoiManager$DistanceTracker
+# Этап 2.2, тик чанков по областям: своё состояние спавна на область и вызов тика чанка спавна из потока области
+accessible	class	net/minecraft/world/level/LocalMobCapCalculator$MobCounts
+accessible	method	net/minecraft/world/level/LocalMobCapCalculator$MobCounts	<init>	()V
+accessible	field	net/minecraft/world/level/LocalMobCapCalculator	playerMobCounts	Ljava/util/Map;
+accessible	method	net/minecraft/world/level/NaturalSpawner$SpawnState	<init>	(ILit/unimi/dsi/fastutil/objects/Object2IntOpenHashMap;Lnet/minecraft/world/level/PotentialCalculator;Lnet/minecraft/world/level/LocalMobCapCalculator;)V
+accessible	field	net/minecraft/world/level/NaturalSpawner$SpawnState	spawnPotential	Lnet/minecraft/world/level/PotentialCalculator;
+accessible	field	net/minecraft/world/level/NaturalSpawner$SpawnState	localMobCapCalculator	Lnet/minecraft/world/level/LocalMobCapCalculator;
+accessible	method	net/minecraft/server/level/ServerChunkCache	tickSpawningChunk	(Lnet/minecraft/world/level/chunk/LevelChunk;Ljava/util/List;Lnet/minecraft/world/level/NaturalSpawner$SpawnState;)V
+# Этап 2.2, проверка инвариантов фазы областей в strict (AreaInvariants): реестр и секции сущностей, список тика,
+# трекер, отложенные тики, POI — только чтение главным потоком после барьера
+accessible	field	net/minecraft/server/level/ServerLevel	entityTickList	Lnet/minecraft/world/level/entity/EntityTickList;
+accessible	field	net/minecraft/server/level/ServerLevel	entityManager	Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;
+accessible	field	net/minecraft/world/level/entity/EntityTickList	active	Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
+accessible	field	net/minecraft/world/level/entity/PersistentEntitySectionManager	knownUuids	Ljava/util/Set;
+accessible	field	net/minecraft/world/level/entity/PersistentEntitySectionManager	visibleEntityStorage	Lnet/minecraft/world/level/entity/EntityLookup;
+accessible	field	net/minecraft/world/level/entity/PersistentEntitySectionManager	sectionStorage	Lnet/minecraft/world/level/entity/EntitySectionStorage;
+accessible	class	net/minecraft/world/level/entity/PersistentEntitySectionManager$Callback
+accessible	field	net/minecraft/world/level/entity/PersistentEntitySectionManager$Callback	currentSectionKey	J
+accessible	field	net/minecraft/world/level/entity/PersistentEntitySectionManager$Callback	currentSection	Lnet/minecraft/world/level/entity/EntitySection;
+accessible	field	net/minecraft/world/level/entity/EntityLookup	byId	Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
+accessible	field	net/minecraft/world/level/entity/EntityLookup	byUuid	Ljava/util/Map;
+accessible	field	net/minecraft/world/level/entity/EntitySectionStorage	sections	Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;
+accessible	field	net/minecraft/world/level/entity/EntitySection	storage	Lnet/minecraft/util/ClassInstanceMultiMap;
+accessible	field	net/minecraft/world/entity/Entity	levelCallback	Lnet/minecraft/world/level/entity/EntityInLevelCallback;
+accessible	field	net/minecraft/server/level/ChunkMap	entityMap	Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
+accessible	field	net/minecraft/server/level/ChunkMap$TrackedEntity	entity	Lnet/minecraft/world/entity/Entity;
+accessible	field	net/minecraft/world/ticks/LevelTicks	allContainers	Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;
+accessible	field	net/minecraft/world/ticks/LevelTicks	nextTickForContainer	Lit/unimi/dsi/fastutil/longs/Long2LongMap;
+accessible	field	net/minecraft/world/level/chunk/storage/SectionStorage	storage	Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;
+accessible	field	net/minecraft/world/entity/ai/village/poi/PoiSection	records	Lit/unimi/dsi/fastutil/shorts/Short2ObjectMap;

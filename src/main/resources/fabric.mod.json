@@ -1,0 +1,29 @@
+{
+	"schemaVersion": 1,
+	"id": "rozb_threads",
+	"version": "${version}",
+	"name": "Rozb Threads",
+	"description": "Parallel world tick by areas of 8×8 chunks: entities, spawning and random ticks on several cores, a parallel entity tracker phase on top of VMP, spawn state and Axiom permission caches. Settings — config/rozb_threads/config.json, status — /threads.",
+	"authors": ["Rozbiynik__"],
+	"license": "GPL-3.0-or-later",
+	"icon": "assets/rozb_threads/icon.png",
+	"environment": "server",
+	"entrypoints": {
+		"main": ["pw.rozb.mc.threads.RozbThreads"],
+		"rozb:status": ["pw.rozb.mc.threads.ThreadsStatusSupplier"],
+		"mixinsquared": ["pw.rozb.mc.threads.area.AreaCanceller"]
+	},
+	"mixins": ["rozb_threads.mixins.json"],
+	"accessWidener": "rozb_threads.accesswidener",
+	"custom": {
+		"lithium:options": {
+			"mixin.alloc.chunk_random": false
+		}
+	},
+	"depends": {
+		"fabricloader": ">=0.19.3",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": ">=0.154.2"
+	}
+}

@@ -1,0 +1,419 @@
+package pw.rozb.mc.threads;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.Permissions;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.dryrun.DryRun;
+import pw.rozb.mc.threads.dryrun.DryRunGate;
+import pw.rozb.mc.threads.dryrun.DryRunMc;
+import pw.rozb.mc.threads.dryrun.DryRunPoint;
+import pw.rozb.mc.threads.dryrun.DryRunRecorder;
+import pw.rozb.mc.threads.dryrun.DryRunReport;
+import pw.rozb.mc.threads.dryrun.DryRunSession;
+import pw.rozb.mc.threads.tracker.TrackerDump;
+import pw.rozb.mc.threads.tracker.TrackerRuntime;
+import pw.rozb.mc.threads.area.AreaEntities;
+import pw.rozb.mc.threads.area.AreaGate;
+import pw.rozb.mc.threads.area.AreaProbe;
+import pw.rozb.mc.threads.area.AreaRuntime;
+import pw.rozb.mc.threads.save.SpreadSave;
+import pw.rozb.mc.threads.debugreport.DebugReporter;
+import pw.rozb.mc.threads.debugreport.DebugStatic;
+import pw.rozb.mc.threads.vmpfix.VmpFixes;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * rozb-threads — параллельный тик мира по областям. Этап 0: конфиг, сводка
+ * состояния, {@code /threads}, кэш {@code createState} (выключатель {@code stages.cheap.createStateCache}) и
+ * кэш прав Axiom ({@code stages.cheap.axiomPermCache}); фоновый поток раз в секунду обновляет снимок сводки и
+ * чистит кэш прав от устаревшего. Этап 1 — параллельная фаза трекера сущностей поверх VMP (выключатель
+ * {@code stages.tracker}, режим {@code trackerMode}, пакет {@code tracker}): только он создаёт потоки тика — свой пул
+ * {@code rozb-threads-tracker-N} при включённом этапе.
+ */
+public final class RozbThreads implements ModInitializer {
+	public static final String MOD_ID = "rozb_threads";
+	public static final Logger LOG = LoggerFactory.getLogger("rozb-threads");
+	/** Сколько тиков сервера ждать первого вызова обработчика кэша createState, прежде чем счесть миксин не применившимся. */
+	private static final int MIXIN_CHECK_TICKS = 100;
+
+	private static ScheduledExecutorService refresher;
+
+	@Override
+	public void onInitialize() {
+		Path file = FabricLoader.getInstance().getConfigDir().resolve("rozb_threads").resolve("config.json");
+		ThreadsConfig.Result r = ThreadsConfig.load(file);
+		for (String w : r.warnings()) LOG.warn("Конфиг {}: {}", file.getFileName(), w);
+		// несовместимые моды (Fabrolia, fabric-per-player-spawns): конфликтующее не включается, сервер стартует; этап 2 —
+		// отдельно, в AreaAsyncGuard при загрузке миксинов
+		ThreadsConflicts.Result conflicts = ThreadsConflicts.apply(r.config(), FabricLoader.getInstance()::isModLoaded);
+		for (String n : conflicts.notes()) LOG.warn("Несовместимый мод: {}", n);
+		ThreadsConflicts.remember(conflicts.notes());
+		ThreadsConfig c = conflicts.config();
+
+		String version = FabricLoader.getInstance().getModContainer(MOD_ID)
+			.map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
+		ThreadsState.publish(ThreadsStatus.initial(version, c, r.warnings().size(), System.currentTimeMillis()));
+		ThreadsState.createState().configure(c.stages().cheap().createStateCache(), c.createStateCachePeriodTicks());
+		ThreadsState.axiomPerm().configure(c.stages().cheap().axiomPermCache());
+		TrackerRuntime.configure(c);
+		// этап 1: проверки VMP и миксинов, пул — к запуску сервера; пул гасится при остановке
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> TrackerRuntime.onServerStarted());
+		ServerLifecycleEvents.SERVER_STOPPING.register(s -> TrackerRuntime.onServerStopping());
+
+		refresher = Executors.newSingleThreadScheduledExecutor(run -> {
+			Thread t = new Thread(run, "rozb-threads-status");
+			t.setDaemon(true);
+			return t;
+		});
+		refresher.scheduleWithFixedDelay(RozbThreads::refreshSafely, 1, 1, TimeUnit.SECONDS);
+		ServerLifecycleEvents.SERVER_STOPPED.register(s -> refresher.shutdownNow());
+		// обработчик кэша createState зовётся из tickChunks каждого мира на каждом тике (кроме /tick freeze): за первые
+		// тики его не было — миксин пропущен (ошибка применения при необязательном конфиге миксинов или чужая правка)
+		ServerTickEvents.END_SERVER_TICK.register(s -> {
+			if (s.getTickCount() != MIXIN_CHECK_TICKS) return;
+			CreateStateStats cs = ThreadsState.createState();
+			if (cs.mark() != CreateStateStats.Mark.PENDING) return;
+			cs.mark(CreateStateStats.Mark.NOT_APPLIED);
+			LOG.warn("Кэш createState: миксин не применился — за {} тиков ServerChunkCache.tickChunks ни разу не вызвал "
+				+ "его обработчик (Mixin пропустил его с ошибкой выше в логе или сервер заморожен /tick freeze); "
+				+ "кэш выключен, спавн ванильный", MIXIN_CHECK_TICKS);
+		});
+
+		registerAxiomPerms();
+		registerDebugReport(c, version);
+		registerVmpFixes(c);
+		registerSpreadSave(c);
+		pw.rozb.mc.threads.area.AreaHandlers.checkMarked(c.markedMods());
+		AreaRuntime.configure(c.areaSizeChunks(), c.effectivePoolThreads());
+		// при Async этап 2 не включается (AreaGate.blocked) — кэш чанков потоков с ним
+		boolean chunkCache = c.areaChunkCache() && AreaGate.blocked() == null;
+		AreaRuntime.chunkCache(chunkCache);
+		if (chunkCache && c.stages().entities()) {
+			LOG.warn("Кэш чанков потоков областей включён (areaChunkCache, опытный): кэш 32×32 и чтение на входе Level.getChunk");
+		}
+		pw.rozb.mc.threads.area.AreaViolations.strict(c.violationMode() == ThreadsConfig.ViolationMode.STRICT);
+		// инварианты фазы областей на барьере — только strict (стенд); в soft не стоят ничего
+		pw.rozb.mc.threads.area.AreaInvariants.strict(c.violationMode() == ThreadsConfig.ViolationMode.STRICT);
+		String shake = AreaRuntime.shakeLine();
+		if (shake != null && c.stages().entities()) LOG.warn("Фаза областей, отладка стенда: {}", shake);
+		if (AreaGate.probe()) AreaProbe.register(c.areaSizeChunks(), c.effectivePoolThreads());
+		if (c.stages().entities() && AreaGate.blocked() == null) {
+			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}",
+				c.areaSizeChunks(), AreaRuntime.poolThreads());
+			AreaEntities.configure(c.mainThreadEntities());
+			// follow_range и SpawnRange из NBT, команд и модов — не дальше замка 3×3
+			pw.rozb.mc.threads.area.AreaRanges.configure(c.areaSizeChunks());
+			// проверка потока: отменённые миксины C2ME не должны оказаться в классах (иначе исключение на первом спавне)
+			ServerLifecycleEvents.SERVER_STARTING.register(s -> {
+				// команды-счётчики Carpet: пока активны, фаза областей идёт в один поток
+				pw.rozb.mc.threads.area.AreaCarpet.register();
+				java.util.List<String> problems = pw.rozb.mc.threads.area.AreaStartupCheck.problems(
+					net.minecraft.server.level.ChunkMap.class, net.minecraft.world.level.Level.class,
+					net.minecraft.server.ServerScoreboard.class, net.minecraft.world.level.redstone.CollectingNeighborUpdater.class,
+					areaAccessors());
+				if (problems.isEmpty()) return;
+				AreaGate.block(String.join("; ", problems));
+				pw.rozb.mc.threads.area.AreaRanges.off();
+				LOG.error("Этап 2.2 не включён: {}. Сущности тикаются как без этапа", AreaGate.blocked());
+			});
+			ServerLifecycleEvents.SERVER_STOPPED.register(s -> AreaRuntime.close());
+		}
+
+		DryRunMc.configure(c.mainThreadEntities());
+		CommandRegistrationCallback.EVENT.register((d, registry, env) -> d.register(Commands.literal("threads")
+			.requires(src -> src.permissions().hasPermission(Permissions.COMMANDS_ADMIN))
+			.executes(ctx -> {
+				ThreadsStatus s = ThreadsState.status();
+				String dry = DryRunReport.status(DryRun.last()).get(0);
+				ctx.getSource().sendSuccess(() -> Component.literal(ThreadsReport.text(s) + "\n" + dry), false);
+				return 1;
+			})
+			.then(dryRunCommand(version))
+			.then(trackerCommand())));
+
+		LOG.info("rozb-threads {} загружен, конфиг {}; кэш createState {}{}; кэш прав Axiom {}; фаза трекера {}", version,
+			file.getFileName(), c.stages().cheap().createStateCache() ? "включён, период " : "выключен",
+			c.stages().cheap().createStateCache() ? c.createStateCachePeriodTicks() + " тиков" : "",
+			c.stages().cheap().axiomPermCache() ? "включён, срок " + AxiomPermStats.TTL_MILLIS + " мс" : "выключен",
+			c.stages().tracker() ? "включена в конфиге, режим " + c.trackerMode().id() + " (проверка VMP — при старте сервера)"
+				: "выключена");
+	}
+
+	/**
+	 * Кэш прав Axiom: отметка «Axiom не найден» или «не применился» к запуску сервера, подписка на LuckPerms (если он
+	 * есть и кэш включён) и сброс игрока при входе, выходе и смене мира — Axiom в эти моменты сам забывает свой кэш на
+	 * тик, а LuckPerms может считать права по миру.
+	 */
+	/**
+	 * Интерфейсы этапа 2.2, которые миксины навешивают на классы игры: аксессоры с методами экземпляра и состояние
+	 * тихони. Проверяются при старте ({@code AreaStartupCheck}): аксессор, который отвалился молча, дал бы
+	 * {@code ClassCastException} в потоке области.
+	 */
+	private static List<pw.rozb.mc.threads.area.AreaStartupCheck.Accessor> areaAccessors() {
+		String mc = "net.minecraft.";
+		return List.of(
+			accessor(mc + "world.level.Level", pw.rozb.mc.threads.mixin.area.AreaLevelNeighborUpdaterAccess.class),
+			accessor(mc + "world.level.redstone.CollectingNeighborUpdater", pw.rozb.mc.threads.mixin.area.AreaNeighborUpdaterAccess.class),
+			accessor(mc + "world.entity.item.PrimedTnt", pw.rozb.mc.threads.mixin.area.AreaPrimedTntAccess.class),
+			accessor(mc + "world.entity.animal.bee.Bee", pw.rozb.mc.threads.mixin.area.AreaBeeAccess.class),
+			accessor(mc + "server.level.DistanceManager", pw.rozb.mc.threads.mixin.area.AreaDistanceManagerAccess.class),
+			accessor(mc + "server.level.SimulationChunkTracker", pw.rozb.mc.threads.mixin.area.AreaSimulationTrackerAccess.class),
+			accessor(mc + "world.level.LocalMobCapCalculator", pw.rozb.mc.threads.mixin.area.AreaLocalMobCapAccess.class),
+			accessor(mc + "world.level.LocalMobCapCalculator$MobCounts", pw.rozb.mc.threads.mixin.area.AreaMobCountsAccess.class),
+			accessor(mc + "world.entity.ai.navigation.PathNavigation", pw.rozb.mc.threads.mixin.area.AreaPathNavigationAccess.class),
+			accessor(mc + "world.entity.monster.Phantom", pw.rozb.mc.threads.mixin.area.AreaPhantomAccess.class),
+			accessor(mc + "server.MinecraftServer", pw.rozb.mc.threads.mixin.area.AreaServerStorageAccess.class),
+			accessor(mc + "world.entity.animal.allay.Allay", pw.rozb.mc.threads.area.AllayNoteblock.class),
+			accessor(mc + "world.entity.Entity", pw.rozb.mc.threads.area.AreaMovedEntity.class),
+			accessor(mc + "world.entity.Entity$Movement", pw.rozb.mc.threads.mixin.area.AreaEntityMovementAccess.class),
+			accessor(mc + "world.entity.Mob", pw.rozb.mc.threads.mixin.area.AreaMobGoalsAccess.class),
+			accessor(mc + "world.entity.ai.behavior.GateBehavior", pw.rozb.mc.threads.mixin.area.AreaGateBehaviorAccess.class),
+			accessor(mc + "world.entity.ai.Brain", pw.rozb.mc.threads.mixin.area.AreaBrainBehaviorsAccess.class),
+			accessor(mc + "world.entity.ambient.Bat", pw.rozb.mc.threads.mixin.area.AreaBatAccess.class));
+	}
+
+	private static pw.rozb.mc.threads.area.AreaStartupCheck.Accessor accessor(String target, Class<?> iface) {
+		return new pw.rozb.mc.threads.area.AreaStartupCheck.Accessor(target, iface);
+	}
+
+	private static void registerAxiomPerms() {
+		AxiomPermStats ax = ThreadsState.axiomPerm();
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+			if (!FabricLoader.getInstance().isModLoaded("axiom")) {
+				ax.mark(AxiomPermStats.Mark.ABSENT);
+				LOG.info("Кэш прав Axiom: Axiom не найден — правки нет");
+				return;
+			}
+			if (ax.mark() == AxiomPermStats.Mark.PENDING) {
+				// класс Axiom ещё не загружен (обычно его грузит сам Axiom при старте) — загрузить, тогда Mixin его правит
+				try {
+					Class.forName("com.moulberry.axiom.AxiomServer");
+				} catch (ClassNotFoundException | LinkageError e) {
+					LOG.warn("Кэш прав Axiom: класс AxiomServer не загрузился ({})", e.toString());
+				}
+				ax.markIfPending(AxiomPermStats.Mark.NOT_APPLIED);
+			}
+			if (ax.mark() != AxiomPermStats.Mark.APPLIED) {
+				LOG.warn("Кэш прав Axiom: миксин не применился (ошибка выше в логе или другая версия Axiom); права "
+					+ "проверяются как без мода");
+				return;
+			}
+			if (!ax.configuredOn()) {
+				LOG.info("Кэш прав Axiom: миксин применился, кэш выключен (выключатель в конфиге) — только замер времени");
+				return;
+			}
+			if (FabricLoader.getInstance().isModLoaded("luckperms")) {
+				try {
+					LuckPermsHook.subscribe();
+					ax.luckPerms(true);
+				} catch (RuntimeException | LinkageError e) {
+					LOG.warn("Кэш прав Axiom: не удалось подписаться на события LuckPerms ({}), сброс только по сроку",
+						e.toString());
+				}
+			}
+			LOG.info("Кэш прав Axiom: миксин применился, кэш включён, срок {} мс, сброс по LuckPerms {}",
+				AxiomPermStats.TTL_MILLIS, ax.luckPerms() ? "есть" : "нет (LuckPerms не найден)");
+		});
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> AxiomPerms.invalidate(handler.player.getUUID()));
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> AxiomPerms.forget(handler.player.getUUID()));
+		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((p, from, to) -> AxiomPerms.invalidate(p.getUUID()));
+	}
+
+	/**
+	 * Отладочный режим с отправкой на сервер разработчика ({@code debugReport}): выключен —
+	 * ни потока, ни обработчиков, ни сети. Включён — статическая часть (версии, моды, конфиг, железо, флаги JVM), часы
+	 * тика, brand и MOTD сервера при запуске и раз в промежуток сводки, финальная пачка при остановке.
+	 */
+	private static void registerDebugReport(ThreadsConfig c, String version) {
+		ThreadsConfig.DebugReport cfg = c.debugReport();
+		if (!cfg.enabled()) return;
+		FabricLoader fl = FabricLoader.getInstance();
+		java.util.function.Function<String, String> ver = id -> fl.getModContainer(id)
+			.map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("");
+		List<DebugStatic.Mod> mods = new ArrayList<>();
+		for (net.fabricmc.loader.api.ModContainer m : fl.getAllMods()) {
+			// только моды верхнего уровня: вложенные jar (модули Fabric API и библиотеки) — шум
+			if (m.getContainingMod().isPresent()) continue;
+			mods.add(new DebugStatic.Mod(m.getMetadata().getId(), m.getMetadata().getVersion().getFriendlyString()));
+		}
+		mods.sort(java.util.Comparator.comparing(DebugStatic.Mod::id));
+		DebugStatic.Base base = DebugStatic.base(version, ver.apply("minecraft"), ver.apply("fabricloader"),
+			ver.apply("fabric-api"), mods, c.toJson());
+		DebugReporter.start(cfg, c.violationMode().id(), base, version, LOG);
+		ServerTickEvents.START_SERVER_TICK.register(s -> DebugReporter.tickStart());
+		ServerTickEvents.END_SERVER_TICK.register(s -> {
+			if (DebugReporter.tickEnd()) DebugReporter.serverInfo(s.getServerModName(), s.getMotd());
+		});
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+			DebugReporter.entityNames(t -> t instanceof net.minecraft.world.entity.EntityType<?> type
+				? net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString() : String.valueOf(t));
+			DebugReporter.serverInfo(s.getServerModName(), s.getMotd());
+		});
+		ServerLifecycleEvents.SERVER_STOPPED.register(s -> DebugReporter.stop());
+		LOG.warn("Отладочный режим включён (debugReport): сервер «{}», пачка раз в {} с на {}; что отправляется — "
+			+ "README, раздел debugReport{}", cfg.serverName(), cfg.periodSeconds(), cfg.endpoint(),
+			cfg.includeProfile() ? "; includeProfile зарезервирован — профиль spark не отправляется" : "");
+	}
+
+	/**
+	 * Исправления VMP ({@code fixes.*}): к запуску сервера загрузчик миксинов уже прошёл {@code ChunkMap} — отметка не
+	 * поставлена, значит обработчик не встал (миксин пропущен с ошибкой выше в логе); одна строка в лог о состоянии.
+	 */
+	private static void registerVmpFixes(ThreadsConfig c) {
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+			if (c.fixes().vmpFarSync()) {
+				// NearbyEntityTracking грузится вместе с ChunkMap первого мира — к запуску сервера отметка уже стоит
+				if (VmpFixes.farSyncMark() == VmpFixes.Mark.PENDING) VmpFixes.farSyncApplied(false);
+				VmpFixes.Mark f = VmpFixes.farSyncMark();
+				if (f == VmpFixes.Mark.APPLIED) {
+					LOG.info("Исправление vmpFarSync: включено — сущности вне зоны симуляции со зрителями досылают "
+						+ "позицию");
+				} else {
+					LOG.warn("Исправление vmpFarSync: включено в конфиге, но {}", f.ru());
+				}
+			}
+			if (!c.fixes().vmpGhostViewers()) return;
+			if (VmpFixes.ghostViewersMark() == VmpFixes.Mark.PENDING) VmpFixes.ghostViewersApplied(false);
+			VmpFixes.Mark m = VmpFixes.ghostViewersMark();
+			if (m == VmpFixes.Mark.APPLIED) {
+				LOG.info("Исправление vmpGhostViewers: включено, миксин применился — уходящий игрок снимается со всех трекеров");
+			} else {
+				LOG.warn("Исправление vmpGhostViewers: включено в конфиге, но {}", m.ru());
+			}
+		});
+	}
+
+	/**
+	 * Автосохранение со сроком ({@code autosave.spread}): порции прохода — в конце каждого тика сервера; к
+	 * запуску сервера — проверка, что оба миксина встали (иначе сохранение просто остаётся ванильным).
+	 */
+	private static void registerSpreadSave(ThreadsConfig c) {
+		SpreadSave.configure(c.autosave());
+		if (!c.autosave().spread()) return;
+		ServerTickEvents.END_SERVER_TICK.register(SpreadSave::tick);
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+			boolean chunkMap = SpreadSave.Host.class.isAssignableFrom(net.minecraft.server.level.ChunkMap.class);
+			boolean server = SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
+			if (chunkMap && server) {
+				LOG.info("Автосохранение со сроком: включено — изменённые чанки пишутся за {} с после планового автосохранения; "
+					+ "сущности, POI, /save-all и остановка — по ванили", c.autosave().spreadSeconds());
+			} else {
+				LOG.warn("Автосохранение со сроком: включено в конфиге, но не встал миксин {} (ошибка выше в логе?); "
+					+ "автосохранение ванильное", chunkMap ? "MinecraftServer.autoSave"
+					: server ? "ChunkMap.saveAllChunks" : "ChunkMap.saveAllChunks и MinecraftServer.autoSave");
+			}
+		});
+	}
+
+	/**
+	 * {@code /threads dryrun start <тиков> [метка]}, {@code status}, {@code stop} — сухой прогон: сбор начинается
+	 * со следующего тика сервера, расчёт и файлы {@code config/rozb_threads/dryrun-*} — в фоновом потоке после сбора.
+	 */
+	private static LiteralArgumentBuilder<CommandSourceStack> dryRunCommand(String version) {
+		return Commands.literal("dryrun")
+			.then(Commands.literal("start")
+				.then(Commands.argument("ticks", IntegerArgumentType.integer(1, DryRunRecorder.MAX_TICKS))
+					.executes(ctx -> dryRunStart(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "ticks"), "", version))
+					.then(Commands.argument("label", StringArgumentType.word())
+						.executes(ctx -> dryRunStart(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "ticks"),
+							StringArgumentType.getString(ctx, "label"), version)))))
+			.then(Commands.literal("status").executes(ctx -> {
+				List<String> lines = new ArrayList<>(DryRunReport.status(DryRun.last()));
+				if (!DryRunGate.enabled()) lines.add(0, "Сухой прогон выключен в конфиге (\"dryRun\": true и перезапуск).");
+				if (!DryRun.notApplied().isEmpty()) {
+					lines.add("Не применились (цели нет в классе, см. лог при старте): "
+						+ String.join(", ", DryRun.notApplied().stream().map(DryRunPoint::id).toList()));
+				}
+				String text = String.join("\n", lines);
+				ctx.getSource().sendSuccess(() -> Component.literal(text), false);
+				return 1;
+			}))
+			.then(Commands.literal("stop").executes(ctx -> {
+				String r = DryRun.stop();
+				ctx.getSource().sendSuccess(() -> Component.literal(r == null ? "Сухой прогон не идёт" : "Сухой прогон: " + r), false);
+				return r == null ? 0 : 1;
+			}));
+	}
+
+	/**
+	 * {@code /threads tracker check} — проверка инвариантов фазы трекера прямо сейчас; {@code /threads tracker dump
+	 * <метка>} — «кто кого видит» по {@code seenBy} в {@code config/rozb_threads/tracker-dump-<метка>.txt} (сверка
+	 * сценария с выключателем этапа и без; работает и при выключенном этапе).
+	 */
+	private static LiteralArgumentBuilder<CommandSourceStack> trackerCommand() {
+		return Commands.literal("tracker")
+			.then(Commands.literal("check").executes(ctx -> {
+				String text = String.join("\n", TrackerRuntime.checkNow());
+				ctx.getSource().sendSuccess(() -> Component.literal(text), false);
+				return 1;
+			}))
+			.then(Commands.literal("dump").then(Commands.argument("label", StringArgumentType.word()).executes(ctx -> {
+				String label = StringArgumentType.getString(ctx, "label");
+				if (!DryRunSession.LABEL.matcher(label).matches()) {
+					ctx.getSource().sendFailure(Component.literal("Метка — латиница, цифры, «_» и «-», до 32 знаков"));
+					return 0;
+				}
+				try {
+					TrackerDump.Result r = TrackerDump.write(ctx.getSource().getServer(),
+						FabricLoader.getInstance().getConfigDir().resolve("rozb_threads"), label);
+					ctx.getSource().sendSuccess(() -> Component.literal("Трекер: игроков " + r.players() + ", пар " + r.pairs()
+						+ " → " + r.file().getFileName()), false);
+					return 1;
+				} catch (Exception e) {
+					ctx.getSource().sendFailure(Component.literal("Не удалось записать: " + e));
+					return 0;
+				}
+			})));
+	}
+
+	private static int dryRunStart(CommandSourceStack src, int ticks, String label, String version) {
+		if (!label.isEmpty() && !DryRunSession.LABEL.matcher(label).matches()) {
+			src.sendFailure(Component.literal("Метка — латиница, цифры, «_» и «-», до 32 знаков"));
+			return 0;
+		}
+		if (!DryRunGate.enabled()) {
+			src.sendFailure(Component.literal("Сухой прогон выключен: его точки замера не поставлены. "
+				+ "В config/rozb_threads/config.json добавь \"dryRun\": true и перезапусти сервер"));
+			return 0;
+		}
+		String err = DryRun.start(label, ticks, DryRunMc.meta(src.getServer(), version, label), DryRunMc.outDir());
+		if (err != null) {
+			src.sendFailure(Component.literal("Сухой прогон не запущен: " + err));
+			return 0;
+		}
+		LOG.info("Сухой прогон{}: запуск на {} тиков (предел данных {} МБ)", label.isEmpty() ? "" : " «" + label + "»",
+			ticks, DryRun.byteBudget() / (1 << 20));
+		src.sendSuccess(() -> Component.literal("Сухой прогон" + (label.isEmpty() ? "" : " «" + label + "»")
+			+ ": сбор " + ticks + " тиков начнётся со следующего тика; ход — /threads dryrun status"), true);
+		return 1;
+	}
+
+	/** Исключение в плановой задаче молча остановило бы все следующие запуски — глотаем и пишем в лог. */
+	private static void refreshSafely() {
+		try {
+			AxiomPerms.prune();
+			ThreadsState.refresh();
+		} catch (RuntimeException e) {
+			LOG.warn("Не удалось обновить сводку: {}", e.toString());
+		}
+	}
+}

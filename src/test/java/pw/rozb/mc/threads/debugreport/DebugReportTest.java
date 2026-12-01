@@ -1,0 +1,520 @@
+package pw.rozb.mc.threads.debugreport;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.ThreadsState;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.GZIPInputStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DebugReportTest {
+	/** Принятый запрос локального сервера. */
+	record Got(Map<String, List<String>> headers, JsonObject body) {
+		String header(String name) {
+			for (var e : headers.entrySet()) if (e.getKey() != null && e.getKey().equalsIgnoreCase(name)) return e.getValue().get(0);
+			return null;
+		}
+	}
+
+	/** Локальный приёмник на 127.0.0.1: запросы и код ответа. */
+	static final class Receiver implements AutoCloseable {
+		final HttpServer server;
+		final List<Got> got = new CopyOnWriteArrayList<>();
+		final AtomicInteger code = new AtomicInteger(200);
+
+		Receiver() throws IOException {
+			server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+			server.createContext("/api/report", ex -> {
+				byte[] raw = ex.getRequestBody().readAllBytes();
+				String json = new String(new GZIPInputStream(new ByteArrayInputStream(raw)).readAllBytes(), StandardCharsets.UTF_8);
+				got.add(new Got(Map.copyOf(ex.getRequestHeaders()), JsonParser.parseString(json).getAsJsonObject()));
+				ex.sendResponseHeaders(code.get(), -1);
+				ex.close();
+			});
+			server.start();
+		}
+
+		String url() {
+			return "http://127.0.0.1:" + server.getAddress().getPort() + "/api/report";
+		}
+
+		@Override
+		public void close() {
+			server.stop(0);
+		}
+	}
+
+	@AfterEach
+	void off() {
+		DebugReporter r = DebugReporter.get();
+		if (r != null) r.sender().stop(2000);
+		DebugReporter.reset();
+	}
+
+	private static ThreadsConfig.DebugReport cfg(String endpoint, int period) {
+		return new ThreadsConfig.DebugReport(true, "friend-1", endpoint, period, false);
+	}
+
+	private static DebugStatic.Base base() {
+		return new DebugStatic.Base("0.1.0+abc1234", "26.3", "0.20.1", "0.167.0+26.3",
+			List.of(new DebugStatic.Mod("rozb_threads", "0.1.0"), new DebugStatic.Mod("lithium", "0.18")),
+			ThreadsConfig.defaults().toJson(), 8, 4L << 30, List.of("-Xmx4G", "-Dmy.password=x", "-XX:+UseG1GC"));
+	}
+
+	// ---- конфиг ----
+
+	@Test
+	void configMissingOrEmptyIsOffWithoutWarnings() {
+		for (String text : new String[] {"{}", "{\"debugReport\":{}}"}) {
+			ThreadsConfig.Result r = ThreadsConfig.parse(text);
+			assertEquals(ThreadsConfig.DebugReport.OFF, r.config().debugReport());
+			assertTrue(r.warnings().stream().noneMatch(w -> w.contains("debugReport")), r.warnings().toString());
+		}
+		assertFalse(ThreadsConfig.defaults().debugReport().enabled());
+		assertFalse(ThreadsConfig.defaults().toJson().has("debugReport"));
+	}
+
+	@Test
+	void configFullIsReadAndRoundTrips() {
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"Friend_srv.1\","
+			+ "\"endpoint\":\"https://example.org/x\",\"periodSeconds\":120,\"includeProfile\":true}}");
+		ThreadsConfig.DebugReport d = r.config().debugReport();
+		assertEquals(new ThreadsConfig.DebugReport(true, "Friend_srv.1", "https://example.org/x", 120, true), d);
+		assertTrue(r.warnings().stream().noneMatch(w -> w.contains("debugReport")), r.warnings().toString());
+		assertEquals(d, ThreadsConfig.parse(r.config().toJsonString()).config().debugReport());
+	}
+
+	@Test
+	void configDefaultsForEnabled() {
+		ThreadsConfig.DebugReport d = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"x\"}}").config().debugReport();
+		assertTrue(d.enabled());
+		assertEquals("https://threads.rozb.pw/api/report", d.endpoint());
+		assertEquals(300, d.periodSeconds());
+		assertFalse(d.includeProfile());
+	}
+
+	@Test
+	void configWithoutGoodNameStaysOff() {
+		for (String name : new String[] {null, "\"\"", "\"имя\"", "\"a b\"", "\"" + "x".repeat(41) + "\"", "5"}) {
+			String field = name == null ? "" : ",\"serverName\":" + name;
+			ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true" + field + "}}");
+			assertFalse(r.config().debugReport().enabled(), String.valueOf(name));
+			assertTrue(r.warnings().stream().anyMatch(w -> w.contains("отладочный режим не включён")), r.warnings().toString());
+		}
+		// ровно 40 знаков — годится
+		assertTrue(ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"" + "x".repeat(40) + "\"}}")
+			.config().debugReport().enabled());
+	}
+
+	@Test
+	void configEndpointAndPeriodAreChecked() {
+		ThreadsConfig.DebugReport d = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"s\","
+			+ "\"endpoint\":\"http://example.org/x\",\"periodSeconds\":10}}").config().debugReport();
+		assertEquals(ThreadsConfig.DebugReport.ENDPOINT_DEFAULT, d.endpoint());
+		assertEquals(60, d.periodSeconds());
+		assertEquals(3600, ThreadsConfig.parse("{\"debugReport\":{\"periodSeconds\":99999}}").config().debugReport().periodSeconds());
+		assertEquals(300, ThreadsConfig.parse("{\"debugReport\":{\"periodSeconds\":\"x\"}}").config().debugReport().periodSeconds());
+		assertTrue(ThreadsConfig.DebugReport.endpointOk("http://127.0.0.1:8080/api/report"));
+		assertTrue(ThreadsConfig.DebugReport.endpointOk("http://localhost/api"));
+		assertTrue(ThreadsConfig.DebugReport.endpointOk("https://threads.rozb.pw/api/report"));
+		assertFalse(ThreadsConfig.DebugReport.endpointOk("https://user:pw@threads.rozb.pw/api/report"));
+		assertFalse(ThreadsConfig.DebugReport.endpointOk("ftp://threads.rozb.pw/"));
+		assertFalse(ThreadsConfig.DebugReport.endpointOk("не адрес"));
+	}
+
+	@Test
+	void configWarningsDoNotLeakValues() {
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"секрет имя\","
+			+ "\"endpoint\":\"https://токен@host\"}}");
+		assertFalse(r.warnings().isEmpty());
+		for (String w : r.warnings()) assertFalse(w.contains("секрет") || w.contains("токен"), w);
+	}
+
+	// ---- выключено: ни потока, ни сети ----
+
+	@Test
+	void offMeansNoThreadNoNetworkNoBuffer() throws Exception {
+		try (Receiver rx = new Receiver()) {
+			ThreadsConfig.DebugReport off = new ThreadsConfig.DebugReport(false, "friend", rx.url(), 60, false);
+			assertNull(DebugReporter.start(off, "soft", base(), "v", null));
+			assertNull(DebugReporter.start(ThreadsConfig.DebugReport.OFF, "soft", base(), "v", null));
+			assertFalse(DebugReporter.on());
+			// точки сбора — без экземпляра молча выходят
+			DebugReporter.tickStart();
+			assertFalse(DebugReporter.tickEnd());
+			DebugReporter.phase(TickStats.Phase.ENTITIES, 1000);
+			DebugReporter.violation("нарушение", 1, new IllegalStateException());
+			DebugReporter.failure("timeout", "x", null, null, null);
+			ThreadsState.violations().record("трекер: проверка без отправки");
+			DebugReporter.stop();
+			Thread.sleep(200);
+			assertTrue(rx.got.isEmpty());
+			assertTrue(Thread.getAllStackTraces().keySet().stream().noneMatch(t -> t.getName().equals("rozb-threads-debug-report")));
+		}
+	}
+
+	// ---- буфер ----
+
+	@Test
+	void bufferCountsRepeatsUntilTaken() {
+		DebugBuffer b = new DebugBuffer(0, 30_000);
+		b.addEvent(1000, "violation", 1, "m", List.of("a.B.c:1"), "minecraft:zombie", "minecraft:overworld", 1, 2);
+		b.addEvent(1001, "violation", 3, "m", List.of("a.B.c:1"), "minecraft:zombie", "minecraft:overworld", 1, 2);
+		b.addEvent(1002, "violation", 1, "m", List.of("a.B.c:2"), "minecraft:zombie", "minecraft:overworld", 1, 2);
+		DebugBuffer.Snapshot s = b.take(false, 2000);
+		assertEquals(2, s.events().size());
+		assertEquals(4, s.events().get(0).count());
+		assertEquals(1000, s.events().get(0).t());
+		// взятое в пачку уже не растёт: повтор — новая запись
+		b.addEvent(1003, "violation", 1, "m", List.of("a.B.c:1"), "minecraft:zombie", "minecraft:overworld", 1, 2);
+		assertEquals(3, b.eventCount());
+	}
+
+	@Test
+	void bufferCursorMovesOnlyOnCommit() {
+		DebugBuffer b = new DebugBuffer(0, 30_000);
+		b.addSummary(summary(1000));
+		b.addEvent(1000, "other", 1, "a", List.of(), null, null, null, null);
+		DebugBuffer.Snapshot s1 = b.take(false, 1500);
+		assertEquals(1, s1.summaries().size());
+		// не отправилось — следующая пачка несёт то же и новое
+		b.addSummary(summary(2000));
+		DebugBuffer.Snapshot s2 = b.take(false, 2500);
+		assertEquals(2, s2.summaries().size());
+		assertEquals(1, s2.events().size());
+		b.commit(s2);
+		b.addSummary(summary(3000));
+		DebugBuffer.Snapshot s3 = b.take(false, 3500);
+		assertEquals(1, s3.summaries().size());
+		assertEquals(3000, s3.summaries().get(0).t());
+		assertEquals(0, s3.events().size());
+		// пачка сбоя — весь буфер
+		DebugBuffer.Snapshot full = b.take(true, 3500);
+		assertEquals(3, full.summaries().size());
+		assertEquals(1, full.events().size());
+	}
+
+	@Test
+	void bufferKeepsTenMinutesAndCapsEvents() {
+		DebugBuffer b = new DebugBuffer(0, 30_000);
+		long t0 = 1_000_000;
+		for (int i = 0; i <= 40; i++) b.addSummary(summary(t0 + i * 30_000L));
+		// 20 минут сводок, держим 10 минут (и предел по числу)
+		DebugBuffer.Snapshot s = b.take(true, t0 + 40 * 30_000L);
+		assertTrue(s.summaries().size() <= 22, "сводок " + s.summaries().size());
+		assertTrue(s.summaries().get(0).t() >= t0 + 40 * 30_000L - DebugBuffer.RETENTION_MIN_MILLIS);
+		for (int i = 0; i < DebugBuffer.MAX_EVENTS + 50; i++) b.addEvent(t0 + 40 * 30_000L, "other", 1, "e" + i, List.of(), null, null, null, null);
+		assertEquals(DebugBuffer.MAX_EVENTS, b.eventCount());
+		// старые события выпали, новые остались
+		List<DebugBuffer.Event> es = b.take(true, t0 + 40 * 30_000L).events();
+		assertEquals("e" + (DebugBuffer.MAX_EVENTS + 49), es.get(es.size() - 1).msg());
+		assertEquals("e50", es.get(0).msg());
+	}
+
+	private static DebugBuffer.Summary summary(long t) {
+		return new DebugBuffer.Summary(t, 600, 30, 40, 50, 60, Map.of("entities", 12.5), 10, 1000,
+			new DebugBuffer.HotArea("minecraft:overworld", 3, -2, 8.25));
+	}
+
+	// ---- сводка тика ----
+
+	@Test
+	void tickStatsPercentilesPhasesAndHotArea() {
+		TickStats st = new TickStats();
+		assertNull(st.close(1));
+		for (int i = 1; i <= 100; i++) {
+			st.phase(TickStats.Phase.ENTITIES, i * 100_000L);
+			st.phase(TickStats.Phase.ENTITIES, i * 100_000L); // второй мир
+			st.areas(i, 10 * i);
+			st.tick(i * 1_000_000L);
+		}
+		st.hot("minecraft:overworld", ((long) 5 << 32) | (-7 & 0xFFFFFFFFL), 9_000_000L);
+		st.hot("minecraft:the_nether", 1, 1_000_000L);
+		DebugBuffer.Summary s = st.close(12345);
+		assertEquals(12345, s.t());
+		assertEquals(100, s.ticks());
+		assertEquals(50.0, s.med());
+		assertEquals(95.0, s.p95());
+		assertEquals(99.0, s.p99());
+		assertEquals(100.0, s.max());
+		assertEquals(Set.of("entities"), s.phases().keySet());
+		assertEquals(10.0, s.phases().get("entities"));
+		assertEquals(50, s.areas());
+		assertEquals(500, s.entities());
+		assertEquals(new DebugBuffer.HotArea("minecraft:overworld", 5, -7, 9.0), s.hotArea());
+		// промежуток обнулён
+		assertNull(st.close(2));
+	}
+
+	// ---- формат ----
+
+	@Test
+	void batchMatchesSchemaV1() {
+		DebugBuffer.Event e = new DebugBuffer.Event(5, "violation", 2, "soft: m", List.of("n.m.X.y:1"), "minecraft:zombie",
+			"minecraft:overworld", 1, -1);
+		DebugBuffer.Event bare = new DebugBuffer.Event(6, "other", 1, "x", List.of(), null, null, null, null);
+		JsonObject o = JsonParser.parseString(DebugBatch.toJsonString(DebugBatch.json("crash", "friend-1", "uuid", 7, 99,
+			null, List.of(summary(4)), List.of(e, bare)))).getAsJsonObject();
+		assertEquals(Set.of("schema", "kind", "server", "instance", "seq", "sentAt", "static", "summaries", "events"), o.keySet());
+		assertEquals(1, o.get("schema").getAsInt());
+		assertEquals("crash", o.get("kind").getAsString());
+		assertEquals("friend-1", o.get("server").getAsString());
+		assertEquals(7, o.get("seq").getAsLong());
+		assertEquals(99, o.get("sentAt").getAsLong());
+		assertTrue(o.get("static").isJsonNull());
+		JsonObject s = o.getAsJsonArray("summaries").get(0).getAsJsonObject();
+		assertEquals(Set.of("t", "ticks", "mspt", "phases", "areas", "entities", "hotArea"), s.keySet());
+		assertEquals(Set.of("med", "p95", "p99", "max"), s.getAsJsonObject("mspt").keySet());
+		assertEquals(12.5, s.getAsJsonObject("phases").get("entities").getAsDouble());
+		assertEquals(Set.of("dim", "ax", "az", "ms"), s.getAsJsonObject("hotArea").keySet());
+		assertEquals(-2, s.getAsJsonObject("hotArea").get("az").getAsInt());
+		JsonArray es = o.getAsJsonArray("events");
+		JsonObject ev = es.get(0).getAsJsonObject();
+		assertEquals(Set.of("t", "type", "count", "msg", "stack", "entity", "dim", "ax", "az"), ev.keySet());
+		assertEquals(2, ev.get("count").getAsLong());
+		assertEquals("n.m.X.y:1", ev.getAsJsonArray("stack").get(0).getAsString());
+		JsonObject b = es.get(1).getAsJsonObject();
+		assertEquals(Set.of("t", "type", "count", "msg", "stack", "entity", "dim", "ax", "az"), b.keySet());
+		assertTrue(b.get("entity").isJsonNull() && b.get("ax").isJsonNull());
+		assertEquals(0, b.getAsJsonArray("stack").size());
+	}
+
+	@Test
+	void batchIsTrimmedFromOldestSummaries() throws Exception {
+		List<DebugBuffer.Summary> ss = new ArrayList<>();
+		for (int i = 0; i < 200; i++) ss.add(summary(i));
+		List<DebugBuffer.Event> es = List.of(new DebugBuffer.Event(1, "other", 1, "важное", List.of(), null, null, null, null));
+		DebugBatch.Encoded all = DebugBatch.encode("batch", "s", "i", 0, 0, null, ss, es, DebugBatch.LIMIT_BYTES);
+		assertEquals(200, all.summaries());
+		int limit = all.gzip().length / 3;
+		DebugBatch.Encoded cut = DebugBatch.encode("batch", "s", "i", 0, 0, null, ss, es, limit);
+		assertTrue(cut.gzip().length <= limit);
+		assertTrue(cut.summaries() < 200 && cut.summaries() > 0);
+		assertEquals(1, cut.events());
+		JsonObject o = JsonParser.parseString(new String(new GZIPInputStream(new ByteArrayInputStream(cut.gzip())).readAllBytes(),
+			StandardCharsets.UTF_8)).getAsJsonObject();
+		JsonArray kept = o.getAsJsonArray("summaries");
+		// остались самые новые
+		assertEquals(199, kept.get(kept.size() - 1).getAsJsonObject().get("t").getAsLong());
+	}
+
+	// ---- тексты ----
+
+	@Test
+	void scrubRemovesNamesIdsAddressesAndCoordinates() {
+		String s = DebugText.scrub("ServerPlayer['Steve'/123, l='ServerLevel[world]', x=100.50, y=64.00, z=-2000.25] "
+			+ "uuid 123e4567-e89b-12d3-a456-426614174000 from 192.168.0.12:25565 в чанке 25,-14, замок 3×3, шаг 0");
+		assertFalse(s.contains("Steve"), s);
+		assertFalse(s.contains("123e4567"), s);
+		assertFalse(s.contains("192.168"), s);
+		assertFalse(s.contains("100.50") || s.contains("2000") || s.contains("25,") || s.contains("14"), s);
+		assertTrue(s.contains("3×3") && s.contains("шаг 0"), s);
+		assertTrue(DebugText.scrub("x".repeat(1000)).length() <= DebugText.MAX_MSG);
+	}
+
+	@Test
+	void stackIsCompactedAndCapped() {
+		Throwable t = deep(60);
+		List<String> st = DebugText.stack(t);
+		assertTrue(st.size() <= DebugText.MAX_FRAMES, st.toString());
+		assertTrue(st.get(0).startsWith("p.r.m.t.d.DebugReportTest.deep:"), st.get(0));
+		// рекурсия — одной строкой со счётчиком
+		assertTrue(st.stream().anyMatch(f -> f.startsWith("×")), st.toString());
+		assertEquals("n.m.w.e.Mob", DebugText.abbreviate("net.minecraft.world.entity.Mob"));
+		assertEquals("n.m.w.e.Mob.tick:12", DebugText.compactText("net.minecraft.world.entity.Mob.tick(Mob.java:12)"));
+		List<String> r = DebugText.stackFromReport("в работе областей: 1\nrozb-threads-area-0 — область 3,-2, RUNNABLE\n"
+			+ "\tat java.base/java.lang.Thread.sleep(Thread.java:500)\n\tat net.minecraft.world.entity.Mob.tick(Mob.java:12)\n");
+		assertEquals(List.of("thread rozb-threads-area-0", "j.l.Thread.sleep:500", "n.m.w.e.Mob.tick:12"), r);
+		assertTrue(DebugText.throwable(new IllegalStateException("a", new NullPointerException("у 'Steve' 12345")))
+			.startsWith("IllegalStateException ← NullPointerException: "));
+	}
+
+	private static Throwable deep(int n) {
+		return n == 0 ? new IllegalStateException("x") : deep(n - 1);
+	}
+
+	@Test
+	void staticHasVersionsModsBrandMotdAndNoSecrets() {
+		JsonObject s = DebugStatic.json(base(), "fabric", "§aДобро §lпожаловать" + "x".repeat(600));
+		assertEquals("0.1.0+abc1234", s.get("modVersion").getAsString());
+		assertEquals("26.3", s.get("game").getAsString());
+		assertEquals(8, s.get("cpus").getAsInt());
+		assertEquals(4096, s.get("heapMaxMb").getAsLong());
+		assertEquals(2, s.getAsJsonArray("mods").size());
+		assertTrue(s.getAsJsonObject("config").has("stages"));
+		List<String> args = new ArrayList<>();
+		for (JsonElement e : s.getAsJsonArray("jvmArgs")) args.add(e.getAsString());
+		assertEquals(List.of("-Xmx4G", "-XX:+UseG1GC"), args);
+		assertEquals("fabric", s.get("brand").getAsString());
+		assertTrue(s.get("motd").getAsString().startsWith("§aДобро §lпожаловать"));
+		assertTrue(s.get("motd").getAsString().length() <= DebugText.MAX_STATIC);
+		assertTrue(s.get("motdPlain").getAsString().startsWith("Добро пожаловать"));
+		assertTrue(s.get("motdPlain").getAsString().length() <= DebugText.MAX_STATIC);
+		assertEquals(List.of("-Xmx1G"), DebugStatic.jvmArgs(List.of("-Xmx1G", "-Dapi.KEY=1", "-Djavax.net.ssl.keyStorePassword=x",
+			"-Dbot.token=y", "-Dsecret=z")));
+	}
+
+	// ---- отправка на локальный сервер ----
+
+	@Test
+	void sendsGzipJsonWithHeadersAndStaticOnceUntilChanged() throws Exception {
+		try (Receiver rx = new Receiver()) {
+			AtomicLong now = new AtomicLong(1_000_000);
+			DebugReporter r = DebugReporter.install(new DebugReporter(cfg(rx.url(), 60), "soft", base(), "0.1.0+abc", now::get, null));
+			DebugReporter.serverInfo("fabric", "§aМир");
+			r.buffer.addSummary(summary(now.get()));
+			DebugReporter.violation("трекер: потерян зритель", 2, null);
+			assertTrue(r.sender.sendOnce("batch", false));
+			assertEquals(1, rx.got.size());
+			Got g = rx.got.get(0);
+			assertEquals("gzip", g.header("Content-Encoding"));
+			assertEquals("application/json", g.header("Content-Type"));
+			assertEquals("rozb-threads/0.1.0+abc", g.header("User-Agent"));
+			JsonObject b = g.body();
+			assertEquals(1, b.get("schema").getAsInt());
+			assertEquals("batch", b.get("kind").getAsString());
+			assertEquals("friend-1", b.get("server").getAsString());
+			assertEquals(r.sender.instance(), b.get("instance").getAsString());
+			assertEquals(0, b.get("seq").getAsLong());
+			assertEquals("fabric", b.getAsJsonObject("static").get("brand").getAsString());
+			assertEquals("Мир", b.getAsJsonObject("static").get("motdPlain").getAsString());
+			assertEquals(1, b.getAsJsonArray("summaries").size());
+			JsonObject ev = b.getAsJsonArray("events").get(0).getAsJsonObject();
+			assertEquals("violation", ev.get("type").getAsString());
+			assertEquals(2, ev.get("count").getAsLong());
+			assertEquals("soft: трекер: потерян зритель", ev.get("msg").getAsString());
+
+			// второй раз static не повторяется, уже отправленное — тоже
+			assertTrue(r.sender.sendOnce("batch", false));
+			JsonObject b2 = rx.got.get(1).body();
+			assertEquals(1, b2.get("seq").getAsLong());
+			assertTrue(b2.get("static").isJsonNull());
+			assertEquals(0, b2.getAsJsonArray("summaries").size());
+			assertEquals(0, b2.getAsJsonArray("events").size());
+
+			// MOTD сменился — static снова
+			DebugReporter.serverInfo("fabric", "§bНовый мир");
+			assertTrue(r.sender.sendOnce("batch", false));
+			assertEquals("Новый мир", rx.got.get(2).body().getAsJsonObject("static").get("motdPlain").getAsString());
+			DebugReporter.serverInfo("Paper", "§bНовый мир");
+			assertTrue(r.sender.sendOnce("batch", false));
+			assertEquals("Paper", rx.got.get(3).body().getAsJsonObject("static").get("brand").getAsString());
+		}
+	}
+
+	@Test
+	void failedSendKeepsDataForNextBatch() throws Exception {
+		try (Receiver rx = new Receiver()) {
+			AtomicLong now = new AtomicLong(1_000_000);
+			DebugReporter r = DebugReporter.install(new DebugReporter(cfg(rx.url(), 60), "soft", base(), "v", now::get, null));
+			DebugReporter.other("первое", 1);
+			rx.code.set(500);
+			assertFalse(r.sender.sendOnce("batch", false));
+			assertEquals(1, r.sender.failedCount());
+			rx.code.set(200);
+			DebugReporter.other("второе", 1);
+			assertTrue(r.sender.sendOnce("batch", false));
+			JsonObject b = rx.got.get(1).body();
+			// static не дошёл в первый раз — идёт снова; события — оба
+			assertFalse(b.get("static").isJsonNull());
+			assertEquals(2, b.getAsJsonArray("events").size());
+			assertEquals(1, b.get("seq").getAsLong());
+		}
+	}
+
+	@Test
+	void networkErrorDoesNotThrow() {
+		// порт, который никто не слушает: отправка не удаётся, но не бросает
+		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/api/report", 60), "soft", base(), "v",
+			System::currentTimeMillis, null));
+		DebugReporter.other("x", 1);
+		assertFalse(r.sender.sendOnce("batch", false));
+		assertEquals(1, r.buffer.take(false, System.currentTimeMillis()).events().size());
+	}
+
+	@Test
+	void failureSendsCrashWithFullBufferAndStopSendsFinal() throws Exception {
+		try (Receiver rx = new Receiver()) {
+			DebugReporter r = DebugReporter.start(cfg(rx.url(), 3600), "strict", base(), "v", null);
+			assertNotNull(r);
+			assertTrue(DebugReporter.on());
+			r.buffer.addSummary(summary(System.currentTimeMillis()));
+			r.buffer.commit(r.buffer.take(false, System.currentTimeMillis())); // как будто уже ушло обычной пачкой
+			DebugReporter.failure("poolException", "фаза трекера: ошибка в шаге 'Steve' 12345", new IllegalStateException("x"),
+				null, ((long) 4 << 32) | 9L);
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+			while (rx.got.isEmpty() && System.nanoTime() < deadline) Thread.sleep(20);
+			assertEquals(1, rx.got.size());
+			JsonObject crash = rx.got.get(0).body();
+			assertEquals("crash", crash.get("kind").getAsString());
+			// весь буфер, включая уже отправленную сводку
+			assertEquals(1, crash.getAsJsonArray("summaries").size());
+			JsonObject ev = crash.getAsJsonArray("events").get(0).getAsJsonObject();
+			assertEquals("poolException", ev.get("type").getAsString());
+			assertEquals(4, ev.get("ax").getAsInt());
+			assertEquals(9, ev.get("az").getAsInt());
+			assertFalse(ev.get("msg").getAsString().contains("Steve"));
+			assertTrue(ev.getAsJsonArray("stack").size() > 0);
+
+			DebugReporter.stop();
+			assertFalse(DebugReporter.on());
+			assertEquals(2, rx.got.size());
+			JsonObject stop = rx.got.get(1).body();
+			assertEquals("stop", stop.get("kind").getAsString());
+			assertEquals(1, stop.get("seq").getAsLong());
+			assertTrue(Thread.getAllStackTraces().keySet().stream().noneMatch(t -> t.getName().equals("rozb-threads-debug-report")));
+		}
+	}
+
+	@Test
+	void tickHooksCloseSummaryAndAreaViolationHasAreaAndEntity() throws Exception {
+		AtomicLong now = new AtomicLong(1_000_000);
+		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v", now::get, null));
+		DebugReporter.entityNames(t -> "minecraft:" + t);
+		for (int i = 0; i < 10; i++) {
+			DebugReporter.tickStart();
+			DebugReporter.phase(TickStats.Phase.TRACKER, 2_000_000);
+			assertFalse(DebugReporter.tickEnd());
+		}
+		now.addAndGet(DebugReporter.SUMMARY_MILLIS);
+		DebugReporter.tickStart();
+		assertTrue(DebugReporter.tickEnd());
+		DebugReporter.phaseDim("minecraft:overworld");
+		DebugReporter.areaViolation("чтение чанка вне своего замка 3×3", ((long) -3 << 32) | (5 & 0xFFFFFFFFL), "zombie",
+			new IllegalStateException());
+		DebugBuffer.Snapshot s = r.buffer.take(true, now.get());
+		assertEquals(1, s.summaries().size());
+		assertEquals(11, s.summaries().get(0).ticks());
+		assertEquals(2.0, s.summaries().get(0).phases().get("tracker"));
+		DebugBuffer.Event e = s.events().get(0);
+		assertEquals("minecraft:zombie", e.entity());
+		assertEquals("minecraft:overworld", e.dim());
+		assertEquals(-3, e.ax());
+		assertEquals(5, e.az());
+		assertTrue(e.msg().startsWith("soft: чтение чанка"));
+	}
+}

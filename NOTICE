@@ -1,0 +1,99 @@
+rozb-threads
+Copyright (C) 2026 Rozbiynik__
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version. See the LICENSE file for the full text of the GNU General Public License, version 3.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+==========================================================================================================================
+1. Third-party code included in this repository
+==========================================================================================================================
+
+1.1 VMP (Very Many Players) — https://github.com/RelativityMC/VMP-fabric
+    Copyright (c) 2021-2025 ishland
+    License: MIT (full text below)
+
+    The parallel entity tracker phase works on top of VMP's tracker. Parts of it are a port of VMP's tracking loop
+    (com.ishland.vmp.common.playerwatching.NearbyEntityTracking, methods tick0 and tickStaging, VMP version
+    0.2.0+beta.7.238+26.3), adapted to run in parallel and to fall back to the original order:
+      - src/main/java/pw/rozb/mc/threads/tracker/TrackerPhase.java
+        (Staging.release, sequentialTick, sequentialLoop, handle — the per-player loop is reproduced as is);
+      - src/main/java/pw/rozb/mc/threads/tracker/TrackerReplay.java and PlayerActions.java
+        (replay of the same call order);
+      - src/test/java/pw/rozb/mc/threads/tracker/TrackerReplayTest.java
+        (a literal reference model of the loop, used to check the replay order).
+    Modified by Rozbiynik__ in 2026.
+
+1.2 MixinSquared — https://github.com/Bawnorton/MixinSquared
+    Copyright (c) 2023-present Bawnorton
+    Copyright (c) 2022-present LlamaLad7
+    License: MIT (full text below)
+
+    src/stubs/java/com/bawnorton/mixinsquared/api/MixinCanceller.java declares the public MixinCanceller interface
+    signature so that the mod compiles. It is compile-only and is NOT included in the built jar; at runtime the real
+    class is provided by MixinSquared (for example the copy bundled with C2ME).
+
+--------------------------------------------------------------------------------------------------------------------------
+MIT License (applies to the parts listed in 1.1 and 1.2, with the copyright notices given there)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+--------------------------------------------------------------------------------------------------------------------------
+
+==========================================================================================================================
+2. Prior art and acknowledgements (ideas, no code copied)
+==========================================================================================================================
+
+The design was informed by studying the following projects. Their source code was read, but rozb-threads does not
+contain code copied from them; the approaches below were reimplemented from scratch.
+
+  - ShreddedPaper (MultiPaper), GPL-3.0 — https://github.com/MultiPaper/ShreddedPaper
+    Region-locked parallel ticking; neighbor updater and redstone wire handler per thread instead of per world.
+  - Folia (PaperMC), GPL-3.0 — https://github.com/PaperMC/Folia
+    Regionised ticking of the world.
+  - Async (AxalotL and contributors: Alchemy, Bliss, FurryMileon, Grider, jediminer543; based on MCMTFabric and
+    JMT-MCMT), GPL-3.0 — https://github.com/AxalotLDev/Async
+    The initial list of entity kinds that stay on the main thread (players, projectiles, falling blocks, the ender
+    dragon, non-vanilla entities and so on); guarding Lithium's interner and game event dispatcher storage with a
+    monitor; scoreboard team changes from worker threads (Async issue #194).
+  - Fabrolia (DUzzL; based on Async), GPL-3.0 — https://github.com/DUzzL/fabrolia
+    Per-area mob cap accounting shared between neighbouring areas.
+
+==========================================================================================================================
+3. Compatibility with other mods (no code from these projects is included)
+==========================================================================================================================
+
+rozb-threads applies Mixin patches to, cancels selected mixins of, or calls into the following mods when they are
+installed. It refers to them only by class, method and field names (Mixin @Pseudo targets, reflection, or compile-time
+APIs that are not bundled). None of their code is copied into this repository or the built jar. All of them are
+optional at runtime.
+
+  - VMP (ishland), MIT — tracker phase and fixes.vmpGhostViewers / fixes.vmpFarSync (compile-only dependency).
+  - Lithium (CaffeineMC: JellySquid, 2No2Name), LGPL-3.0-only — locks around a few shared structures; the mod's
+    fabric.mod.json sets the Lithium option mixin.alloc.chunk_random to false.
+  - C2ME (RelativityMC, ishland), LGPL-3.0-only — two C2ME thread-check mixins are cancelled through MixinSquared
+    while areas are enabled.
+  - Carpet (gnembon), MIT; Carpet TIS Addition (Fallen_Breath), LGPL-3.0 — counters and mob cap hooks.
+  - Alternate Current (Space Walker), MIT — wire handler per area thread.
+  - lazy-ai (PixelIndieDev), GPL-3.0 — thread-safe access to its cache.
+  - Ledger (QuiltServerTools), LGPL-3.0 — thread-safe access to a copper golem map.
+  - Axiom (Moulberry), proprietary ("All Rights Reserved") — a cache for the result of its permission check
+    (stages.cheap.axiomPermCache). Only Axiom's method names are referenced; nothing of Axiom is included.
+  - LuckPerms API (lucko), MIT — cache invalidation events (compile-only dependency).
+  - MixinSquared, MIT — see 1.2.
+
+Build and runtime libraries (not bundled): Minecraft (Mojang, Minecraft EULA), Fabric Loader and Fabric API
+(Apache-2.0), Mixin (MIT), MixinExtras (MIT), fastutil (Apache-2.0), Gson (Apache-2.0), JUnit 5 (EPL-2.0, tests only).

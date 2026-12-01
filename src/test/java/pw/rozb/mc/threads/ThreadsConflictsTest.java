@@ -1,0 +1,96 @@
+package pw.rozb.mc.threads;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ThreadsConflictsTest {
+	/** Всё, что умеет снять конфликт, включено. */
+	private static ThreadsConfig allOn() {
+		ThreadsConfig f = ThreadsConfig.defaults();
+		return new ThreadsConfig(new ThreadsConfig.Stages(new ThreadsConfig.Cheap(true, true), true, true, false),
+			f.areaSizeChunks(), f.poolThreads(), f.violationMode(), f.createStateCachePeriodTicks(), f.mainThreadEntities(),
+			f.markedMods(), f.trackerMode(), true, false, true, true, true, false, f.fixes(), new ThreadsConfig.Autosave(true, 30),
+			f.debugReport());
+	}
+
+	@Test
+	void usualModsChangeNothing() {
+		ThreadsConfig c = allOn();
+		// типичный набор серверных модов (без Async)
+		Set<String> live = Set.of("lithium", "c2me", "vmp", "servercore", "carpet", "fabric-api");
+		ThreadsConflicts.Result r = ThreadsConflicts.apply(c, live::contains);
+		assertSame(c, r.config());
+		assertTrue(r.notes().isEmpty());
+	}
+
+	@Test
+	void fabroliaTurnsOffTickParts() {
+		ThreadsConflicts.Result r = ThreadsConflicts.apply(allOn(), "fabrolia"::equals);
+		ThreadsConfig c = r.config();
+		assertFalse(c.stages().tracker());
+		assertFalse(c.stages().cheap().createStateCache());
+		assertTrue(c.stages().cheap().axiomPermCache());
+		assertFalse(c.autosave().spread());
+		assertEquals(30, c.autosave().spreadSeconds());
+		// этап 2 решает AreaAsyncGuard (причина — в AreaGate), здесь он не меняется
+		assertTrue(c.stages().entities());
+		assertEquals(3, r.notes().size(), r.notes().toString());
+		assertTrue(r.notes().stream().allMatch(n -> n.contains("Fabrolia")), r.notes().toString());
+		// прочее не тронуто
+		assertTrue(c.trackerPool());
+		assertTrue(c.areaChunkCache());
+		assertEquals(allOn().fixes(), c.fixes());
+	}
+
+	@Test
+	void perPlayerSpawnsTurnsOffStateCacheOnly() {
+		ThreadsConflicts.Result r = ThreadsConflicts.apply(allOn(), "perplayerspawns"::equals);
+		assertFalse(r.config().stages().cheap().createStateCache());
+		assertTrue(r.config().stages().tracker());
+		assertTrue(r.config().autosave().spread());
+		assertEquals(1, r.notes().size());
+	}
+
+	@Test
+	void offPartsGiveNoNotes() {
+		// в конфиге и так выключено — строк нет, конфиг тот же
+		ThreadsConfig off = TestConfigs.allOff();
+		ThreadsConflicts.Result r = ThreadsConflicts.apply(off, id -> true);
+		assertSame(off, r.config());
+		assertTrue(r.notes().isEmpty());
+	}
+
+	@Test
+	void defaultsOnForeignServerStillStepAside() {
+		// умолчания включают этапы 1 и 2: при несовместимом моде они всё равно снимаются, сервер стартует
+		ThreadsConfig d = ThreadsConfig.defaults();
+		ThreadsConflicts.Result r = ThreadsConflicts.apply(d, "fabrolia"::equals);
+		assertFalse(r.config().stages().tracker());
+		assertFalse(r.config().stages().cheap().createStateCache());
+		assertFalse(r.config().autosave().spread());
+		assertEquals(3, r.notes().size(), r.notes().toString());
+		for (String id : new String[] {"async", "fabrolia", "moonrise", "perplayerspawns"}) {
+			assertTrue(AreaAsyncGuard.conflict(d.stages().entities(), id::equals) != null, id);
+		}
+		// с Async снимаются этап 2 (AreaAsyncGuard) и фаза трекера, остальное — как в умолчаниях
+		ThreadsConflicts.Result a = ThreadsConflicts.apply(d, "async"::equals);
+		assertFalse(a.config().stages().tracker());
+		assertTrue(a.config().stages().cheap().createStateCache());
+		assertTrue(a.config().autosave().spread());
+		assertEquals(1, a.notes().size(), a.notes().toString());
+	}
+
+	@Test
+	void entitiesReason() {
+		assertNull(ThreadsConflicts.entities(id -> false));
+		assertTrue(ThreadsConflicts.entities("moonrise"::equals).contains("Moonrise"));
+		assertTrue(ThreadsConflicts.entities("perplayerspawns"::equals).contains("per-player-spawns"));
+	}
+}

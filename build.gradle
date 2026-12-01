@@ -1,0 +1,70 @@
+plugins {
+	id 'java-library'
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+// rozb-threads: server-side Fabric mod that ticks the world in parallel by areas of 8×8 chunks.
+// Runtime dependencies: Minecraft, Fabric Loader and Fabric API only. Everything else is optional.
+
+group = project.group
+version = project.version
+base.archivesName = 'rozb-threads'
+
+repositories {
+	maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' }
+	mavenCentral()
+}
+
+// The MixinSquared canceller interface is a compile-only stub (src/stubs); at runtime the real class comes with
+// MixinSquared (bundled by C2ME). Without MixinSquared the "mixinsquared" entrypoint is simply not loaded.
+sourceSets {
+	stubs
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	compileOnly sourceSets.stubs.output
+	// Optional: cache invalidation on LuckPerms events (the hook is loaded only when LuckPerms is installed).
+	compileOnly "net.luckperms:api:${project.luckperms_api_version}"
+	// Optional: the parallel entity tracker phase plugs into VMP's tracker. Without VMP the tracker mixins (@Pseudo)
+	// are skipped. The phase is enabled only with the exact VMP version it was checked against.
+	compileOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"
+
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// ChunkMap.TrackedEntity and ChunkMap.DistanceManager are not public in vanilla (VMP uses the same widener)
+loom {
+	accessWidenerPath = file('src/main/resources/rozb_threads.accesswidener')
+}
+
+processResources {
+	def version = project.version
+	inputs.property 'version', version
+	filesMatching('fabric.mod.json') {
+		expand 'version': version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = 'UTF-8'
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+	from('LICENSE')
+	from('NOTICE')
+}
+
+test {
+	useJUnitPlatform()
+}

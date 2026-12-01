@@ -1,0 +1,208 @@
+package pw.rozb.mc.threads;
+
+import pw.rozb.mc.threads.tracker.TrackerStats;
+import pw.rozb.mc.threads.vmpfix.VmpFixes;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Текст команды {@code /threads} по снимку; чистая Java, чтобы проверять без сервера. */
+public final class ThreadsReport {
+	private static final Locale RU = Locale.forLanguageTag("ru");
+
+	private ThreadsReport() {
+	}
+
+	public static List<String> lines(ThreadsStatus s) {
+		List<String> out = new ArrayList<>();
+		out.add("rozb-threads " + s.version());
+		var st = s.stages();
+		out.add("Этапы: дешёвые правки — кэш createState " + onOff(st.cheap().createStateCache())
+			+ ", кэш прав Axiom " + onOff(st.cheap().axiomPermCache())
+			+ "; трекер " + onOff(st.tracker()) + "; сущности " + onOff(st.entities() && pw.rozb.mc.threads.area.AreaGate.blocked() == null) + "; блоки " + onOff(st.blocks()));
+		String blocked = pw.rozb.mc.threads.area.AreaGate.blocked();
+		if (blocked != null) out.add("Этап 2.2 (сущности по областям) не включён при старте: " + blocked);
+		for (String n : ThreadsConflicts.notes()) out.add("Несовместимый мод: " + n);
+		if (st.entities() && blocked == null) {
+			String e = pw.rozb.mc.threads.area.AreaGate.entitiesLine(), c = pw.rozb.mc.threads.area.AreaGate.chunksLine();
+			out.add("Фаза областей (этап 2.2): " + (e == null ? "итогов ещё нет (первые 1200 тиков миров)" : e));
+			if (c != null) out.add("  " + c);
+			String why = pw.rozb.mc.threads.area.AreaGate.mainReasonsLine();
+			if (why != null) out.add("  " + why);
+			String inv = pw.rozb.mc.threads.area.AreaCheck.line();
+			if (inv != null) out.add("  " + inv);
+			String shake = pw.rozb.mc.threads.area.AreaRuntime.shakeLine();
+			if (shake != null) out.add("  Отладка стенда: " + shake);
+			String serial = pw.rozb.mc.threads.area.AreaSerial.reason();
+			if (serial != null) out.add("  Фаза областей идёт в один поток: " + serial);
+			List<String> unread = pw.rozb.mc.threads.area.AreaSerial.unread();
+			if (!unread.isEmpty()) out.add("  Счётчики Carpet без присмотра (признак не найден, другая версия мода?): "
+				+ String.join(", ", unread));
+		}
+		out.add("Параметры: область " + s.areaSizeChunks() + " чанков, пул " + s.poolThreads()
+			+ " потоков, нарушения — " + s.violationMode().id() + ", период кэша createState " + s.createStateCachePeriodTicks()
+			+ " тиков");
+		// Счётчик нарушений — в начале: ответ по RCON обрезается на 4096 символов, а сторожа стендов читают его оттуда.
+		out.add("Нарушения: " + s.violations());
+		out.add(cacheLine(st.cheap().createStateCache(), s.createState()));
+		out.add(axiomLine(st.cheap().axiomPermCache(), s.axiomPerm()));
+		out.addAll(trackerLines(st.tracker(), s.trackerMode(), s.tracker()));
+		out.add(ghostLine(s.fixes().vmpGhostViewers(), s.fixStats()));
+		out.add(farSyncLine(s.fixes().vmpFarSync(), s.fixStats()));
+		if (s.configWarnings() > 0) {
+			out.add("Конфиг: заменено умолчаниями значений — " + s.configWarnings() + " (подробности в логе при старте)");
+		}
+		if (s.phases().isEmpty()) {
+			out.add("Время фаз за последнюю минуту: пока пусто");
+		} else {
+			out.add("Время фаз за последнюю минуту:");
+			s.phases().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(e -> out.add(
+				"  " + e.getKey() + ": вызовов " + e.getValue().count() + ", среднее " + ms(e.getValue().avgMs())
+					+ ", максимум " + ms(e.getValue().maxMs())));
+		}
+		if (st.entities() && blocked == null) out.add(pw.rozb.mc.threads.area.AreaHandlers.line());
+		if (!s.recentViolations().isEmpty()) {
+			out.add("Последние нарушения:");
+			for (String p : s.recentViolations()) out.add("  " + p);
+		}
+		return out;
+	}
+
+	public static String text(ThreadsStatus s) {
+		return String.join("\n", lines(s));
+	}
+
+	/** Строка о кэше createState: применился ли миксин и сколько тиков пересчитано и взято из кэша с запуска. */
+	static String cacheLine(boolean on, CreateStateStats.Snapshot c) {
+		String head = "Кэш createState: миксин " + c.mark().ru();
+		if (c.mark() == CreateStateStats.Mark.NOT_APPLIED) {
+			return head + (on ? " — кэш не работает, спавн ванильный" : "");
+		}
+		if (!on) return head + ", кэш выключен — createState на каждом тике, как в ваниле";
+		return head + "; с запуска пересчётов " + c.recomputes() + " (вне очереди " + c.unscheduled() + "), из кэша "
+			+ c.reuses();
+	}
+
+	/**
+	 * Строка о кэше прав Axiom: есть ли Axiom, применился ли миксин, сколько проверок с запуска шло по-настоящему и
+	 * сколько взято из кэша, сколько было сбросов; при сверке на стенде — её итог.
+	 */
+	static String axiomLine(boolean on, AxiomPermStats.Snapshot a) {
+		String head = "Кэш прав Axiom: " + a.mark().ru();
+		return switch (a.mark()) {
+			case ABSENT -> head + " — правки нет";
+			case NOT_APPLIED -> head + (on ? " — кэш не работает, права проверяются как без мода" : "");
+			case PENDING -> head;
+			case APPLIED -> {
+				if (!on) yield head + ", кэш выключен — права на каждом тике, как без мода; с запуска проверок " + a.checks();
+				String s = head + ", срок " + AxiomPermStats.TTL_MILLIS + " мс, сброс по LuckPerms "
+					+ (a.luckPerms() ? "есть" : "нет (LuckPerms не найден)") + "; с запуска настоящих проверок " + a.checks()
+					+ ", из кэша " + a.hits() + ", сбросов игрока " + a.playerResets() + ", всех " + a.allResets();
+				if (a.discarded() > 0) s += ", не положено после сброса " + a.discarded();
+				if (a.verified() > 0) {
+					s += "; сверка: " + a.verified() + ", расхождений " + a.mismatches()
+						+ (a.mismatches() > 0 ? " (возраст записи до " + a.mismatchMaxAgeMs() + " мс)" : "");
+				}
+				yield s;
+			}
+		};
+	}
+
+	/**
+	 * Строка об исправлении {@code fixes.vmpGhostViewers}: включено ли, применился ли миксин, сколько раз игроки уходили из
+	 * мира и сколько пар «трекер — ушедший игрок» снято (столько призраков VMP оставил бы).
+	 */
+	static String ghostLine(boolean on, VmpFixes.Snapshot f) {
+		String head = "Исправление vmpGhostViewers (вышедший игрок в seenBy): ";
+		if (!on) return head + "выключено — вышедший игрок остаётся у трекеров, как у VMP";
+		return switch (f.ghostViewers()) {
+			case OFF, PENDING -> head + "включено, " + f.ghostViewers().ru();
+			case ABSENT -> head + "VMP не найден — исправлять нечего";
+			case NOT_APPLIED -> head + "миксин не применился — вышедший игрок остаётся у трекеров, как у VMP";
+			case APPLIED -> head + "включено; с запуска уходов из мира " + f.departures() + ", снято пар " + f.ghostPairs()
+				+ (f.ghostPairs() > 0 ? " (за один уход до " + f.maxPerDeparture() + ")" : "");
+		};
+	}
+
+	/**
+	 * Строка об исправлении {@code fixes.vmpFarSync}: включено ли, на месте ли вызовы VMP и сколько раз трекер вне зоны
+	 * симуляции дотикан (столько раз клиенты получили позицию, которую VMP не отправил бы).
+	 */
+	static String farSyncLine(boolean on, VmpFixes.Snapshot f) {
+		String head = "Исправление vmpFarSync (позиция сущностей вне зоны симуляции): ";
+		if (!on) return head + "выключено — вне зоны трекер не шлёт сдвиги, как у VMP";
+		return switch (f.farSync()) {
+			case OFF, PENDING -> head + "включено, " + f.farSync().ru() + "; дотикано трекеров вне зоны " + f.farTicks();
+			case ABSENT -> head + "VMP не найден — исправлять нечего";
+			case NOT_APPLIED -> head + "миксин VMP не применился (фаза трекера исправляет сама); дотикано трекеров вне зоны "
+				+ f.farTicks();
+			case APPLIED -> head + "включено; с запуска дотикано трекеров вне зоны " + f.farTicks();
+		};
+	}
+
+	/**
+	 * Строки о фазе трекера (этап 1): состояние и причина, режим и пул, за параллельный тик в среднем — игроков, пар,
+	 * тиков трекеров, смен видимости, снятий и занятых потоков, реальные типы полей и итог проверки инвариантов.
+	 */
+	static List<String> trackerLines(boolean on, ThreadsConfig.TrackerMode mode, TrackerStats.Snapshot t) {
+		List<String> out = new ArrayList<>();
+		if (!on) {
+			out.add("Фаза трекера (этап 1): выключена в конфиге — трекер VMP как без мода");
+			return out;
+		}
+		// режим — тот, в котором фаза реально идёт (full без свойства стенда превращается в compute), а не из конфига
+		ThreadsConfig.TrackerMode m = t.state() == TrackerStats.State.OFF ? mode : t.mode();
+		String head = "Фаза трекера (этап 1): " + t.state().ru() + ", режим " + m.id()
+			+ (m == ThreadsConfig.TrackerMode.SEQUENTIAL ? " (исходный путь VMP, только замер и проверка)" : ", пул " + t.pool());
+		if (!t.reason().isEmpty()) head += " — " + t.reason();
+		out.add(head);
+		if (m != ThreadsConfig.TrackerMode.SEQUENTIAL) out.add("  " + poolingLine(t, m));
+		if (t.ticks() > 0) {
+			out.add("  тиков фазы " + t.ticks() + ", параллельно " + t.parallelTicks() + ", мало работы (путь VMP) "
+				+ t.smallTicks() + (t.quarantine() > 0 ? "; в карантине трекеров " + t.quarantine() : ""));
+		}
+		if (t.parallelTicks() > 0) {
+			out.add("  за параллельный тик в среднем: игроков " + num(t.perTick(t.players())) + ", пар " + num(t.perTick(t.pairs()))
+				+ ", тиков трекеров " + num(t.perTick(t.ticked())) + ", смен видимости " + num(t.perTick(t.flips()))
+				+ ", снятий " + num(t.perTick(t.removes())) + ", в staging " + num(t.perTick(t.staged()))
+				+ ", занято потоков (с главным) " + num(t.avgBusy()));
+		}
+		if (t.dispatch() != null && t.dispatch().any()) out.add("  " + t.dispatch().line());
+		if (!t.entityMapType().isEmpty()) {
+			out.add("  типы: entityMap — " + shortName(t.entityMapType()) + ", seenBy — " + shortName(t.seenByType()));
+		}
+		if (t.checks() > 0) {
+			out.add("  инварианты: проверок " + t.checks() + ", пар " + t.checkedPairs() + ", нарушений " + t.violations()
+				+ ", отставание VMP (неподвижные пары) " + t.lag() + ", призраки VMP после выпуска из staging (пар × проверок) "
+				+ t.vmpGhosts());
+		}
+		return out;
+	}
+
+	/** Что из фазы идёт в пуле сверх шага 1: тик трекеров зоны (только compute) и обход шага 0; откуда включено. */
+	static String poolingLine(TrackerStats.Snapshot t, ThreadsConfig.TrackerMode m) {
+		// тик трекеров в пуле — только compute: в full трекеры и так тикают в пуле, своим шагом
+		boolean tick = t.poolTick() && m == ThreadsConfig.TrackerMode.COMPUTE;
+		String src = t.trackerPool() ? " (\"trackerPool\": true)" : t.poolTick() || t.poolStep0() ? " (свойство JVM стенда)" : "";
+		return "в пуле: тик трекеров — " + (tick ? "да" : "нет") + ", шаг 0 — " + (t.poolStep0() ? "да" : "нет") + src;
+	}
+
+	private static String shortName(String cls) {
+		int i = cls.lastIndexOf('.');
+		return i < 0 ? cls : cls.substring(i + 1);
+	}
+
+	private static String num(double v) {
+		return String.format(RU, "%.1f", v);
+	}
+
+	private static String onOff(boolean b) {
+		return b ? "вкл" : "выкл";
+	}
+
+	private static String ms(double v) {
+		return String.format(RU, "%.2f мс", v);
+	}
+}
