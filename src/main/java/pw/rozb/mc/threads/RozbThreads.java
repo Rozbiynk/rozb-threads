@@ -68,6 +68,21 @@ public final class RozbThreads implements ModInitializer {
 		for (String n : conflicts.notes()) LOG.warn("Несовместимый мод: {}", n);
 		ThreadsConflicts.remember(conflicts.notes());
 		ThreadsConfig c = conflicts.config();
+		// режим «только статистика» — как решил загрузчик миксинов: файл могли поправить между загрузкой миксинов и
+		// инициализацией мода, а без миксинов этапы (или с миксинами без этапов) работать не должны
+		ThreadsConfig atMixins = pw.rozb.mc.threads.tracker.TrackerGate.loaded();
+		if (atMixins != null && atMixins.statsOnly() != c.statsOnly()) {
+			LOG.warn("Конфиг: statsOnly изменился после загрузки миксинов — берётся конфиг загрузки (statsOnly {})",
+				atMixins.statsOnly());
+			c = atMixins;
+		}
+		ThreadsState.statsOnly(c.statsOnly());
+		if (c.statsOnly()) {
+			LOG.warn("Режим «только статистика» (statsOnly): мод в тик не вмешивается — этапы, кэши, ускорения, исправления "
+				+ "VMP и автосохранение со сроком выключены, остальные ключи конфига не действуют; остаётся замер тика{}",
+				c.debugReport().active() ? " и отладочная отправка (debugReport)"
+					: " (отладочная отправка выключена — сводки никуда не уходят)");
+		}
 
 		String version = FabricLoader.getInstance().getModContainer(MOD_ID)
 			.map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
@@ -87,8 +102,9 @@ public final class RozbThreads implements ModInitializer {
 		refresher.scheduleWithFixedDelay(RozbThreads::refreshSafely, 1, 1, TimeUnit.SECONDS);
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> refresher.shutdownNow());
 		// обработчик кэша createState зовётся из tickChunks каждого мира на каждом тике (кроме /tick freeze): за первые
-		// тики его не было — миксин пропущен (ошибка применения при необязательном конфиге миксинов или чужая правка)
-		ServerTickEvents.END_SERVER_TICK.register(s -> {
+		// тики его не было — миксин пропущен (ошибка применения при необязательном конфиге миксинов или чужая правка).
+		// В режиме «только статистика» миксинов нет вовсе — проверять нечего
+		if (!c.statsOnly()) ServerTickEvents.END_SERVER_TICK.register(s -> {
 			if (s.getTickCount() != MIXIN_CHECK_TICKS) return;
 			CreateStateStats cs = ThreadsState.createState();
 			if (cs.mark() != CreateStateStats.Mark.PENDING) return;
@@ -98,7 +114,8 @@ public final class RozbThreads implements ModInitializer {
 				+ "кэш выключен, спавн ванильный", MIXIN_CHECK_TICKS);
 		});
 
-		registerAxiomPerms();
+		// кэш прав Axiom: в режиме «только статистика» ни загрузки класса Axiom при запуске, ни обработчиков входа и выхода
+		if (!c.statsOnly()) registerAxiomPerms();
 		registerDebugReport(c, version);
 		registerVmpFixes(c);
 		registerSpreadSave(c);
@@ -115,7 +132,7 @@ public final class RozbThreads implements ModInitializer {
 		pw.rozb.mc.threads.area.AreaInvariants.strict(c.violationMode() == ThreadsConfig.ViolationMode.STRICT);
 		String shake = AreaRuntime.shakeLine();
 		if (shake != null && c.stages().entities()) LOG.warn("Фаза областей, отладка стенда: {}", shake);
-		if (AreaGate.probe()) AreaProbe.register(c.areaSizeChunks(), c.effectivePoolThreads());
+		if (AreaGate.probe() && !c.statsOnly()) AreaProbe.register(c.areaSizeChunks(), c.effectivePoolThreads());
 		if (c.stages().entities() && AreaGate.blocked() == null) {
 			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}",
 				c.areaSizeChunks(), AreaRuntime.poolThreads());
@@ -126,6 +143,17 @@ public final class RozbThreads implements ModInitializer {
 			ServerLifecycleEvents.SERVER_STARTING.register(s -> {
 				// команды-счётчики Carpet: пока активны, фаза областей идёт в один поток
 				pw.rozb.mc.threads.area.AreaCarpet.register();
+				// ускорения спавна: миксин мог отвалиться целиком — этап не мешает, только отметка и строка в лог
+				try {
+					java.util.List<String> lost = pw.rozb.mc.threads.area.AreaStartupCheck.speedups(net.minecraft.world.level.NaturalSpawner.class);
+					if (!lost.isEmpty() && MixinMarks.notApplied("спавн: ускорения попытки (AreaSpawnMixin)",
+							"в NaturalSpawner не вшиты " + String.join(", ", lost))) {
+						LOG.warn("Вставка не встала — спавн в потоках областей: в NaturalSpawner не вшиты обработчики AreaSpawnMixin {} "
+							+ "(ошибка применения выше в логе?); попытки спавна идут ванильным путём", String.join(", ", lost));
+					}
+				} catch (Throwable t) {
+					LOG.warn("Не удалось проверить миксин ускорений спавна: {}", t.toString());
+				}
 				java.util.List<String> problems = pw.rozb.mc.threads.area.AreaStartupCheck.problems(
 					net.minecraft.server.level.ChunkMap.class, net.minecraft.world.level.Level.class,
 					net.minecraft.server.ServerScoreboard.class, net.minecraft.world.level.redstone.CollectingNeighborUpdater.class,
@@ -150,6 +178,10 @@ public final class RozbThreads implements ModInitializer {
 			.then(dryRunCommand(version))
 			.then(trackerCommand())));
 
+		if (c.statsOnly()) {
+			LOG.info("rozb-threads {} загружен, конфиг {}; режим «только статистика»", version, file.getFileName());
+			return;
+		}
 		LOG.info("rozb-threads {} загружен, конфиг {}; кэш createState {}{}; кэш прав Axiom {}; фаза трекера {}", version,
 			file.getFileName(), c.stages().cheap().createStateCache() ? "включён, период " : "выключен",
 			c.stages().cheap().createStateCache() ? c.createStateCachePeriodTicks() + " тиков" : "",
@@ -239,13 +271,16 @@ public final class RozbThreads implements ModInitializer {
 	}
 
 	/**
-	 * Отладочный режим с отправкой на сервер разработчика ({@code debugReport}): выключен —
-	 * ни потока, ни обработчиков, ни сети. Включён — статическая часть (версии, моды, конфиг, железо, флаги JVM), часы
-	 * тика, brand и MOTD сервера при запуске и раз в промежуток сводки, финальная пачка при остановке.
+	 * Отладочный режим с отправкой на сервер разработчика ({@code debugReport}; включён по умолчанию): выключен
+	 * ({@code "enabled": false}) — ни потока, ни обработчиков, ни сети. Включён — статическая часть (версии, моды,
+	 * конфиг, железо, флаги JVM, признак режима «только статистика»), часы тика, число сущностей и игроков на конце
+	 * тика, brand сервера при запуске и раз в промежуток сводки (MOTD не отправляется: там бывают название и адрес
+	 * сервера), финальная пачка при остановке. Всё — через события Fabric API, без миксинов: так же и в режиме «только
+	 * статистика».
 	 */
 	private static void registerDebugReport(ThreadsConfig c, String version) {
 		ThreadsConfig.DebugReport cfg = c.debugReport();
-		if (!cfg.enabled()) return;
+		if (!cfg.active()) return;
 		FabricLoader fl = FabricLoader.getInstance();
 		java.util.function.Function<String, String> ver = id -> fl.getModContainer(id)
 			.map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("");
@@ -257,21 +292,48 @@ public final class RozbThreads implements ModInitializer {
 		}
 		mods.sort(java.util.Comparator.comparing(DebugStatic.Mod::id));
 		DebugStatic.Base base = DebugStatic.base(version, ver.apply("minecraft"), ver.apply("fabricloader"),
-			ver.apply("fabric-api"), mods, c.toJson());
+			ver.apply("fabric-api"), mods, c.toJson(), c.statsOnly());
 		DebugReporter.start(cfg, c.violationMode().id(), base, version, LOG);
 		ServerTickEvents.START_SERVER_TICK.register(s -> DebugReporter.tickStart());
 		ServerTickEvents.END_SERVER_TICK.register(s -> {
-			if (DebugReporter.tickEnd()) DebugReporter.serverInfo(s.getServerModName(), s.getMotd());
+			DebugReporter.counts(tickedEntities(s), s.getPlayerCount());
+			if (DebugReporter.tickEnd()) DebugReporter.serverInfo(s.getServerModName());
 		});
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
 			DebugReporter.entityNames(t -> t instanceof net.minecraft.world.entity.EntityType<?> type
 				? net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString() : String.valueOf(t));
-			DebugReporter.serverInfo(s.getServerModName(), s.getMotd());
+			DebugReporter.serverInfo(s.getServerModName());
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> DebugReporter.stop());
-		LOG.warn("Отладочный режим включён (debugReport): сервер «{}», пачка раз в {} с на {}; что отправляется — "
-			+ "README, раздел debugReport{}", cfg.serverName(), cfg.periodSeconds(), cfg.endpoint(),
-			cfg.includeProfile() ? "; includeProfile зарезервирован — профиль spark не отправляется" : "");
+		LOG.warn("Отладочная отправка включена (debugReport, по умолчанию): сервер «{}», пачка раз в {} с на {}; "
+			+ "без ников, UUID, IP и MOTD, состав — README, раздел debugReport; выключить — \"debugReport\": "
+			+ "{\"enabled\": false} в config/rozb_threads/config.json{}", cfg.serverName(), cfg.periodSeconds(),
+			cfg.endpoint(), cfg.includeProfile() ? "; includeProfile зарезервирован — профиль spark не отправляется" : "");
+	}
+
+	/** Ванильный порог {@code ServerLevel.EMPTY_TIME_NO_TICK}: столько тиков без игроков и тикетов — и сущности мира не тикаются. */
+	private static final int EMPTY_TIME_NO_TICK = 300;
+	private static boolean entityCountBroken;
+
+	/**
+	 * Сущностей в списках тика миров, где сущности в этом тике тикались ({@code emptyTime} меньше порога — то же
+	 * условие, что у ванильного {@code ServerLevel.tick}): ровно столько обходит {@code EntityTickList.forEach} — и
+	 * ваниль, и фаза областей. Только чтение полей (виденер), главный поток на конце тика сервера. Поле не читается
+	 * (другой мод переписал мир) — один WARN, дальше 0.
+	 */
+	static int tickedEntities(net.minecraft.server.MinecraftServer s) {
+		if (entityCountBroken) return 0;
+		try {
+			int n = 0;
+			for (net.minecraft.server.level.ServerLevel l : s.getAllLevels()) {
+				if (l.emptyTime < EMPTY_TIME_NO_TICK) n += l.entityTickList.active.size();
+			}
+			return n;
+		} catch (RuntimeException | LinkageError e) {
+			entityCountBroken = true;
+			LOG.warn("Отладочная отправка: число сущностей не читается ({}), в сводках дальше 0", e.toString());
+			return 0;
+		}
 	}
 
 	/**

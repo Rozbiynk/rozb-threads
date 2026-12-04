@@ -17,7 +17,18 @@ public final class ThreadsState {
 	private static final AxiomPermStats AXIOM_PERM = new AxiomPermStats();
 	private static final TrackerStats TRACKER = new TrackerStats();
 
+	private static volatile boolean statsOnly;
+
 	private ThreadsState() {
+	}
+
+	/** Режим «только статистика» ({@code "statsOnly": true}): мод в тик не вмешивается; ставит мод при запуске. */
+	public static boolean statsOnly() {
+		return statsOnly;
+	}
+
+	public static void statsOnly(boolean on) {
+		statsOnly = on;
 	}
 
 	public static PhaseTimer timer() {

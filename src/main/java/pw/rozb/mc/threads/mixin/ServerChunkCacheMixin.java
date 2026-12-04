@@ -11,10 +11,12 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.CreateStateCache;
+import pw.rozb.mc.threads.McTargets;
 import pw.rozb.mc.threads.CreateStateStats;
 import pw.rozb.mc.threads.PhaseTimer;
 import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsState;
+import pw.rozb.mc.threads.area.AreaChunks;
 
 /**
  * Кэш {@code NaturalSpawner.createState} (этап 0). Ванильный {@code tickChunks} каждый тик заново обходит
@@ -44,15 +46,21 @@ public abstract class ServerChunkCacheMixin {
 	@Unique
 	private String[] rozbThreads$phases;
 
-	@WrapOperation(method = "tickChunks(Lnet/minecraft/util/profiling/ProfilerFiller;)V", require = 0,
-		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/NaturalSpawner;createState(ILnet/minecraft/server/level/ServerLevel;"
-			+ "Lnet/minecraft/world/level/NaturalSpawner$ChunkGetter;Lnet/minecraft/world/level/LocalMobCapCalculator;)"
-			+ "Lnet/minecraft/world/level/NaturalSpawner$SpawnState;"))
+	@WrapOperation(method = McTargets.TICK_CHUNKS, require = 0, at = @At(value = "INVOKE", target = McTargets.CREATE_STATE))
+	//#if MC>=26.3
 	private NaturalSpawner.SpawnState rozbThreads$cachedCreateState(int spawnableChunkCount, ServerLevel createLevel,
 			NaturalSpawner.ChunkGetter chunkGetter, LocalMobCapCalculator mobCaps, Operation<NaturalSpawner.SpawnState> original) {
 		CreateStateStats stats = ThreadsState.createState();
 		// 26.3: createState сам берёт createLevel.getAllEntities(); исходный вызов получает мир, а не список
 		Iterable<Entity> entities = createLevel.getAllEntities();
+		AreaChunks.Create call = (list, getter, caps) -> original.call(spawnableChunkCount, createLevel, getter, caps);
+	//#else
+	//$ private NaturalSpawner.SpawnState rozbThreads$cachedCreateState(int spawnableChunkCount, Iterable<Entity> entities,
+	//$ 		NaturalSpawner.ChunkGetter chunkGetter, LocalMobCapCalculator mobCaps, Operation<NaturalSpawner.SpawnState> original) {
+	//$ 	CreateStateStats stats = ThreadsState.createState();
+	//$ 	// 26.2: список сущностей приходит параметром (C2ME notickvd подменяет его фильтром) — ваниль обходит переданный
+	//$ 	AreaChunks.Create call = (list, getter, caps) -> original.call(spawnableChunkCount, list, getter, caps);
+	//#endif
 		if (stats.seen()) RozbThreads.LOG.info("Кэш createState: миксин в ServerChunkCache.tickChunks применился, кэш {}",
 			stats.enabled() ? "включён, период " + stats.period() + " тиков" : "выключен (выключатель в конфиге)");
 		PhaseTimer timer = ThreadsState.timer();
@@ -65,8 +73,7 @@ public abstract class ServerChunkCacheMixin {
 		}
 		if (!stats.enabled()) {
 			long t = timer.now();
-			NaturalSpawner.SpawnState s = pw.rozb.mc.threads.area.AreaChunks.create(level, spawnableChunkCount, entities,
-				chunkGetter, mobCaps, (list, getter, caps) -> original.call(spawnableChunkCount, createLevel, getter, caps));
+			NaturalSpawner.SpawnState s = AreaChunks.create(level, spawnableChunkCount, entities, chunkGetter, mobCaps, call);
 			timer.record(phases[0], timer.now() - t);
 			return s;
 		}
@@ -82,8 +89,7 @@ public abstract class ServerChunkCacheMixin {
 			timer.record(phases[1], timer.now() - t);
 			return s;
 		}
-		NaturalSpawner.SpawnState s = pw.rozb.mc.threads.area.AreaChunks.create(level, spawnableChunkCount, entities,
-			chunkGetter, mobCaps, (list, getter, caps) -> original.call(spawnableChunkCount, createLevel, getter, caps));
+		NaturalSpawner.SpawnState s = AreaChunks.create(level, spawnableChunkCount, entities, chunkGetter, mobCaps, call);
 		cache.put(s);
 		timer.record(phases[0], timer.now() - t);
 		return s;

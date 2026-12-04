@@ -39,7 +39,11 @@ import java.util.function.IntPredicate;
  */
 public final class TrackerRuntime {
 	/** Версия VMP, с которой сверены поля, методы и порт цикла {@code NearbyEntityTracking.tick0}. */
+	//#if MC>=26.3
 	public static final String VMP_VERSION = "0.2.0+beta.7.238+26.3";
+	//#else
+	//$ public static final String VMP_VERSION = "0.2.0+beta.7.236+26.2";
+	//#endif
 	/** Сколько ждать барьер после своей доли, мс (свойство JVM для стенда). */
 	static final long TIMEOUT_MS = Long.getLong("rozb.threads.tracker.timeoutMs", 5000L);
 	/**

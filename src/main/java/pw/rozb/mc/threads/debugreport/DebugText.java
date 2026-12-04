@@ -16,7 +16,7 @@ public final class DebugText {
 	public static final int MAX_MSG = 300;
 	public static final int MAX_FRAMES = 30;
 	public static final int MAX_FRAME = 200;
-	/** Строки static (brand, MOTD) — не длиннее. */
+	/** Строки static (brand) — не длиннее. */
 	public static final int MAX_STATIC = 512;
 
 	private static final Pattern QUOTED = Pattern.compile("'[^']*'|\"[^\"]*\"|«[^»]*»");
@@ -25,7 +25,6 @@ public final class DebugText {
 	private static final Pattern IPV4 = Pattern.compile("\\b\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?\\b");
 	private static final Pattern NUMBER = Pattern.compile("\\d+[.,]\\d+|\\d{2,}");
 	private static final Pattern SPACES = Pattern.compile("\\s+");
-	private static final Pattern FORMAT = Pattern.compile("§.?", Pattern.DOTALL);
 
 	private DebugText() {
 	}
@@ -46,11 +45,6 @@ public final class DebugText {
 	public static String clip(String s, int max) {
 		if (s == null) return "";
 		return s.length() <= max ? s : s.substring(0, max - 1) + "…";
-	}
-
-	/** MOTD без кодов форматирования {@code §x}. */
-	public static String plain(String motd) {
-		return motd == null ? "" : FORMAT.matcher(motd).replaceAll("");
 	}
 
 	/**

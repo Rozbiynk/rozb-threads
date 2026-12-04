@@ -111,4 +111,18 @@ class VmpFixesTest {
 		Files.writeString(f, "{\"fixes\":{\"vmpGhostViewers\":true}}");
 		assertFalse(VmpFixes.load(f).vmpGhostViewers()); // загрузчик миксинов читает один раз
 	}
+
+	@Test
+	void statsOnlyTurnsFixesOff(@TempDir Path dir) throws Exception {
+		// режим «только статистика»: исправления VMP не ставятся и при VMP, и при явно включённых ключах
+		Path f = dir.resolve("config.json");
+		Files.writeString(f, "{\"statsOnly\":true,\"fixes\":{\"vmpGhostViewers\":true,\"vmpFarSync\":true}}");
+		ThreadsConfig.Fixes c = VmpFixes.read(f);
+		assertEquals(ThreadsConfig.Fixes.NONE, c);
+		assertEquals(ThreadsConfig.load(f).config().fixes(), c);
+		for (String m : new String[] {"VmpGhostViewersMixin", "VmpFarSyncMixin", "VmpFixTrackedAccess"}) {
+			assertFalse(VmpFixes.apply(c, "pw.rozb.mc.threads.mixin.vmpfix." + m, true), m);
+		}
+		assertFalse(VmpFixes.farSyncOn());
+	}
 }

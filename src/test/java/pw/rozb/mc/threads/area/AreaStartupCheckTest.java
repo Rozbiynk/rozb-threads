@@ -66,6 +66,19 @@ class AreaStartupCheckTest {
 	}
 
 	@Test
+	void spawnSpeedupsChecked() {
+		Class<?> full = scoreboard("Spawner",
+			AreaStartupCheck.SPAWN, "wrapOperation$zza000$rozbThreads$nearestByGrid",
+			AreaStartupCheck.SPAWN, "wrapOperation$zza001$rozbThreads$rememberMobs",
+			AreaStartupCheck.SPAWN, "wrapOperation$zza002$rozbThreads$recallMobs");
+		assertEquals(List.of(), AreaStartupCheck.speedups(full));
+		// миксин отвалился целиком — в классе нет ни одного обработчика; чужой миксин с тем же именем не в счёт
+		Class<?> none = scoreboard("BareSpawner", "some.other.Mixin", "rozbThreads$rememberMobs");
+		assertEquals(List.of("rozbThreads$nearestByGrid", "rozbThreads$rememberMobs", "rozbThreads$recallMobs"),
+			AreaStartupCheck.speedups(none));
+	}
+
+	@Test
 	void neighborUpdaterChecked() {
 		Class<?> full = scoreboard("Teams",
 			AreaStartupCheck.TEAMS, "wrapMethod$zza000$rozbThreads$addLater",

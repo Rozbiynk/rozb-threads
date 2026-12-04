@@ -16,7 +16,7 @@ class ThreadsConflictsTest {
 		ThreadsConfig f = ThreadsConfig.defaults();
 		return new ThreadsConfig(new ThreadsConfig.Stages(new ThreadsConfig.Cheap(true, true), true, true, false),
 			f.areaSizeChunks(), f.poolThreads(), f.violationMode(), f.createStateCachePeriodTicks(), f.mainThreadEntities(),
-			f.markedMods(), f.trackerMode(), true, false, true, true, true, false, f.fixes(), new ThreadsConfig.Autosave(true, 30),
+			f.markedMods(), f.trackerMode(), true, true, true, true, false, f.fixes(), new ThreadsConfig.Autosave(true, 30),
 			f.debugReport());
 	}
 

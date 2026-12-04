@@ -1,0 +1,89 @@
+// Source preprocessor for building against other Minecraft versions (used by mc.gradle).
+// Sources in src/ target the main version (26.3) and are compiled as-is by the root project;
+// variant subprojects run Java sources and the access widener through this preprocessor first.
+//
+// In Java files:
+//   //#if MC>=26.3            condition: MC with ==, !=, <, <=, >, >=, combined with && and ||
+//   active branch lines
+//   //#elif MC<26.2
+//   //$ inactive branch lines (commented with "//$ ")
+//   //#else
+//   //$ ...
+//   //#endif
+//
+// In hash-commented files (access widener): #if, #elif, #else, #endif and "#$ ".
+// Simple API renames: list of [belowVersion, substring, replacement].
+
+def ver = { String s -> s.tokenize('.').collect { it as int } }
+
+def cmp = { String a, String b ->
+	def x = ver(a), y = ver(b)
+	for (int i = 0; i < Math.max(x.size(), y.size()); i++) {
+		int d = (i < x.size() ? x[i] : 0) - (i < y.size() ? y[i] : 0)
+		if (d != 0) return d
+	}
+	0
+}
+
+def cond = { String expr, String mc ->
+	expr.split(/\|\|/).any { alt ->
+		alt.split(/&&/).every { t ->
+			def m = (t.trim() =~ /^MC\s*(==|!=|<=|>=|<|>)\s*([0-9.]+)$/)
+			if (!m.matches()) throw new GradleException("preprocessor: invalid condition '${t.trim()}'")
+			int c = cmp(mc, m.group(2))
+			switch (m.group(1)) {
+				case '==': return c == 0
+				case '!=': return c != 0
+				case '<': return c < 0
+				case '<=': return c <= 0
+				case '>': return c > 0
+				default: return c >= 0
+			}
+		}
+	}
+}
+
+def process = { String text, String mc, List renames, String name, boolean hash = false ->
+	String d = hash ? '#' : '//#'
+	def offRe = hash ? /^(\s*)#\$ ?(.*)$/ : /^(\s*)\/\/\$ ?(.*)$/
+	String off = hash ? '#$ ' : '//$ '
+	def out = new StringBuilder()
+	// stack entries: [parentActive, branchTaken, currentActive]
+	def stack = []
+	boolean active = true
+	text.eachLine { line ->
+		def t = line.trim()
+		if (t.startsWith(d + 'if ')) {
+			stack.push([active, false, false])
+			boolean on = cond(t.substring(d.length() + 3), mc)
+			stack[-1][1] = on
+			stack[-1][2] = on
+			active = stack[-1][0] && on
+		} else if (t.startsWith(d + 'elif ')) {
+			if (stack.isEmpty()) throw new GradleException("preprocessor: $name: ${d}elif without ${d}if")
+			boolean on = !stack[-1][1] && cond(t.substring(d.length() + 5), mc)
+			if (on) stack[-1][1] = true
+			active = stack[-1][0] && on
+		} else if (t == d + 'else') {
+			if (stack.isEmpty()) throw new GradleException("preprocessor: $name: ${d}else without ${d}if")
+			boolean on = !stack[-1][1]
+			stack[-1][1] = true
+			active = stack[-1][0] && on
+		} else if (t == d + 'endif') {
+			if (stack.isEmpty()) throw new GradleException("preprocessor: $name: ${d}endif without ${d}if")
+			active = stack.pop()[0]
+		} else if (!stack.isEmpty()) {
+			def m = (line =~ offRe)
+			String body = m.matches() ? m.group(1) + m.group(2) : line
+			if (active) line = body
+			else line = (body =~ /^(\s*)(.*)$/).with { it.matches() ? it.group(1) + off + it.group(2) : body }
+		}
+		if (active) renames.each { r -> if (cmp(mc, r[0]) < 0) line = line.replace(r[1], r[2]) }
+		if (line.endsWith('// @variant')) line = line.replaceFirst(/"[^"]*"/, "\"${mc}\"")
+		out.append(line).append('\n')
+	}
+	if (!stack.isEmpty()) throw new GradleException("preprocessor: $name: missing ${d}endif")
+	out.toString()
+}
+
+ext.mcPp = [cmp: cmp, cond: cond, process: process]

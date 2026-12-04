@@ -10,3 +10,6 @@ pluginManagement {
 }
 
 rootProject.name = 'rozb-threads'
+
+include 'mc-26.2'
+project(':mc-26.2').projectDir = file('mc/26.2')

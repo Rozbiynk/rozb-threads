@@ -80,7 +80,8 @@ public final class ThreadsConflicts {
 		ThreadsConfig r = new ThreadsConfig(new ThreadsConfig.Stages(new ThreadsConfig.Cheap(cache, st.cheap().axiomPermCache()),
 			tracker, st.entities(), st.blocks()), c.areaSizeChunks(), c.poolThreads(), c.violationMode(),
 			c.createStateCachePeriodTicks(), c.mainThreadEntities(), c.markedMods(), c.trackerMode(), c.trackerPool(),
-			c.spawnInEntities(), c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.areaOrderByTime(), c.fixes(), autosave, c.debugReport());
+			c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.areaOrderByTime(), c.fixes(), autosave, c.debugReport(),
+			c.statsOnly());
 		return new Result(r, List.copyOf(out));
 	}
 

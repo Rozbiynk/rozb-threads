@@ -10,10 +10,11 @@ import java.util.function.LongSupplier;
 
 /**
  * Отладочный режим с отправкой на сервер разработчика: точки сбора для кода мода и
- * отправка. Выключен (по умолчанию) — экземпляра нет, каждая точка сбора — одно чтение поля и выход; ни потока, ни сети.
+ * отправка. Включён по умолчанию; выключен ({@code "enabled": false}) — экземпляра нет, каждая точка сбора
+ * — одно чтение поля и выход; ни потока, ни сети.
  *
  * <p>Что собирается: сводки тика (раз в {@link #SUMMARY_MILLIS}), нарушения замка, таймауты и исключения фаз, зависший
- * тик главного потока, отказы на главный поток. Чего нет: ников, UUID игроков, IP, чата, команд, содержимого мира;
+ * тик главного потока, отказы на главный поток. Чего нет: ников, UUID игроков, IP, MOTD, чата, команд, содержимого мира;
  * место — только индексом области. Профиль spark не трогается.
  *
  * <p>Потоки: тик, фазы, области, сводка — только главный поток ({@link TickStats}); события — из любого (буфер под
@@ -36,7 +37,8 @@ public final class DebugReporter {
 	private final String mode;
 	private final DebugStatic.Base base;
 	private volatile JsonObject statics;
-	private String brand, motd;
+	private String brand;
+	private final String target;
 	private volatile Function<Object, String> entityNames;
 	/** Мир идущей фазы областей: его читают события потоков областей. Пишет главный поток перед фазой. */
 	private volatile String phaseDim;
@@ -53,7 +55,8 @@ public final class DebugReporter {
 		this.clock = clock;
 		this.mode = violationMode;
 		this.base = base;
-		this.statics = base == null ? null : DebugStatic.json(base, null, null);
+		this.statics = base == null ? null : DebugStatic.json(base, null);
+		this.target = cfg.endpoint() + " под именем «" + cfg.serverName() + "», раз в " + cfg.periodSeconds() + " с";
 		long period = cfg.periodSeconds() * 1000L;
 		this.buffer = new DebugBuffer(period + 2 * SUMMARY_MILLIS, SUMMARY_MILLIS);
 		this.sender = new DebugSender(buffer, () -> statics, cfg.serverName(), cfg.endpoint(), version, period, clock, log,
@@ -67,7 +70,7 @@ public final class DebugReporter {
 	 */
 	public static DebugReporter start(ThreadsConfig.DebugReport cfg, String violationMode, DebugStatic.Base base,
 			String version, Logger log) {
-		if (cfg == null || !cfg.enabled()) return null;
+		if (cfg == null || !cfg.active()) return null;
 		DebugReporter r = new DebugReporter(cfg, violationMode, base, version, System::currentTimeMillis, log);
 		on = r;
 		r.sender.start();
@@ -107,14 +110,22 @@ public final class DebugReporter {
 
 	// ---- главный поток ----
 
-	/** Brand и MOTD сервера (главный поток, при запуске и раз в промежуток сводки); изменились — static отправится заново. */
-	public static void serverInfo(String brand, String motd) {
+	/**
+	 * Brand сервера (главный поток, при запуске и раз в промежуток сводки); изменился — static отправится заново. MOTD
+	 * не берётся: там бывают название и адрес сервера.
+	 */
+	public static void serverInfo(String brand) {
 		DebugReporter r = on;
 		if (r == null || r.base == null) return;
-		if (java.util.Objects.equals(brand, r.brand) && java.util.Objects.equals(motd, r.motd)) return;
+		if (java.util.Objects.equals(brand, r.brand)) return;
 		r.brand = brand;
-		r.motd = motd;
-		r.statics = DebugStatic.json(r.base, brand, motd);
+		r.statics = DebugStatic.json(r.base, brand);
+	}
+
+	/** Куда идёт отправка для {@code /threads}: адрес и имя сервера; выключена — {@code null}. */
+	public static String target() {
+		DebugReporter r = on;
+		return r == null ? null : r.target;
 	}
 
 	public static void tickStart() {
@@ -125,7 +136,7 @@ public final class DebugReporter {
 		r.inTick = true;
 	}
 
-	/** Конец тика сервера; {@code true} — закрыт промежуток сводки (вызывающий может обновить brand и MOTD). */
+	/** Конец тика сервера; {@code true} — закрыт промежуток сводки (вызывающий может обновить brand). */
 	public static boolean tickEnd() {
 		DebugReporter r = on;
 		if (r == null || !r.inTick) return false;
@@ -147,10 +158,19 @@ public final class DebugReporter {
 		if (r != null) r.ticks.phase(p, nanos);
 	}
 
-	/** Фаза сущностей мира: областей и сущностей (в областях и на главном). */
-	public static void areas(int areas, int entities) {
+	/** Фаза сущностей мира: сколько областей раздано пулу. */
+	public static void areas(int areas) {
 		DebugReporter r = on;
-		if (r != null) r.ticks.areas(areas, entities);
+		if (r != null) r.ticks.areas(areas);
+	}
+
+	/**
+	 * Конец тика сервера, до {@link #tickEnd}: сущностей в списках тика миров, где сущности тикались, и игроков онлайн.
+	 * Считается одинаково и с включённым модом, и в режиме «только статистика».
+	 */
+	public static void counts(int entities, int players) {
+		DebugReporter r = on;
+		if (r != null) r.ticks.counts(entities, players);
 	}
 
 	/** Самая долгая область прохода фазы областей. */

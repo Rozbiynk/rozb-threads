@@ -20,7 +20,8 @@ import java.util.zip.GZIPOutputStream;
  * Пачка отладочной отправки, схема 1:
  * <pre>
  * {"schema":1,"kind":"batch"|"crash"|"stop","server":…,"instance":…,"seq":…,"sentAt":…,"static":{…}|null,
- *  "summaries":[{"t","ticks","mspt":{"med","p95","p99","max"},"phases":{…},"areas","entities","hotArea":{…}|null}],
+ *  "summaries":[{"t","ticks","mspt":{"med","p95","p99","max"},"phases":{…},"areas"|null,"entities","players",
+ *                "hotArea":{…}|null}],
  *  "events":[{"t","type","count","msg","stack":[…],"entity","dim","ax","az"}]}
  * </pre>
  * Неизвестное в событии — {@code null}. Тело — JSON в gzip; больше предела — обрезается: сначала старые сводки, потом
@@ -72,8 +73,9 @@ public final class DebugBatch {
 		JsonObject ph = new JsonObject();
 		for (Map.Entry<String, Double> e : s.phases().entrySet()) ph.addProperty(e.getKey(), e.getValue());
 		o.add("phases", ph);
-		o.addProperty("areas", s.areas());
+		o.add("areas", s.areas() == null ? JsonNull.INSTANCE : new JsonPrimitive(s.areas()));
 		o.addProperty("entities", s.entities());
+		o.addProperty("players", s.players());
 		if (s.hotArea() == null) {
 			o.add("hotArea", JsonNull.INSTANCE);
 		} else {

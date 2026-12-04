@@ -1,6 +1,7 @@
 package pw.rozb.mc.threads;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,12 +39,43 @@ class ThreadsConfigTest {
 		assertTrue(d.fixes().vmpGhostViewers());
 		assertEquals(new ThreadsConfig.Autosave(true, 30), d.autosave());
 		// на замере хуже или ещё не мерились
-		assertFalse(d.spawnInEntities());
 		assertFalse(d.areaOrderByTime());
 		assertFalse(d.fixes().vmpFarSync());
-		// отладочный режим — не скорость, а отправка данных
-		assertFalse(d.debugReport().enabled());
-		assertEquals(ThreadsConfig.DebugReport.OFF, d.debugReport());
+		// отладочная отправка включена по умолчанию (opt-out), имя к ней добавляет load
+		assertTrue(d.debugReport().enabled());
+		assertEquals(ThreadsConfig.DebugReport.DEFAULT, d.debugReport());
+		assertEquals("", d.debugReport().serverName());
+		assertEquals("https://threads.rozb.pw/api/report", d.debugReport().endpoint());
+		assertEquals(300, d.debugReport().periodSeconds());
+		assertFalse(d.debugReport().includeProfile());
+	}
+
+	/** Тот же конфиг без анонимного имени — чтобы сравнивать с {@link ThreadsConfig#defaults}. */
+	private static ThreadsConfig unnamed(ThreadsConfig c) {
+		ThreadsConfig.DebugReport dr = c.debugReport();
+		assertTrue(ThreadsConfig.DebugReport.AUTO_NAME.matcher(dr.serverName()).matches(), dr.serverName());
+		return new ThreadsConfig(c.stages(), c.areaSizeChunks(), c.poolThreads(), c.violationMode(),
+			c.createStateCachePeriodTicks(), c.mainThreadEntities(), c.markedMods(), c.trackerMode(), c.trackerPool(),
+			c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.areaOrderByTime(), c.fixes(), c.autosave(),
+			dr.withName(""), c.statsOnly());
+	}
+
+	@Test
+	void autoNameIsOnlyRandomHex() {
+		java.util.Set<String> seen = new java.util.HashSet<>();
+		for (int i = 0; i < 200; i++) {
+			String n = ThreadsConfig.newAutoName();
+			assertTrue(n.matches("auto-[0-9a-f]{8}"), n);
+			assertTrue(ThreadsConfig.DebugReport.AUTO_NAME.matcher(n).matches(), n);
+			// годится как serverName
+			assertTrue(ThreadsConfig.DebugReport.NAME.matcher(n).matches(), n);
+			seen.add(n);
+		}
+		// случайные, а не из чего-то постоянного (хост, адрес, путь)
+		assertTrue(seen.size() > 190, "повторов слишком много: " + seen.size());
+		// имя процесса — одно на запуск
+		assertEquals(ThreadsConfig.autoName(), ThreadsConfig.autoName());
+		assertTrue(ThreadsConfig.autoName().matches("auto-[0-9a-f]{8}"));
 	}
 
 	@Test
@@ -54,17 +86,22 @@ class ThreadsConfigTest {
 		assertEquals(d, r.config());
 		// все выключатели пишутся явно, и выключенные до замера — владелец сервера видит их в файле
 		JsonObject j = d.toJson();
-		for (String k : new String[] {"trackerPool", "areaChunkCache", "fastLayouts", "spawnCapSkip", "spawnInEntities",
-				"areaOrderByTime", "autosave", "fixes"}) {
+		for (String k : new String[] {"trackerPool", "areaChunkCache", "fastLayouts", "spawnCapSkip", "areaOrderByTime",
+				"autosave", "fixes"}) {
 			assertTrue(j.has(k), k);
 		}
-		assertFalse(j.get("spawnInEntities").getAsBoolean());
 		assertFalse(j.get("areaOrderByTime").getAsBoolean());
 		assertTrue(j.getAsJsonObject("fixes").has("vmpFarSync"));
 		assertFalse(j.getAsJsonObject("fixes").get("vmpFarSync").getAsBoolean());
-		// убранного исправления Async и отладочного режима в файле нет
+		// убранных исправления Async и конвейера спавна в файле нет
 		assertFalse(j.getAsJsonObject("fixes").has("asyncLockOrder"));
-		assertFalse(j.has("debugReport"));
+		assertFalse(j.has("spawnInEntities"));
+		// отладочная отправка видна в файле: владелец видит "enabled": true и где её выключить
+		JsonObject dr = j.getAsJsonObject("debugReport");
+		assertTrue(dr.get("enabled").getAsBoolean());
+		assertEquals("https://threads.rozb.pw/api/report", dr.get("endpoint").getAsString());
+		assertEquals(300, dr.get("periodSeconds").getAsInt());
+		assertFalse(dr.has("includeProfile"));
 	}
 
 	@Test
@@ -130,6 +167,17 @@ class ThreadsConfigTest {
 			assertTrue(r.warnings().isEmpty(), v + " " + r.warnings());
 			assertEquals(ThreadsConfig.defaults(), r.config(), v);
 			assertFalse(r.config().toJsonString().contains("asyncLockOrder"));
+		}
+	}
+
+	@Test
+	void oldFileWithSpawnInEntitiesIsReadSilently() {
+		// ключа больше нет; в старых файлах он ещё может быть записан — читается без предупреждения
+		for (String v : new String[] {"true", "false", "\"мусор\"", "null"}) {
+			ThreadsConfig.Result r = ThreadsConfig.parse("{\"spawnInEntities\":" + v + "}");
+			assertTrue(r.warnings().isEmpty(), v + " " + r.warnings());
+			assertEquals(ThreadsConfig.defaults(), r.config(), v);
+			assertFalse(r.config().toJsonString().contains("spawnInEntities"));
 		}
 	}
 
@@ -254,7 +302,6 @@ class ThreadsConfigTest {
 			"areaChunkCache", ThreadsConfig::areaChunkCache,
 			"fastLayouts", ThreadsConfig::fastLayouts,
 			"spawnCapSkip", ThreadsConfig::spawnCapSkip,
-			"spawnInEntities", ThreadsConfig::spawnInEntities,
 			"areaOrderByTime", ThreadsConfig::areaOrderByTime);
 		ThreadsConfig d = ThreadsConfig.defaults();
 		keys.forEach((k, get) -> {
@@ -354,14 +401,100 @@ class ThreadsConfigTest {
 	void missingFileIsCreatedWithDefaults(@TempDir Path dir) throws Exception {
 		Path f = dir.resolve("rozb_threads").resolve("config.json");
 		ThreadsConfig.Result r = ThreadsConfig.load(f);
-		assertEquals(ThreadsConfig.defaults(), r.config());
+		// умолчания и анонимное имя для отладочной отправки
+		assertEquals(ThreadsConfig.defaults(), unnamed(r.config()));
+		assertTrue(r.config().debugReport().active());
 		assertTrue(r.warnings().isEmpty());
 		assertTrue(Files.exists(f));
-		assertEquals(ThreadsConfig.defaults().toJsonString(), Files.readString(f));
-		// созданный файл читается без предупреждений
+		assertEquals(r.config().toJsonString(), Files.readString(f));
+		assertTrue(Files.readString(f).contains("\"serverName\": \"" + r.config().debugReport().serverName() + "\""));
+		// созданный файл читается без предупреждений, имя то же и файл не меняется
+		String text = Files.readString(f);
 		ThreadsConfig.Result again = ThreadsConfig.load(f);
-		assertEquals(ThreadsConfig.defaults(), again.config());
+		assertEquals(r.config(), again.config());
 		assertTrue(again.warnings().isEmpty());
+		assertEquals(text, Files.readString(f));
+	}
+
+	@Test
+	void existingFileWithoutNameGetsOnlyTheName(@TempDir Path dir) throws Exception {
+		// файл владельца без debugReport: дописывается только debugReport.serverName, остальное — как было
+		Path f = dir.resolve("config.json");
+		String text = "{\"poolThreads\": 5, \"markedMods\": [\"lithium\"], \"extra\": {\"x\": 1.50}, \"areaSizeChunks\": 16}";
+		Files.writeString(f, text);
+		ThreadsConfig.Result r = ThreadsConfig.load(f);
+		String name = r.config().debugReport().serverName();
+		assertTrue(ThreadsConfig.DebugReport.AUTO_NAME.matcher(name).matches(), name);
+		assertTrue(r.config().debugReport().active());
+		assertEquals(5, r.config().poolThreads());
+		// предупреждение только о чужом поле extra, как и без имени
+		assertEquals(1, r.warnings().size(), r.warnings().toString());
+		JsonObject before = JsonParser.parseString(text).getAsJsonObject();
+		JsonObject after = JsonParser.parseString(Files.readString(f)).getAsJsonObject();
+		JsonObject expected = before.deepCopy();
+		JsonObject dr = new JsonObject();
+		dr.addProperty("serverName", name);
+		expected.add("debugReport", dr);
+		assertEquals(expected, after);
+		// порядок ключей тот же, раздел — в конце; число записано как было
+		assertEquals(List.of("poolThreads", "markedMods", "extra", "areaSizeChunks", "debugReport"), List.copyOf(after.keySet()));
+		assertTrue(Files.readString(f).contains("1.50"));
+		// следующий запуск — то же имя, файл больше не меняется
+		String saved = Files.readString(f);
+		assertEquals(name, ThreadsConfig.load(f).config().debugReport().serverName());
+		assertEquals(saved, Files.readString(f));
+	}
+
+	@Test
+	void existingSectionWithoutNameGetsTheNameInside(@TempDir Path dir) throws Exception {
+		Path f = dir.resolve("config.json");
+		for (String section : new String[] {"{\"periodSeconds\": 600}", "{\"periodSeconds\": 600, \"serverName\": \"\"}",
+				"{\"serverName\": null, \"periodSeconds\": 600}", "{\"enabled\": true, \"periodSeconds\": 600}"}) {
+			Files.writeString(f, "{\"statsOnly\": true, \"debugReport\": " + section + "}");
+			ThreadsConfig.Result r = ThreadsConfig.load(f);
+			assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+			assertTrue(r.config().statsOnly(), section);
+			assertTrue(r.config().debugReport().active(), section);
+			assertEquals(600, r.config().debugReport().periodSeconds());
+			JsonObject after = JsonParser.parseString(Files.readString(f)).getAsJsonObject();
+			assertTrue(after.get("statsOnly").getAsBoolean());
+			JsonObject dr = after.getAsJsonObject("debugReport");
+			assertEquals(r.config().debugReport().serverName(), dr.get("serverName").getAsString(), section);
+			assertEquals(600, dr.get("periodSeconds").getAsInt());
+			JsonObject orig = JsonParser.parseString(section).getAsJsonObject();
+			assertEquals(orig.size() + (orig.has("serverName") ? 0 : 1), dr.size(), section);
+			// имя встаёт на место пустого, иначе — в конец раздела
+			List<String> keys = List.copyOf(dr.keySet());
+			if (orig.has("serverName")) assertEquals(List.copyOf(orig.keySet()), keys, section);
+			else assertEquals("serverName", keys.get(keys.size() - 1), section);
+		}
+	}
+
+	@Test
+	void explicitFalseSendsNothingAndKeepsFile(@TempDir Path dir) throws Exception {
+		Path f = dir.resolve("config.json");
+		for (String text : new String[] {"{\"debugReport\": {\"enabled\": false}}",
+				"{\"statsOnly\": true, \"debugReport\": {\"enabled\": false}}"}) {
+			Files.writeString(f, text);
+			ThreadsConfig.Result r = ThreadsConfig.load(f);
+			assertFalse(r.config().debugReport().enabled());
+			assertFalse(r.config().debugReport().active());
+			assertEquals("", r.config().debugReport().serverName());
+			assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+			// файл не тронут: ни имени, ни переформатирования
+			assertEquals(text, Files.readString(f));
+		}
+	}
+
+	@Test
+	void fileWithOwnNameIsKept(@TempDir Path dir) throws Exception {
+		Path f = dir.resolve("config.json");
+		String text = "{\"debugReport\": {\"serverName\": \"my-server\"}}";
+		Files.writeString(f, text);
+		ThreadsConfig.Result r = ThreadsConfig.load(f);
+		assertEquals("my-server", r.config().debugReport().serverName());
+		assertTrue(r.config().debugReport().active());
+		assertEquals(text, Files.readString(f));
 	}
 
 	@Test
@@ -369,9 +502,45 @@ class ThreadsConfigTest {
 		Path f = dir.resolve("config.json");
 		Files.writeString(f, "{ сломано");
 		ThreadsConfig.Result r = ThreadsConfig.load(f);
-		assertEquals(ThreadsConfig.defaults(), r.config());
-		assertFalse(r.warnings().isEmpty());
+		// умолчания и имя только в памяти — сервер не падает, файл не трогается
+		assertEquals(ThreadsConfig.defaults(), unnamed(r.config()));
+		assertTrue(r.config().debugReport().active());
+		assertTrue(r.warnings().stream().anyMatch(w -> w.contains("только в памяти")), r.warnings().toString());
 		assertEquals("{ сломано", Files.readString(f));
+		// файл с комментарием разбирается вольно, но при записи комментарий не сохранить — файл не трогается
+		String commented = "{\n  // мой пул\n  \"poolThreads\": 5\n}\n";
+		Files.writeString(f, commented);
+		ThreadsConfig.Result c = ThreadsConfig.load(f);
+		assertEquals(5, c.config().poolThreads());
+		assertTrue(c.config().debugReport().active());
+		assertTrue(c.warnings().stream().anyMatch(w -> w.contains("строгий JSON") && w.contains("только в памяти")),
+			c.warnings().toString());
+		assertEquals(commented, Files.readString(f));
+		// корень не объект — то же
+		Files.writeString(f, "[1, 2]");
+		assertTrue(ThreadsConfig.load(f).config().debugReport().active());
+		assertEquals("[1, 2]", Files.readString(f));
+		// в памяти имя одно на запуск: тот же, что у загрузчика миксинов при таком же файле
+		assertEquals(r.config().debugReport().serverName(), c.config().debugReport().serverName());
+	}
+
+	@Test
+	void unwritableFileKeepsNameInMemory(@TempDir Path dir) throws Exception {
+		Path sub = Files.createDirectory(dir.resolve("ro"));
+		Path f = sub.resolve("config.json");
+		Files.writeString(f, "{\"poolThreads\": 5}");
+		org.junit.jupiter.api.Assumptions.assumeTrue(sub.toFile().setWritable(false), "права каталога не меняются");
+		try {
+			org.junit.jupiter.api.Assumptions.assumeFalse(Files.isWritable(sub), "запуск от root: запись всё равно пройдёт");
+			ThreadsConfig.Result r = ThreadsConfig.load(f);
+			assertEquals(5, r.config().poolThreads());
+			assertTrue(r.config().debugReport().active());
+			assertTrue(r.warnings().stream().anyMatch(w -> w.contains("не дописано") && w.contains("только в памяти")),
+				r.warnings().toString());
+			assertEquals("{\"poolThreads\": 5}", Files.readString(f));
+		} finally {
+			sub.toFile().setWritable(true);
+		}
 	}
 
 	@Test
@@ -380,14 +549,15 @@ class ThreadsConfigTest {
 		Path asDir = dir.resolve("config.json");
 		Files.createDirectory(asDir);
 		ThreadsConfig.Result r = ThreadsConfig.load(asDir);
-		assertEquals(ThreadsConfig.defaults(), r.config());
+		assertEquals(ThreadsConfig.defaults(), unnamed(r.config()));
 		assertEquals(1, r.warnings().size());
+		assertTrue(r.warnings().get(0).contains("только в памяти"), r.warnings().toString());
 		// родитель — обычный файл: каталог создать нельзя
 		Path blocker = dir.resolve("blocker");
 		Files.writeString(blocker, "x");
 		ThreadsConfig.Result r2 = ThreadsConfig.load(blocker.resolve("config.json"));
-		// файл не создался — умолчания, их же увидит загрузчик миксинов (файла нет)
-		assertEquals(ThreadsConfig.defaults(), r2.config());
+		// файл не создался — умолчания, их же увидит загрузчик миксинов (файла нет); имя — только в памяти
+		assertEquals(ThreadsConfig.defaults(), unnamed(r2.config()));
 		assertEquals(1, r2.warnings().size());
 	}
 }

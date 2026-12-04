@@ -45,6 +45,23 @@ class ThreadsStatusTest {
 	}
 
 	@Test
+	void notAppliedSpeedupsInReport() {
+		MixinMarks.clear();
+		try {
+			assertFalse(ThreadsReport.text(sample()).contains("Не встали вставки"));
+			assertTrue(MixinMarks.notApplied("спавн: список мобов", "нет вызова mobsAt"));
+			// повторная отметка той же вставки — не новая (строка в лог одна)
+			assertFalse(MixinMarks.notApplied("спавн: список мобов", "другая причина"));
+			String t = ThreadsReport.text(sample());
+			assertTrue(t.contains("Не встали вставки (1; ускорения — без них работа идёт прежним путём): спавн: список мобов — "
+				+ "нет вызова mobsAt"), t);
+			assertEquals(null, ThreadsReport.notAppliedLine(List.of()));
+		} finally {
+			MixinMarks.clear();
+		}
+	}
+
+	@Test
 	void initialHasNoPhasesOrViolations() {
 		JsonObject o = JsonParser.parseString(
 			ThreadsStatus.initial("v", ThreadsConfig.defaults(), 0, 1L).toJsonString()).getAsJsonObject();

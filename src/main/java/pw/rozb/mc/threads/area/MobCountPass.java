@@ -181,8 +181,15 @@ final class MobCountPass {
 				asked = true;
 			}
 			if (chunk == null) continue;
+			//#if MC>=26.3
 			MobSpawnSettings.MobSpawnCost cost = e.level().environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, pos)
 				.getMobSpawnCost(e.getType());
+			//#else
+			//$ // 26.2: настройки спавна — биом шума чанка в точке (NaturalSpawner.getRoughBiome)
+			//$ MobSpawnSettings.MobSpawnCost cost = chunk.getNoiseBiome(net.minecraft.core.QuartPos.fromBlock(pos.getX()),
+			//$ 		net.minecraft.core.QuartPos.fromBlock(pos.getY()), net.minecraft.core.QuartPos.fromBlock(pos.getZ())).value()
+			//$ 	.getMobSettings().getMobSpawnCost(e.getType());
+			//#endif
 			if (cost != null) {
 				p.chargePos.add(pos);
 				p.charges.add(cost.charge());

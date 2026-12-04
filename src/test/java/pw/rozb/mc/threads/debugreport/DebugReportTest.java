@@ -88,14 +88,46 @@ class DebugReportTest {
 	// ---- конфиг ----
 
 	@Test
-	void configMissingOrEmptyIsOffWithoutWarnings() {
-		for (String text : new String[] {"{}", "{\"debugReport\":{}}"}) {
+	void configMissingOrEmptyIsOnWithoutNameAndWarnings() {
+		// включено по умолчанию, имя добавит ThreadsConfig.load
+		for (String text : new String[] {"{}", "{\"debugReport\":{}}", "{\"debugReport\":{\"serverName\":\"\"}}",
+				"{\"debugReport\":{\"serverName\":null}}", "{\"debugReport\":{\"enabled\":true}}"}) {
 			ThreadsConfig.Result r = ThreadsConfig.parse(text);
-			assertEquals(ThreadsConfig.DebugReport.OFF, r.config().debugReport());
+			assertEquals(ThreadsConfig.DebugReport.DEFAULT, r.config().debugReport(), text);
+			assertTrue(r.config().debugReport().needsName(), text);
+			assertFalse(r.config().debugReport().active(), text);
 			assertTrue(r.warnings().stream().noneMatch(w -> w.contains("debugReport")), r.warnings().toString());
 		}
-		assertFalse(ThreadsConfig.defaults().debugReport().enabled());
-		assertFalse(ThreadsConfig.defaults().toJson().has("debugReport"));
+		assertTrue(ThreadsConfig.defaults().debugReport().enabled());
+		assertTrue(ThreadsConfig.defaults().toJson().getAsJsonObject("debugReport").get("enabled").getAsBoolean());
+		// без имени отправщик не запускается (имя к этому времени уже дал load)
+		assertNull(DebugReporter.start(ThreadsConfig.DebugReport.DEFAULT, "soft", base(), "v", null));
+		assertFalse(DebugReporter.on());
+	}
+
+	@Test
+	void configExplicitFalseIsOff() {
+		for (String text : new String[] {"{\"debugReport\":{\"enabled\":false}}",
+				"{\"debugReport\":{\"enabled\":false,\"serverName\":\"friend\"}}"}) {
+			ThreadsConfig.Result r = ThreadsConfig.parse(text);
+			assertFalse(r.config().debugReport().enabled(), text);
+			assertFalse(r.config().debugReport().needsName(), text);
+			assertFalse(r.config().debugReport().active(), text);
+			assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+			// запись и чтение: false остаётся false
+			assertFalse(ThreadsConfig.parse(r.config().toJsonString()).config().debugReport().enabled(), text);
+		}
+	}
+
+	@Test
+	void configBrokenSectionIsOffNotOn() {
+		// владелец явно что-то вписал, но криво — не отправлять
+		for (String text : new String[] {"{\"debugReport\":false}", "{\"debugReport\":\"off\"}",
+				"{\"debugReport\":{\"enabled\":\"false\"}}", "{\"debugReport\":{\"enabled\":0}}"}) {
+			ThreadsConfig.Result r = ThreadsConfig.parse(text);
+			assertFalse(r.config().debugReport().enabled(), text);
+			assertTrue(r.warnings().stream().anyMatch(w -> w.contains("debugReport")), r.warnings().toString());
+		}
 	}
 
 	@Test
@@ -118,12 +150,15 @@ class DebugReportTest {
 	}
 
 	@Test
-	void configWithoutGoodNameStaysOff() {
-		for (String name : new String[] {null, "\"\"", "\"имя\"", "\"a b\"", "\"" + "x".repeat(41) + "\"", "5"}) {
-			String field = name == null ? "" : ",\"serverName\":" + name;
+	void configWithBadNameStaysOff() {
+		for (String name : new String[] {"\"имя\"", "\"a b\"", "\"" + "x".repeat(41) + "\"", "5"}) {
+			String field = ",\"serverName\":" + name;
 			ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true" + field + "}}");
-			assertFalse(r.config().debugReport().enabled(), String.valueOf(name));
-			assertTrue(r.warnings().stream().anyMatch(w -> w.contains("отладочный режим не включён")), r.warnings().toString());
+			assertFalse(r.config().debugReport().enabled(), name);
+			assertFalse(r.config().debugReport().needsName(), name);
+			assertTrue(r.warnings().stream().anyMatch(w -> w.contains("отладочная отправка выключена")), r.warnings().toString());
+			// и без enabled (по умолчанию включено) — тоже выключено
+			assertFalse(ThreadsConfig.parse("{\"debugReport\":{\"serverName\":" + name + "}}").config().debugReport().enabled(), name);
 		}
 		// ровно 40 знаков — годится
 		assertTrue(ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"" + "x".repeat(40) + "\"}}")
@@ -236,7 +271,7 @@ class DebugReportTest {
 	}
 
 	private static DebugBuffer.Summary summary(long t) {
-		return new DebugBuffer.Summary(t, 600, 30, 40, 50, 60, Map.of("entities", 12.5), 10, 1000,
+		return new DebugBuffer.Summary(t, 600, 30, 40, 50, 60, Map.of("entities", 12.5), 10, 1000, 7,
 			new DebugBuffer.HotArea("minecraft:overworld", 3, -2, 8.25));
 	}
 
@@ -249,7 +284,8 @@ class DebugReportTest {
 		for (int i = 1; i <= 100; i++) {
 			st.phase(TickStats.Phase.ENTITIES, i * 100_000L);
 			st.phase(TickStats.Phase.ENTITIES, i * 100_000L); // второй мир
-			st.areas(i, 10 * i);
+			st.areas(i);
+			st.counts(10 * i, i % 7);
 			st.tick(i * 1_000_000L);
 		}
 		st.hot("minecraft:overworld", ((long) 5 << 32) | (-7 & 0xFFFFFFFFL), 9_000_000L);
@@ -263,11 +299,55 @@ class DebugReportTest {
 		assertEquals(100.0, s.max());
 		assertEquals(Set.of("entities"), s.phases().keySet());
 		assertEquals(10.0, s.phases().get("entities"));
-		assertEquals(50, s.areas());
+		assertEquals(Integer.valueOf(50), s.areas());
 		assertEquals(500, s.entities());
+		assertEquals(3, s.players());
 		assertEquals(new DebugBuffer.HotArea("minecraft:overworld", 5, -7, 9.0), s.hotArea());
 		// промежуток обнулён
 		assertNull(st.close(2));
+	}
+
+	@Test
+	void tickStatsWithoutAreaPhaseAsInStatsOnly() {
+		// режим «только статистика»: фаз и областей нет — фазы пустые, areas и hotArea null; тик, сущности, игроки — те же
+		TickStats st = new TickStats();
+		for (int i = 1; i <= 9; i++) {
+			st.counts(100 + i, 2);
+			st.tick(i * 2_000_000L);
+		}
+		DebugBuffer.Summary s = st.close(1);
+		assertEquals(9, s.ticks());
+		assertEquals(10.0, s.med());
+		assertEquals(18.0, s.max());
+		assertTrue(s.phases().isEmpty());
+		assertNull(s.areas());
+		assertNull(s.hotArea());
+		assertEquals(105, s.entities());
+		assertEquals(2, s.players());
+		JsonObject j = DebugBatch.summary(s);
+		assertEquals(Set.of("t", "ticks", "mspt", "phases", "areas", "entities", "players", "hotArea"), j.keySet());
+		assertTrue(j.get("areas").isJsonNull());
+		assertTrue(j.get("hotArea").isJsonNull());
+		assertEquals(0, j.getAsJsonObject("phases").size());
+		// следующий промежуток с фазой областей — areas снова число; без counts в тике — сущностей 0
+		st.areas(4);
+		st.tick(1_000_000L);
+		DebugBuffer.Summary s2 = st.close(2);
+		assertEquals(Integer.valueOf(4), s2.areas());
+		assertEquals(0, s2.entities());
+	}
+
+	@Test
+	void staticCarriesStatsOnlyFlag() {
+		assertFalse(DebugStatic.json(base(), null).get("statsOnly").getAsBoolean());
+		DebugStatic.Base b = base();
+		ThreadsConfig so = ThreadsConfig.parse("{\"statsOnly\":true}").config();
+		DebugStatic.Base on = new DebugStatic.Base(b.modVersion(), b.game(), b.fabricLoader(), b.fabricApi(), b.mods(),
+			so.toJson(), b.cpus(), b.heapMaxBytes(), b.jvmArgs(), so.statsOnly());
+		JsonObject s = DebugStatic.json(on, "fabric");
+		assertTrue(s.get("statsOnly").getAsBoolean());
+		assertTrue(s.getAsJsonObject("config").get("statsOnly").getAsBoolean());
+		assertFalse(s.getAsJsonObject("config").getAsJsonObject("stages").get("entities").getAsBoolean());
 	}
 
 	// ---- формат ----
@@ -287,7 +367,8 @@ class DebugReportTest {
 		assertEquals(99, o.get("sentAt").getAsLong());
 		assertTrue(o.get("static").isJsonNull());
 		JsonObject s = o.getAsJsonArray("summaries").get(0).getAsJsonObject();
-		assertEquals(Set.of("t", "ticks", "mspt", "phases", "areas", "entities", "hotArea"), s.keySet());
+		assertEquals(Set.of("t", "ticks", "mspt", "phases", "areas", "entities", "players", "hotArea"), s.keySet());
+		assertEquals(7, s.get("players").getAsInt());
 		assertEquals(Set.of("med", "p95", "p99", "max"), s.getAsJsonObject("mspt").keySet());
 		assertEquals(12.5, s.getAsJsonObject("phases").get("entities").getAsDouble());
 		assertEquals(Set.of("dim", "ax", "az", "ms"), s.getAsJsonObject("hotArea").keySet());
@@ -358,8 +439,8 @@ class DebugReportTest {
 	}
 
 	@Test
-	void staticHasVersionsModsBrandMotdAndNoSecrets() {
-		JsonObject s = DebugStatic.json(base(), "fabric", "§aДобро §lпожаловать" + "x".repeat(600));
+	void staticHasVersionsModsBrandAndNoSecretsNoMotd() {
+		JsonObject s = DebugStatic.json(base(), "fabric" + "x".repeat(600));
 		assertEquals("0.1.0+abc1234", s.get("modVersion").getAsString());
 		assertEquals("26.3", s.get("game").getAsString());
 		assertEquals(8, s.get("cpus").getAsInt());
@@ -369,13 +450,57 @@ class DebugReportTest {
 		List<String> args = new ArrayList<>();
 		for (JsonElement e : s.getAsJsonArray("jvmArgs")) args.add(e.getAsString());
 		assertEquals(List.of("-Xmx4G", "-XX:+UseG1GC"), args);
-		assertEquals("fabric", s.get("brand").getAsString());
-		assertTrue(s.get("motd").getAsString().startsWith("§aДобро §lпожаловать"));
-		assertTrue(s.get("motd").getAsString().length() <= DebugText.MAX_STATIC);
-		assertTrue(s.get("motdPlain").getAsString().startsWith("Добро пожаловать"));
-		assertTrue(s.get("motdPlain").getAsString().length() <= DebugText.MAX_STATIC);
+		assertTrue(s.get("brand").getAsString().startsWith("fabricx"));
+		assertTrue(s.get("brand").getAsString().length() <= DebugText.MAX_STATIC);
+		// MOTD (там бывают название и адрес сервера) не отправляется
+		assertFalse(s.has("motd"));
+		assertFalse(s.has("motdPlain"));
+		// в static нет ничего про игроков и адреса: только перечисленные поля
+		assertEquals(java.util.Set.of("modVersion", "statsOnly", "game", "fabricLoader", "fabricApi", "java", "os", "cpus",
+			"heapMaxMb", "jvmArgs", "mods", "config", "brand"), s.keySet());
 		assertEquals(List.of("-Xmx1G"), DebugStatic.jvmArgs(List.of("-Xmx1G", "-Dapi.KEY=1", "-Djavax.net.ssl.keyStorePassword=x",
 			"-Dbot.token=y", "-Dsecret=z")));
+	}
+
+	@Test
+	void jvmArgsPathsBecomePlaceholderFormKept() {
+		List<String> in = List.of(
+			"-javaagent:/home/alice/agents/spark-agent.jar",
+			"-Xlog:gc*:file=/var/log/mc/gc.log:time,uptime:filecount=5",
+			"-Djava.io.tmpdir=/tmp/mc tmp",
+			"-javaagent:C:\\Users\\Alice\\Minecraft\\agent.jar",
+			"-XX:HeapDumpPath=D:/dumps",
+			"-Dlog.dir=\\\\nas\\share\\logs",
+			"-Dconf=~/mc/server.properties",
+			"-Dother=~bob/x",
+			"-agentpath:/opt/yourkit/libyjpagent.so=port=10001,listen=all",
+			"-Djava.library.path=/usr/lib:/opt/lib",
+			"-Dupdate.url=https://example.org/alice/feed",
+			"-Xbootclasspath/a:/srv/boot.jar",
+			"-Xmx12G", "-XX:+UseZGC", "-Dfile.encoding=UTF-8", "-Dmixin.debug.export=true",
+			"-Xlog:gc*:file=gc.log:time", "-Dname=a/b", "-XX:ErrorFile=./hs_err.log");
+		assertEquals(List.of(
+			"-javaagent:<path>",
+			"-Xlog:gc*:file=<path>:time,uptime:filecount=5",
+			"-Djava.io.tmpdir=<path>",
+			"-javaagent:<path>",
+			"-XX:HeapDumpPath=<path>",
+			"-Dlog.dir=<path>",
+			"-Dconf=<path>",
+			"-Dother=<path>",
+			"-agentpath:<path>=port=10001,listen=all",
+			"-Djava.library.path=<path>:<path>",
+			"-Dupdate.url=<path>",
+			"-Xbootclasspath/a:<path>",
+			"-Xmx12G", "-XX:+UseZGC", "-Dfile.encoding=UTF-8", "-Dmixin.debug.export=true",
+			"-Xlog:gc*:file=gc.log:time", "-Dname=a/b", "-XX:ErrorFile=./hs_err.log"), DebugStatic.jvmArgs(in));
+		// в static уходит уже без путей
+		DebugStatic.Base b = base();
+		JsonObject s = DebugStatic.json(new DebugStatic.Base(b.modVersion(), b.game(), b.fabricLoader(), b.fabricApi(), b.mods(),
+			b.config(), b.cpus(), b.heapMaxBytes(), List.of("-Xmx4G", "-javaagent:/home/alice/a.jar"), b.statsOnly()), null);
+		List<String> args = new ArrayList<>();
+		for (JsonElement e : s.getAsJsonArray("jvmArgs")) args.add(e.getAsString());
+		assertEquals(List.of("-Xmx4G", "-javaagent:<path>"), args);
 	}
 
 	// ---- отправка на локальный сервер ----
@@ -385,7 +510,7 @@ class DebugReportTest {
 		try (Receiver rx = new Receiver()) {
 			AtomicLong now = new AtomicLong(1_000_000);
 			DebugReporter r = DebugReporter.install(new DebugReporter(cfg(rx.url(), 60), "soft", base(), "0.1.0+abc", now::get, null));
-			DebugReporter.serverInfo("fabric", "§aМир");
+			DebugReporter.serverInfo("fabric");
 			r.buffer.addSummary(summary(now.get()));
 			DebugReporter.violation("трекер: потерян зритель", 2, null);
 			assertTrue(r.sender.sendOnce("batch", false));
@@ -401,7 +526,7 @@ class DebugReportTest {
 			assertEquals(r.sender.instance(), b.get("instance").getAsString());
 			assertEquals(0, b.get("seq").getAsLong());
 			assertEquals("fabric", b.getAsJsonObject("static").get("brand").getAsString());
-			assertEquals("Мир", b.getAsJsonObject("static").get("motdPlain").getAsString());
+			assertFalse(b.getAsJsonObject("static").has("motd"));
 			assertEquals(1, b.getAsJsonArray("summaries").size());
 			JsonObject ev = b.getAsJsonArray("events").get(0).getAsJsonObject();
 			assertEquals("violation", ev.get("type").getAsString());
@@ -416,11 +541,11 @@ class DebugReportTest {
 			assertEquals(0, b2.getAsJsonArray("summaries").size());
 			assertEquals(0, b2.getAsJsonArray("events").size());
 
-			// MOTD сменился — static снова
-			DebugReporter.serverInfo("fabric", "§bНовый мир");
+			// brand тот же — static не повторяется; сменился — static снова
+			DebugReporter.serverInfo("fabric");
 			assertTrue(r.sender.sendOnce("batch", false));
-			assertEquals("Новый мир", rx.got.get(2).body().getAsJsonObject("static").get("motdPlain").getAsString());
-			DebugReporter.serverInfo("Paper", "§bНовый мир");
+			assertTrue(rx.got.get(2).body().get("static").isJsonNull());
+			DebugReporter.serverInfo("Paper");
 			assertTrue(r.sender.sendOnce("batch", false));
 			assertEquals("Paper", rx.got.get(3).body().getAsJsonObject("static").get("brand").getAsString());
 		}

@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import pw.rozb.mc.threads.McTargets;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaChunks;
 
@@ -27,24 +28,31 @@ public abstract class AreaChunkTicksMixin {
 	@Shadow
 	private boolean spawnEnemies;
 
-	@Inject(method = "tickChunks(Lnet/minecraft/util/profiling/ProfilerFiller;)V", at = @At("HEAD"), require = 1)
+	@Inject(method = McTargets.TICK_CHUNKS, at = @At("HEAD"), require = 1)
 	private void rozbThreads$beginChunkTicks(CallbackInfo ci) {
 		AreaChunks.begin();
 	}
 
 	@Inject(method = "tickSpawningChunk", at = @At("HEAD"), cancellable = true, require = 1)
+	//#if MC>=26.3
 	private void rozbThreads$collectSpawningChunk(LevelChunk chunk, List<MobCategory> categories,
 			NaturalSpawner.SpawnState state, CallbackInfo ci) {
 		if (AreaChunks.collectSpawn(chunk, 1L, state)) ci.cancel();
 	}
+	//#else
+	//$ private void rozbThreads$collectSpawningChunk(LevelChunk chunk, long timeDiff, List<MobCategory> categories,
+	//$ 		NaturalSpawner.SpawnState state, CallbackInfo ci) {
+	//$ 	if (AreaChunks.collectSpawn(chunk, timeDiff, state)) ci.cancel();
+	//$ }
+	//#endif
 
-	@Inject(method = "tickChunks(Lnet/minecraft/util/profiling/ProfilerFiller;)V", require = 1,
+	@Inject(method = McTargets.TICK_CHUNKS, require = 1,
 		at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;tickCustomSpawners(Z)V"))
 	private void rozbThreads$runBeforeCustomSpawners(CallbackInfo ci) {
 		AreaChunks.run((ServerChunkCache) (Object) this, spawnEnemies);
 	}
 
-	@Inject(method = "tickChunks(Lnet/minecraft/util/profiling/ProfilerFiller;)V", at = @At("TAIL"), require = 1)
+	@Inject(method = McTargets.TICK_CHUNKS, at = @At("TAIL"), require = 1)
 	private void rozbThreads$runAtEnd(CallbackInfo ci) {
 		AreaChunks.run((ServerChunkCache) (Object) this, spawnEnemies);
 	}

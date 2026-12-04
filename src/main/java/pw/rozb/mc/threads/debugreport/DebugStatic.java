@@ -10,13 +10,23 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Статическая часть пачки: версии, моды, конфиг, железо, флаги JVM, brand и MOTD сервера. Собирается при запуске
- * ({@link Base}), brand и MOTD — при запуске сервера и заново раз в промежуток сводки; static уходит с первой пачкой и
+ * Статическая часть пачки: версии, моды, конфиг, железо, флаги JVM, brand сервера. Собирается при запуске
+ * ({@link Base}), brand — при запуске сервера и заново раз в промежуток сводки; static уходит с первой пачкой и
  * снова, когда изменился. Чистая Java: значения из загрузчика и сервера передаёт вызывающий.
  */
 public final class DebugStatic {
 	/** Флаг JVM с таким словом не отправляется целиком (там может быть пароль, ключ, токен). */
 	private static final Pattern SECRET = Pattern.compile("(?i)pass|token|key|secret|auth|cred");
+	/**
+	 * Путь файловой системы во флаге JVM: абсолютный Unix ({@code /…}), Windows ({@code C:\…}, {@code C:/…}), UNC
+	 * ({@code \\server\…}), домашний ({@code ~/…}, {@code ~user/…}) и адрес со схемой ({@code file:///…},
+	 * {@code http://…}). Начинается только в начале флага или после разделителя ({@code = : , ;}, пробел, кавычка,
+	 * {@code @}) — {@code a/b} внутри слова не путь; кончается на {@code , ; : = "} или {@code '}, так что форма флага
+	 * остаётся: {@code -javaagent:<path>}, {@code -Xlog:gc*:file=<path>:time}, {@code -agentpath:<path>=port=1}.
+	 */
+	private static final Pattern PATH = Pattern.compile("(?<![^=:,;\\s\"'@])"
+		+ "(?:[A-Za-z][A-Za-z0-9+.-]*://|~[A-Za-z0-9._-]*(?=/)|[A-Za-z]:(?=[\\\\/])|\\\\\\\\|(?=/))"
+		+ "[^,;:=\"']*");
 	private static final int MAX_ARGS = 100, MAX_ARG = 300, MAX_MODS = 1000;
 
 	/** Мод: id и версия. */
@@ -25,10 +35,16 @@ public final class DebugStatic {
 
 	/**
 	 * Неизменное за время работы: версии мода (с коммитом сборки), игры, загрузчика Fabric и Fabric API, моды верхнего
-	 * уровня, конфиг {@code rozb_threads}, потоки процессора, предел кучи, флаги JVM.
+	 * уровня, конфиг {@code rozb_threads}, потоки процессора, предел кучи, флаги JVM; {@code statsOnly} — режим «только
+	 * статистика» (мод в тик не вмешивается: сводки — замер «до»).
 	 */
 	public record Base(String modVersion, String game, String fabricLoader, String fabricApi, List<Mod> mods,
-			JsonObject config, int cpus, long heapMaxBytes, List<String> jvmArgs) {
+			JsonObject config, int cpus, long heapMaxBytes, List<String> jvmArgs, boolean statsOnly) {
+		/** Без режима «только статистика». */
+		public Base(String modVersion, String game, String fabricLoader, String fabricApi, List<Mod> mods,
+				JsonObject config, int cpus, long heapMaxBytes, List<String> jvmArgs) {
+			this(modVersion, game, fabricLoader, fabricApi, mods, config, cpus, heapMaxBytes, jvmArgs, false);
+		}
 	}
 
 	private DebugStatic() {
@@ -36,7 +52,7 @@ public final class DebugStatic {
 
 	/** Base с текущей JVM: потоки процессора, куча, флаги. */
 	public static Base base(String modVersion, String game, String fabricLoader, String fabricApi, List<Mod> mods,
-			JsonObject config) {
+			JsonObject config, boolean statsOnly) {
 		List<String> args;
 		try {
 			args = java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
@@ -44,25 +60,41 @@ public final class DebugStatic {
 			args = List.of();
 		}
 		return new Base(modVersion, game, fabricLoader, fabricApi, mods, config, Runtime.getRuntime().availableProcessors(),
-			Runtime.getRuntime().maxMemory(), args);
+			Runtime.getRuntime().maxMemory(), args, statsOnly);
 	}
 
-	/** Флаги JVM без похожих на секреты (весь флаг отбрасывается), каждый не длиннее предела. */
+	/**
+	 * Флаги JVM без похожих на секреты (весь флаг отбрасывается), пути в них — {@code <path>} ({@link #noPaths}), каждый
+	 * не длиннее предела.
+	 */
 	public static List<String> jvmArgs(List<String> args) {
 		List<String> out = new ArrayList<>();
 		if (args == null) return out;
 		for (String a : args) {
 			if (a == null || SECRET.matcher(a).find()) continue;
 			if (out.size() >= MAX_ARGS) break;
-			out.add(DebugText.clip(a, MAX_ARG));
+			out.add(DebugText.clip(noPaths(a), MAX_ARG));
 		}
 		return out;
 	}
 
-	/** JSON static; brand и MOTD — как отдаёт сервер ({@code null} — ещё не запущен), каждое до 512 знаков. */
-	public static JsonObject json(Base b, String brand, String motd) {
+	/**
+	 * Флаг JVM, в котором каждый путь файловой системы целиком заменён на {@code <path>} (в путях бывают имя
+	 * пользователя и раскладка дисков); остальной текст флага тот же, флаг без пути — как есть.
+	 */
+	public static String noPaths(String arg) {
+		return PATH.matcher(arg).replaceAll("<path>");
+	}
+
+	/**
+	 * JSON static; brand — как отдаёт сервер ({@code null} — ещё не запущен), до 512 знаков. MOTD не берётся: там
+	 * бывают название и адрес сервера.
+	 */
+	public static JsonObject json(Base b, String brand) {
 		JsonObject o = new JsonObject();
 		o.addProperty("modVersion", b.modVersion());
+		// признак режима: true — мод в тик не вмешивался (замер «до»), сводки этого запуска сравнивают с включённым модом
+		o.addProperty("statsOnly", b.statsOnly());
 		o.addProperty("game", b.game());
 		o.addProperty("fabricLoader", b.fabricLoader());
 		o.addProperty("fabricApi", b.fabricApi());
@@ -84,11 +116,7 @@ public final class DebugStatic {
 		}
 		o.add("mods", mods);
 		o.add("config", b.config() == null ? new JsonObject() : b.config().deepCopy());
-		String br = DebugText.clip(brand == null ? "" : brand, DebugText.MAX_STATIC);
-		String md = DebugText.clip(motd == null ? "" : motd, DebugText.MAX_STATIC);
-		o.addProperty("brand", br);
-		o.addProperty("motd", md);
-		o.addProperty("motdPlain", DebugText.clip(DebugText.plain(motd), DebugText.MAX_STATIC));
+		o.addProperty("brand", DebugText.clip(brand == null ? "" : brand, DebugText.MAX_STATIC));
 		return o;
 	}
 

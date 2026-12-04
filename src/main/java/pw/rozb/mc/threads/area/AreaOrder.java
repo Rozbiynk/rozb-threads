@@ -102,7 +102,7 @@ public final class AreaOrder {
 	/**
 	 * Времена областей прошлой фазы сущностей по мирам для {@link #byTime}: номер области не знает измерения. Ключ —
 	 * мир, слабая ссылка. Только главный поток: карту следующей фазы пишут потоки областей под монитором фазы, а главный
-	 * читает её после {@code recordOrder(null)} под тем же монитором (как {@link AreaHot.ByLevel}).
+	 * читает её после {@code recordOrder(null)} под тем же монитором.
 	 */
 	public static final class ByLevel {
 		private final WeakHashMap<Object, Long2LongOpenHashMap> levels = new WeakHashMap<>();

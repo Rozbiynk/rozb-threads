@@ -284,12 +284,6 @@ public final class AreaEntities {
 	}
 
 	/**
-	 * Горячие области прошлой фазы сущностей, свои у каждого мира; считаются, только когда включён конвейер
-	 * спавна. Время области — без отложенного спавна и ожидания точки безопасности ({@link AreaPhase#untimed}): иначе
-	 * область с дорогим спавном через тик прыгала бы «горячая — не горячая» (горячая спавнит в фазе чанков).
-	 */
-	private static final AreaHot.ByLevel HOT = new AreaHot.ByLevel();
-	/**
 	 * Порядок раздачи областей по времени прошлого тика (ключ {@code "areaOrderByTime": true}, поле
 	 * {@link pw.rozb.mc.threads.ThreadsConfig#areaOrderByTime()}, или свойство JVM
 	 * {@code -Drozb.threads.area.areaOrderByTime=true}; по умолчанию выключено — порядок по числу сущностей и весу спавна).
@@ -300,13 +294,6 @@ public final class AreaEntities {
 	/** Времена областей прошлой фазы для {@link #ORDER_BY_TIME}, свои у каждого мира. Главный поток. */
 	private static final AreaOrder.ByLevel ORDER = new AreaOrder.ByLevel();
 	private static boolean orderLogged;
-	/** Область без сущностей, но с отложенным спавном; не меняется. */
-	private static final ArrayList<Entity> NONE = new ArrayList<>(0);
-
-	/** Горячая ли область мира по его прошлой фазе сущностей. Главный поток. */
-	static boolean hot(ServerLevel level, long area) {
-		return HOT.contains(level, area);
-	}
 
 	/** Выключен ли этап до перезапуска (фаза сломалась). */
 	public static boolean dead() {
@@ -315,10 +302,8 @@ public final class AreaEntities {
 
 	/** Обход списка тика сущностей мира. {@code original} — ванильный обход (с тем, что в нём стоит от других модов). */
 	public static void tick(ServerLevel level, EntityTickList list, Consumer<Entity> consumer, Runnable original) {
-		AreaChunks.Deferred spawn = AreaChunks.takeDeferred(level);
 		if (dead) {
 			original.run();
-			AreaChunks.runSerial(spawn);
 			return;
 		}
 		int size = AreaRuntime.areaSize();
@@ -342,7 +327,6 @@ public final class AreaEntities {
 				count[0]++;
 			});
 		}
-		if (spawn != null) for (long a : spawn.areas()) byArea.putIfAbsent(a, NONE);
 		// strict: счёт тиков каждой сущности для проверки инвариантов в конце (AreaInvariants); в soft — исходный обработчик
 		AreaCheck.Ticks<Entity> counted = AreaInvariants.on() ? new AreaCheck.Ticks<>() : null;
 		Consumer<Entity> tick = counted == null ? consumer : counted.wrap(consumer);
@@ -352,7 +336,6 @@ public final class AreaEntities {
 		String dim = debug ? level.dimension().identifier().toString() : null;
 		if (!byArea.isEmpty()) {
 			AreaPhase phase = AreaRuntime.phase();
-			AreaChunks.Deferred sp = spawn;
 			long[] areas;
 			if (ORDER_BY_TIME) {
 				if (!orderLogged) {
@@ -362,18 +345,14 @@ public final class AreaEntities {
 				// времена прошлой фазы читаются до record: та очищает карту мира под эту фазу
 				areas = ORDER.order(level, byArea.keySet().toLongArray(), a -> {
 					List<Entity> l = byArea.get(a);
-					return l == null ? 0 : l.size() + (sp != null ? sp.weight(a) : 0);
+					return l == null ? 0 : l.size();
 				});
 				phase.recordOrder(ORDER.record(level));
 			} else {
-				areas = AreaOrder.heavyFirst(byArea.keySet().toLongArray(),
-					a -> byArea.get(a).size() + (sp != null ? sp.weight(a) : 0));
+				areas = AreaOrder.heavyFirst(byArea.keySet().toLongArray(), a -> byArea.get(a).size());
 			}
 			phase.serial(AreaSerial.now());
 			double limit = AreaSpeed.limit(size);
-			if (AreaChunks.DEFER) phase.recordAreas(HOT.times(level));
-			// снимки для попытки спавна (раскладка игроков, пределы категорий) — на эту фазу
-			if (sp != null) AreaSpawn.begin(level);
 			if (debug) DebugReporter.phaseDim(dim);
 			try {
 				r = phase.run(areas, a -> {
@@ -395,19 +374,10 @@ public final class AreaEntities {
 						// встряска (стенд): пауза между сущностями области
 						if (AreaShake.GLOBAL != null) AreaShake.GLOBAL.pause();
 					}
-					// конвейер спавна: попытки спавна области — после её сущностей, под тем же замком; в замер горячих
-					// областей не идут
-					if (sp != null) AreaPhase.untimed(() -> sp.spawn(a));
 				}, AreaEntities::pump, TIMEOUT_NANOS);
 			} finally {
-				if (sp != null) AreaSpawn.end();
-				// карта порядка — так же, как карта горячих ниже
+				// после снятия карты под монитором фазы зависший поток в неё уже не пишет
 				if (ORDER_BY_TIME) phase.recordOrder(null);
-				if (AreaChunks.DEFER) {
-					// после снятия карты под монитором фазы зависший поток в неё уже не пишет
-					phase.recordAreas(null);
-					HOT.update(level, phase.threads());
-				}
 			}
 			if (debug) {
 				DebugReporter.phase(TickStats.Phase.ENTITIES, r.nanos());
@@ -416,8 +386,7 @@ public final class AreaEntities {
 			barrierSum += barrier(r, "тик сущностей по областям");
 			if (r.outcome() != AreaPhase.Outcome.DONE) failed("тик сущностей по областям", r);
 		} else {
-			// пустая фаза мира: горячих областей и прошлых времён у него нет (AreaHot.ByLevel#idle)
-			if (AreaChunks.DEFER) HOT.idle(level);
+			// пустая фаза мира: прошлых времён у него нет
 			if (ORDER_BY_TIME) ORDER.idle(level);
 		}
 		long t = System.nanoTime();
@@ -451,7 +420,8 @@ public final class AreaEntities {
 		mainNanos += mainTook;
 		if (debug) {
 			DebugReporter.phase(TickStats.Phase.MAIN, mainTook);
-			DebugReporter.areas(r == null ? 0 : r.areas(), count[0] + main.size());
+			// сущности и игроки — на конце тика сервера, тем же счётом, что в режиме «только статистика» (RozbThreads)
+			DebugReporter.areas(r == null ? 0 : r.areas());
 		}
 		ticks++;
 		entitiesSum += count[0];

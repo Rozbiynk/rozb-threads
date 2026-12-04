@@ -286,47 +286,16 @@ class AreaPhaseTest {
 	}
 
 	@Test
-	void recordedAreaTimeExcludesSafepointAndUntimed() {
-		phase = new AreaPhase(2, "t-area-");
-		long slow = AreaGrid.key(0, 0), work = AreaGrid.key(3, 0);
-		it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap times = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
-		phase.recordAreas(times);
-		AreaPhase.Result r = phase.run(new long[] {slow, work}, a -> {
-			if (a == slow) {
-				// ожидание точки безопасности и вынесенная часть (с точкой безопасности внутри) — мимо замера
-				phase.safepoint("долгая загрузка");
-				AreaPhase.untimed(() -> {
-					phase.safepoint("загрузка при спавне");
-					sleep(200);
-				});
-			} else {
-				sleep(200);
-			}
-		}, reqs -> {
-			Thread.sleep(200);
-			for (AreaPhase.Request q : reqs) q.result = 1;
-		}, 5 * SECOND);
-		phase.recordAreas(null);
-		assertEquals(AreaPhase.Outcome.DONE, r.outcome(), String.valueOf(r.report()));
-		assertTrue(times.get(slow) < 100_000_000L, "время области без ожидания и вынесенного: " + times.get(slow));
-		assertTrue(times.get(work) >= 200_000_000L, "обычная работа в замере: " + times.get(work));
-	}
-
-	@Test
-	void orderTimeIncludesUntimedButNotSafepoint() {
+	void orderTimeExcludesSafepoint() {
 		phase = new AreaPhase(2, "t-area-");
 		long slow = AreaGrid.key(0, 0), wait = AreaGrid.key(3, 0);
-		it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap times = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 		it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap order = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
-		phase.recordAreas(times);
 		phase.recordOrder(order);
 		AreaPhase.Result r = phase.run(new long[] {slow, wait}, a -> {
 			if (a == slow) {
-				// вынесенная часть (отложенный спавн) держит поток и замок — в порядок идёт; точка безопасности внутри — нет
-				AreaPhase.untimed(() -> {
-					phase.safepoint("загрузка при спавне");
-					sleep(200);
-				});
+				// работа области с точкой безопасности внутри: работа в порядок идёт, ожидание точки — нет
+				phase.safepoint("загрузка при спавне");
+				sleep(200);
 			} else {
 				phase.safepoint("долгая загрузка");
 			}
@@ -334,11 +303,9 @@ class AreaPhaseTest {
 			Thread.sleep(300);
 			for (AreaPhase.Request q : reqs) q.result = 1;
 		}, 5 * SECOND);
-		phase.recordAreas(null);
 		phase.recordOrder(null);
 		assertEquals(AreaPhase.Outcome.DONE, r.outcome(), String.valueOf(r.report()));
-		assertTrue(times.get(slow) < 100_000_000L, "горячие — без вынесенного: " + times.get(slow));
-		assertTrue(order.get(slow) >= 200_000_000L, "порядок — с вынесенным: " + order.get(slow));
+		assertTrue(order.get(slow) >= 200_000_000L, "порядок — с работой: " + order.get(slow));
 		assertTrue(order.get(slow) < 400_000_000L, "порядок — без ожидания точки: " + order.get(slow));
 		assertTrue(order.get(wait) < 100_000_000L, "только ожидание точки: " + order.get(wait));
 	}

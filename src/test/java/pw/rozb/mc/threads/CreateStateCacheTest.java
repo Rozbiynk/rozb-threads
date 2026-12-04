@@ -165,16 +165,21 @@ class CreateStateCacheTest {
 		tick.instructions.add(new InsnNode(Opcodes.RETURN));
 		cls.methods.add(tick);
 		assertFalse(callsCreateState(cls, ThreadsMixinPlugin.TICK_CHUNKS_DESC));
+		// createState с другой сигнатурой (другая версия игры) — обёртка на него не встанет
+		MethodInsnNode wrong = new MethodInsnNode(Opcodes.INVOKESTATIC, ThreadsMixinPlugin.NATURAL_SPAWNER,
+			ThreadsMixinPlugin.CREATE_STATE, "()V", false);
+		tick.instructions.insert(wrong);
+		assertFalse(callsCreateState(cls, ThreadsMixinPlugin.TICK_CHUNKS_DESC));
+		String call = ThreadsMixinPlugin.CREATE_STATE_CALL;
 		tick.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, ThreadsMixinPlugin.NATURAL_SPAWNER,
-			ThreadsMixinPlugin.CREATE_STATE, "()V", false));
+			ThreadsMixinPlugin.CREATE_STATE, call.substring(call.indexOf('(')), false));
 		assertTrue(callsCreateState(cls, ThreadsMixinPlugin.TICK_CHUNKS_DESC));
 		// вызов в другом методе с тем же именем не считается
 		assertFalse(callsCreateState(cls, "()V"));
 	}
 
 	private static boolean callsCreateState(ClassNode cls, String desc) {
-		return ThreadsMixinPlugin.calls(cls, ThreadsMixinPlugin.TICK_CHUNKS, desc, ThreadsMixinPlugin.NATURAL_SPAWNER,
-			ThreadsMixinPlugin.CREATE_STATE);
+		return ThreadsMixinPlugin.calls(cls, ThreadsMixinPlugin.TICK_CHUNKS, desc, ThreadsMixinPlugin.CREATE_STATE_CALL);
 	}
 
 	@Test

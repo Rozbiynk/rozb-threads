@@ -1,4 +1,5 @@
 accessWidener	v2	official
+# Вариант под 26.2 (threads/mc.gradle) прогоняет файл через препроцессор: #if MC… / #$ строка / #endif
 # Этап 1 (фаза трекера): типы трекера сущностей нужны в сигнатурах миксинов и логики (у VMP — тот же виденер)
 accessible	class	net/minecraft/server/level/ChunkMap$TrackedEntity
 accessible	class	net/minecraft/server/level/ChunkMap$DistanceManager
@@ -13,7 +14,11 @@ accessible	field	net/minecraft/world/level/LocalMobCapCalculator	playerMobCounts
 accessible	method	net/minecraft/world/level/NaturalSpawner$SpawnState	<init>	(ILit/unimi/dsi/fastutil/objects/Object2IntOpenHashMap;Lnet/minecraft/world/level/PotentialCalculator;Lnet/minecraft/world/level/LocalMobCapCalculator;)V
 accessible	field	net/minecraft/world/level/NaturalSpawner$SpawnState	spawnPotential	Lnet/minecraft/world/level/PotentialCalculator;
 accessible	field	net/minecraft/world/level/NaturalSpawner$SpawnState	localMobCapCalculator	Lnet/minecraft/world/level/LocalMobCapCalculator;
+#if MC>=26.3
 accessible	method	net/minecraft/server/level/ServerChunkCache	tickSpawningChunk	(Lnet/minecraft/world/level/chunk/LevelChunk;Ljava/util/List;Lnet/minecraft/world/level/NaturalSpawner$SpawnState;)V
+#else
+#$ accessible	method	net/minecraft/server/level/ServerChunkCache	tickSpawningChunk	(Lnet/minecraft/world/level/chunk/LevelChunk;JLjava/util/List;Lnet/minecraft/world/level/NaturalSpawner$SpawnState;)V
+#endif
 # Этап 2.2, проверка инвариантов фазы областей в strict (AreaInvariants): реестр и секции сущностей, список тика,
 # трекер, отложенные тики, POI — только чтение главным потоком после барьера
 accessible	field	net/minecraft/server/level/ServerLevel	entityTickList	Lnet/minecraft/world/level/entity/EntityTickList;
@@ -36,3 +41,5 @@ accessible	field	net/minecraft/world/ticks/LevelTicks	allContainers	Lit/unimi/ds
 accessible	field	net/minecraft/world/ticks/LevelTicks	nextTickForContainer	Lit/unimi/dsi/fastutil/longs/Long2LongMap;
 accessible	field	net/minecraft/world/level/chunk/storage/SectionStorage	storage	Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;
 accessible	field	net/minecraft/world/entity/ai/village/poi/PoiSection	records	Lit/unimi/dsi/fastutil/shorts/Short2ObjectMap;
+# Отладочная отправка (и режим «только статистика»): число тикаемых сущностей на конце тика — только чтение
+accessible	field	net/minecraft/server/level/ServerLevel	emptyTime	I

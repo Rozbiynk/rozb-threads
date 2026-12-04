@@ -16,8 +16,28 @@ public final class ThreadsReport {
 	}
 
 	public static List<String> lines(ThreadsStatus s) {
+		return lines(s, ThreadsState.statsOnly(), pw.rozb.mc.threads.debugreport.DebugReporter.target());
+	}
+
+	/**
+	 * {@code statsOnly} — режим «только статистика»: этапов, кэшей и исправлений нет вовсе (их миксины не ставились),
+	 * поэтому вместо их строк — одна строка режима. {@code debugTarget} — куда идёт отладочная отправка
+	 * ({@code DebugReporter.target()}), {@code null} — выключена; строка о ней есть в обоих режимах.
+	 */
+	static List<String> lines(ThreadsStatus s, boolean statsOnly, String debugTarget) {
 		List<String> out = new ArrayList<>();
 		out.add("rozb-threads " + s.version());
+		if (statsOnly) {
+			out.add("Режим: только статистика (\"statsOnly\": true) — мод в тик не вмешивается: этапы, кэши, ускорения, "
+				+ "исправления VMP и автосохранение со сроком выключены, остальные ключи конфига не действуют");
+			out.add(debugLine(debugTarget));
+			// счётчик нарушений — как в обычном режиме: его читают сторожа стендов по RCON
+			out.add("Нарушения: " + s.violations());
+			if (s.configWarnings() > 0) {
+				out.add("Конфиг: заменено умолчаниями значений — " + s.configWarnings() + " (подробности в логе при старте)");
+			}
+			return out;
+		}
 		var st = s.stages();
 		out.add("Этапы: дешёвые правки — кэш createState " + onOff(st.cheap().createStateCache())
 			+ ", кэш прав Axiom " + onOff(st.cheap().axiomPermCache())
@@ -51,9 +71,12 @@ public final class ThreadsReport {
 		out.addAll(trackerLines(st.tracker(), s.trackerMode(), s.tracker()));
 		out.add(ghostLine(s.fixes().vmpGhostViewers(), s.fixStats()));
 		out.add(farSyncLine(s.fixes().vmpFarSync(), s.fixStats()));
+		out.add(debugLine(debugTarget));
 		if (s.configWarnings() > 0) {
 			out.add("Конфиг: заменено умолчаниями значений — " + s.configWarnings() + " (подробности в логе при старте)");
 		}
+		String lost = notAppliedLine(MixinMarks.notApplied());
+		if (lost != null) out.add(lost);
 		if (s.phases().isEmpty()) {
 			out.add("Время фаз за последнюю минуту: пока пусто");
 		} else {
@@ -68,6 +91,19 @@ public final class ThreadsReport {
 			for (String p : s.recentViolations()) out.add("  " + p);
 		}
 		return out;
+	}
+
+	/** Строка об отладочной отправке (включена по умолчанию): куда и как выключить, или что выключена. */
+	static String debugLine(String target) {
+		if (target == null) return "Отладочная отправка (debugReport): выключена — статистика никуда не уходит";
+		return "Отладочная отправка (debugReport): включена — сводки тика и сбои уходят на " + target
+			+ "; выключить — \"debugReport\": {\"enabled\": false} в config/rozb_threads/config.json и перезапуск";
+	}
+
+	/** Строка о не вставших ускорениях ({@link MixinMarks}) или {@code null}, если таких нет. */
+	static String notAppliedLine(List<String> lost) {
+		if (lost.isEmpty()) return null;
+		return "Не встали вставки (" + lost.size() + "; ускорения — без них работа идёт прежним путём): " + String.join("; ", lost);
 	}
 
 	public static String text(ThreadsStatus s) {

@@ -68,7 +68,7 @@ public final class AreaChunks {
 
 	/** Чанки области на этот тик. Списки — из раскладки ({@link AreaLayout}), не меняются: их делят тики и потоки. */
 	private static final class Bucket {
-		List<LevelChunk> spawn;
+		final List<LevelChunk> spawn;
 		final List<LevelChunk> tick;
 		NaturalSpawner.SpawnState state;
 		List<MobCategory> categories = List.of();
@@ -80,16 +80,6 @@ public final class AreaChunks {
 	}
 
 	private static final Map<ServerLevel, LevelSpawn> SPAWN = new WeakHashMap<>();
-
-	/**
-	 * Конвейер спавна: попытки спавна идут не в фазе чанков, а в фазе сущностей того же тика — поток области
-	 * после своих сущностей, под тем же замком 3×3. Новый моб тикает со следующего тика. Горячие области
-	 * ({@link AreaHot}) спавнят по-старому, в фазе чанков: в фазе сущностей они и так задают её длину. Ключ конфига
-	 * {@code "spawnInEntities": true} (поле {@link pw.rozb.mc.threads.ThreadsConfig#spawnInEntities()}) или свойство JVM
-	 * {@code -Drozb.threads.area.spawnInEntities=true}; по умолчанию выключено.
-	 */
-	static final boolean DEFER = configKey(pw.rozb.mc.threads.ThreadsConfig::spawnInEntities)
-		|| Boolean.getBoolean("rozb.threads.area.spawnInEntities");
 
 	/**
 	 * Раскладки без лишней работы (ключ {@code "fastLayouts": true}, поле
@@ -128,103 +118,6 @@ public final class AreaChunks {
 	private static long layoutBuilds, layoutChecks, layoutMismatches;
 	private static boolean layoutLogged;
 
-	/** Попытки спавна одного мира, отложенные из фазы чанков в фазу сущностей. Создаёт и забирает главный поток. */
-	static final class Deferred {
-		final ServerLevel level;
-		final ServerChunkCache cache;
-		final NaturalSpawner.SpawnState fallback;
-		final Long2ObjectOpenHashMap<Bucket> byArea = new Long2ObjectOpenHashMap<>();
-		final int size;
-		/** Отсекать пустые проверки спавна ({@link #SPAWN_SKIP}); решено перед фазой чанков. */
-		final boolean skip;
-		int chunks;
-
-		Deferred(ServerLevel level, ServerChunkCache cache, NaturalSpawner.SpawnState fallback, int size, boolean skip) {
-			this.level = level;
-			this.cache = cache;
-			this.fallback = fallback;
-			this.size = size;
-			this.skip = skip;
-		}
-
-		/** Области с отложенным спавном. */
-		long[] areas() {
-			return byArea.keySet().toLongArray();
-		}
-
-		/** Вес области для порядка раздачи: чанки спавна (попытка дороже тика сущности). */
-		int weight(long area) {
-			Bucket b = byArea.get(area);
-			return b == null ? 0 : b.spawn.size() * 2;
-		}
-
-		/**
-		 * Между фазами главный поток выгружал чанки ({@code chunkMap.tick} в конце тика чанков) и исполнял блоковые
-		 * события: спавнить можно только в чанк, который всё ещё загружен этим же объектом. Строки лимита на игрока —
-		 * заново (в фазе карта только читается). Главный поток.
-		 */
-		void prepare() {
-			for (Bucket b : byArea.values()) {
-				// список общий с раскладкой: выгруженные чанки — в копию, сам список не трогать
-				List<LevelChunk> s = b.spawn;
-				ArrayList<LevelChunk> kept = null;
-				for (int i = 0, n = s.size(); i < n; i++) {
-					LevelChunk c = s.get(i);
-					boolean loaded = cache.getChunkNow(c.getPos().x(), c.getPos().z()) == c;
-					if (kept != null) {
-						if (loaded) kept.add(c);
-					} else if (!loaded) {
-						kept = new ArrayList<>(s.subList(0, i));
-					}
-				}
-				if (kept != null) b.spawn = kept;
-			}
-			Map<ServerPlayer, LocalMobCapCalculator.MobCounts> perPlayer = fallback.localMobCapCalculator.playerMobCounts;
-			for (ServerPlayer p : level.players()) perPlayer.computeIfAbsent(p, k -> new LocalMobCapCalculator.MobCounts());
-		}
-
-		/** Спавн области: поток области в фазе сущностей или главный поток без фазы ({@link #runSerial}). */
-		void spawn(long area) {
-			Bucket b = byArea.get(area);
-			if (b == null) return;
-			spawnArea(cache, b, fallback, area, size, skip);
-		}
-	}
-
-	/** Отложенное последним тиком чанков; забирает фаза сущностей того же мира. Главный поток. */
-	private static Deferred deferred;
-	private static boolean deferLogged;
-	private static long deferredChunksSum, hotAreasSum;
-
-	/** Забрать отложенный спавн мира для фазы сущностей ({@code null} — нечего). Главный поток. */
-	static Deferred takeDeferred(ServerLevel level) {
-		Deferred d = deferred;
-		if (d == null || d.level != level) return null;
-		deferred = null;
-		d.prepare();
-		return d;
-	}
-
-	/** Отложенный спавн исполнить главным потоком без фазы — ванильный путь (фаза сущностей не пошла). */
-	static void runSerial(Deferred d) {
-		if (d == null) return;
-		AreaSpawn.begin(d.level);
-		try {
-			for (long a : d.areas()) d.spawn(a);
-		} finally {
-			AreaSpawn.end();
-		}
-	}
-
-	/** Отложенное не забрала ни одна фаза сущностей (мир не тикал сущности): исполнить сейчас. Главный поток. */
-	private static void flushDeferred() {
-		Deferred d = deferred;
-		if (d == null) return;
-		deferred = null;
-		d.prepare();
-		runSerial(d);
-	}
-
 	// запись одного tickChunks: главный поток, миры идут по очереди
 	private static boolean collecting;
 	private static Thread collector;
@@ -239,7 +132,6 @@ public final class AreaChunks {
 
 	/** Начало {@code tickChunks} мира: дальше вызовы тика чанков записываются. */
 	public static void begin() {
-		flushDeferred();
 		if (!AreaGate.entities() || AreaEntities.dead()) {
 			// раскладки держат объекты чанков — без этапа не нужны
 			if (!LAYOUTS.isEmpty()) LAYOUTS.clear();
@@ -250,6 +142,14 @@ public final class AreaChunks {
 		spawnChunks.clear();
 		tickChunks.clear();
 		passed = null;
+	}
+
+	/**
+	 * Прошедшее время записанного {@code tickSpawningChunk} (на 26.2 он его берёт и прибавляет ко времени обитания
+	 * чанка; на 26.3 параметра нет, время всегда 1). Пишет главный поток до фазы, читают потоки областей того же мира.
+	 */
+	static long spawnTimeDiff() {
+		return timeDiff;
 	}
 
 	/** Вызов {@code tickSpawningChunk} главным потоком: записать вместо исполнения. */
@@ -420,6 +320,10 @@ public final class AreaChunks {
 	public static NaturalSpawner.SpawnState create(ServerLevel level, int spawnableChunkCount, Iterable<Entity> entities,
 			NaturalSpawner.ChunkGetter getter, LocalMobCapCalculator mobCaps, Create original) {
 		if (!AreaGate.entities() || AreaEntities.dead()) return original.call(entities, getter, mobCaps);
+		//#if MC<26.3
+		//$ // 26.2: ваниль обходит переданный список (сырой список мира или фильтр C2ME) — класс известен сразу
+		//$ seenEntities = entities.getClass();
+		//#endif
 		if (fastMismatches >= FAST_GIVE_UP) {
 			NaturalSpawner.SpawnState s = original.call(entities, getter, mobCaps);
 			recount(level, s, entities);
@@ -635,37 +539,6 @@ public final class AreaChunks {
 			Map<ServerPlayer, LocalMobCapCalculator.MobCounts> perPlayer = global.localMobCapCalculator.playerMobCounts;
 			for (ServerPlayer p : level.players()) perPlayer.computeIfAbsent(p, k -> new LocalMobCapCalculator.MobCounts());
 			skip = SPAWN_SKIP && AreaSpawnSkip.usable(global, size, serial);
-			// конвейер спавна: попытки всех областей, кроме горячих, — в фазу сущностей
-			if (DEFER) {
-				Deferred d = null;
-				int hot = 0;
-				for (var it = byArea.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
-					var e = it.next();
-					Bucket b = e.getValue();
-					if (b.spawn.isEmpty()) continue;
-					if (AreaEntities.hot(level, e.getLongKey())) {
-						hot++;
-						continue;
-					}
-					if (d == null) d = new Deferred(level, cache, global, size, skip);
-					Bucket s = new Bucket(b.spawn, List.of());
-					s.state = b.state;
-					s.categories = b.categories;
-					d.byArea.put(e.getLongKey(), s);
-					d.chunks += b.spawn.size();
-					b.spawn = List.of();
-					if (b.tick.isEmpty()) it.remove();
-				}
-				hotAreasSum += hot;
-				if (d != null) {
-					deferredChunksSum += d.chunks;
-					deferred = d;
-					if (!deferLogged) {
-						deferLogged = true;
-						LOG.info("Конвейер спавна: попытки спавна идут в фазе сущностей, кроме горячих областей");
-					}
-				}
-			}
 			// снимки для попытки спавна: раскладка игроков и пределы категорий
 			AreaSpawn.begin(level);
 		}
@@ -680,17 +553,6 @@ public final class AreaChunks {
 			Bucket w = byArea.get(a);
 			return w.spawn.size() * 2 + w.tick.size();
 		});
-		if (order.length == 0) {
-			// весь спавн ушёл в фазу сущностей, а чанков блоков нет: тик мира без фазы, но в среднее «на тик» он входит
-			// (отложенные чанки уже посчитаны в deferredChunksSum)
-			AreaSpawn.end();
-			ticks++;
-			spawnSum += spawnChunks.size();
-			spawnChunks.clear();
-			tickChunks.clear();
-			if (ticks >= REPORT_PERIOD) report();
-			return;
-		}
 		boolean debug = DebugReporter.on();
 		String dim = debug ? level.dimension().identifier().toString() : null;
 		if (debug) DebugReporter.phaseDim(dim);
@@ -737,7 +599,11 @@ public final class AreaChunks {
 			return;
 		}
 		for (int i = 0; i < b.spawn.size(); i++) {
+			//#if MC>=26.3
 			cache.tickSpawningChunk(b.spawn.get(i), b.categories, state);
+			//#else
+			//$ cache.tickSpawningChunk(b.spawn.get(i), timeDiff, b.categories, state);
+			//#endif
 			if (AreaShake.GLOBAL != null) AreaShake.GLOBAL.pause();
 		}
 	}
@@ -790,12 +656,9 @@ public final class AreaChunks {
 		line += "; " + AreaSpawn.report(ticks);
 		if (SPAWN_SKIP) line += "; " + AreaSpawnSkip.report(ticks);
 		if (FAST_LAYOUTS) line += String.format("; раскладка чанков: пересборок %.2f на тик", (double) layoutBuilds / Math.max(1, ticks));
-		if (DEFER) line += String.format("; спавн в фазе сущностей: чанков %.1f на тик, горячих областей со спавном %.1f",
-			(double) deferredChunksSum / Math.max(1, ticks), (double) hotAreasSum / Math.max(1, ticks));
 		LOG.info(line);
 		AreaGate.chunksLine(line);
 		ticks = areasSum = parallelSum = spawnSum = tickSum = phaseNanos = maxPhaseNanos = safepoints = barrierSum = 0;
-		deferredChunksSum = hotAreasSum = 0;
 		layoutBuilds = 0;
 		workTicks = workNanosSum = maxAreaNanosSum = 0;
 	}

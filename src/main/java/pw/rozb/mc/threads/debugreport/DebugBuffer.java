@@ -26,10 +26,11 @@ public final class DebugBuffer {
 
 	/**
 	 * Сводка тика за промежуток: {@code t} — конец промежутка (epoch ms), {@code ticks} — тиков сервера, время тика
-	 * (медиана, p95, p99, максимум, мс), медианы фаз (мс на тик сервера), медианы числа областей и сущностей на тик.
+	 * (медиана, p95, p99, максимум, мс), медианы фаз (мс на тик сервера), медианы числа областей ({@code null} — фазы
+	 * областей в промежутке не было: этап выключен или режим «только статистика»), сущностей и игроков на тик.
 	 */
 	public record Summary(long t, int ticks, double med, double p95, double p99, double max, Map<String, Double> phases,
-			int areas, int entities, HotArea hotArea) {
+			Integer areas, int entities, int players, HotArea hotArea) {
 	}
 
 	/** Событие; {@code entity}, {@code dim}, {@code ax}, {@code az} — {@code null}, если неизвестно. */

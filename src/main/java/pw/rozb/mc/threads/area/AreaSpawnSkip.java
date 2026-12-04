@@ -152,7 +152,11 @@ public final class AreaSpawnSkip {
 			long area, int size) {
 		int n = categories.size();
 		if (n == 0 || n > MAX_CATEGORIES || chunks.isEmpty()) {
+			//#if MC>=26.3
 			for (int i = 0; i < chunks.size(); i++) cache.tickSpawningChunk(chunks.get(i), categories, state);
+			//#else
+			//$ for (int i = 0; i < chunks.size(); i++) cache.tickSpawningChunk(chunks.get(i), AreaChunks.spawnTimeDiff(), categories, state);
+			//#endif
 			return;
 		}
 		LocalMobCapCalculator calc = state.localMobCapCalculator;
@@ -175,7 +179,11 @@ public final class AreaSpawnSkip {
 					dropped += n - Integer.bitCount(m);
 				}
 			}
+			//#if MC>=26.3
 			cache.tickSpawningChunk(chunk, use, state);
+			//#else
+			//$ cache.tickSpawningChunk(chunk, AreaChunks.spawnTimeDiff(), use, state);
+			//#endif
 		}
 		CHUNKS.add(chunks.size());
 		if (skipped != 0) SKIPPED.add(skipped);

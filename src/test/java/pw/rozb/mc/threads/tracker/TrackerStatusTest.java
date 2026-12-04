@@ -159,11 +159,37 @@ class TrackerStatusTest {
 		assertEquals(ThreadsConfig.defaults(), TrackerGate.read(f));
 		ThreadsConfig mod = ThreadsConfig.load(f).config();
 		assertEquals(mod, TrackerGate.read(f));
-		assertEquals(ThreadsConfig.defaults(), mod);
+		// умолчания и анонимное имя для отладочной отправки — его загрузчик миксинов видит тоже
+		assertTrue(ThreadsConfig.DebugReport.AUTO_NAME.matcher(mod.debugReport().serverName()).matches());
+		assertEquals(ThreadsConfig.DebugReport.DEFAULT, mod.debugReport().withName(""));
+		com.google.gson.JsonObject dj = ThreadsConfig.defaults().toJson(), mj = mod.toJson();
+		dj.remove("debugReport");
+		mj.remove("debugReport");
+		assertEquals(dj, mj);
 		String base = "pw.rozb.mc.threads.mixin.tracker.";
 		assertTrue(TrackerGate.apply(mod, base + "TrackerNearbyMixin", false));
 		assertFalse(TrackerGate.apply(mod, base + "TrackerFlushMixin", false));
 		java.nio.file.Files.writeString(f, "{ сломано");
 		assertEquals(ThreadsConfig.defaults(), TrackerGate.read(f));
+	}
+
+	@Test
+	void statsOnlyLoaderAndModAgreeNoTrackerMixins(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+		// "statsOnly": true при всём включённом: загрузчик миксинов (TrackerGate) видит тот же конфиг, что мод, — всё выключено
+		java.nio.file.Path f = dir.resolve("config.json");
+		java.nio.file.Files.writeString(f, """
+			{"statsOnly": true, "stages": {"cheap": {"createStateCache": true, "axiomPermCache": true}, "tracker": true,
+			 "entities": true, "blocks": true}, "trackerMode": "full", "trackerPool": true,
+			 "debugReport": {"enabled": true, "serverName": "friend"}}""");
+		ThreadsConfig mod = ThreadsConfig.load(f).config();
+		ThreadsConfig loader = TrackerGate.read(f);
+		assertEquals(mod, loader);
+		assertTrue(loader.statsOnly());
+		assertTrue(loader.debugReport().enabled());
+		String base = "pw.rozb.mc.threads.mixin.tracker.";
+		for (String m : new String[] {"TrackerNearbyMixin", "TrackerEntityMixin", "TrackerNearbyAccess", "TrackerFlushMixin",
+				"TrackerPairingMixin", "TrackerSendMixin", "TrackerChunkMapAccess", "TrackerDebugSyncAccess"}) {
+			assertFalse(TrackerGate.apply(loader, base + m, true), m);
+		}
 	}
 }

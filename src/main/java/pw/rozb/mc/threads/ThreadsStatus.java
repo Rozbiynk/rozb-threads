@@ -189,6 +189,8 @@ public record ThreadsStatus(
 		JsonObject o = new JsonObject();
 		o.addProperty("ready", true);
 		o.addProperty("version", version);
+		// режим «только статистика»: этапы и кэши ниже выключены не настройкой, а режимом
+		o.addProperty("statsOnly", ThreadsState.statsOnly());
 		o.add("stages", st);
 		o.add("params", params);
 		o.addProperty("configWarnings", configWarnings);

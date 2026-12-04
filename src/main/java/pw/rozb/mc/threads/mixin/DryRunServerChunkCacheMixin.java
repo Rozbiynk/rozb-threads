@@ -12,6 +12,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import pw.rozb.mc.threads.McTargets;
 import pw.rozb.mc.threads.dryrun.DryRun;
 import pw.rozb.mc.threads.dryrun.DryRunCategory;
 import pw.rozb.mc.threads.dryrun.DryRunMc;
@@ -35,8 +36,8 @@ public abstract class DryRunServerChunkCacheMixin {
 	@Final
 	ServerLevel level;
 
-	@WrapMethod(method = "tickSpawningChunk(Lnet/minecraft/world/level/chunk/LevelChunk;Ljava/util/List;"
-		+ "Lnet/minecraft/world/level/NaturalSpawner$SpawnState;)V", require = 0)
+	//#if MC>=26.3
+	@WrapMethod(method = McTargets.TICK_SPAWNING_CHUNK, require = 0)
 	private void rozbThreads$dryRunSpawn(LevelChunk chunk, List<MobCategory> categories,
 			NaturalSpawner.SpawnState state, Operation<Void> original) {
 		DryRunRecorder r = DryRun.REC;
@@ -54,7 +55,7 @@ public abstract class DryRunServerChunkCacheMixin {
 		}
 	}
 
-	@WrapMethod(method = "tickChunks(Lnet/minecraft/util/profiling/ProfilerFiller;)V", require = 0)
+	@WrapMethod(method = McTargets.TICK_CHUNKS, require = 0)
 	private void rozbThreads$dryRunTickChunks(ProfilerFiller profiler, Operation<Void> original) {
 		DryRunRecorder r = DryRun.REC;
 		if (!r.on) {
@@ -70,6 +71,43 @@ public abstract class DryRunServerChunkCacheMixin {
 			r.phase(DryRunMc.world(level), DryRunPoint.TICK_CHUNKS, r.now() - t);
 		}
 	}
+	//#else
+	//$ // 26.2: tickSpawningChunk и tickChunks ещё с прошедшим временем
+	//$ @WrapMethod(method = McTargets.TICK_SPAWNING_CHUNK, require = 0)
+	//$ private void rozbThreads$dryRunSpawn(LevelChunk chunk, long timeDiff, List<MobCategory> categories,
+	//$ 		NaturalSpawner.SpawnState state, Operation<Void> original) {
+	//$ 	DryRunRecorder r = DryRun.REC;
+	//$ 	if (!r.on) {
+	//$ 		original.call(chunk, timeDiff, categories, state);
+	//$ 		return;
+	//$ 	}
+	//$ 	ChunkPos p = chunk.getPos();
+	//$ 	DryRunRecorder.Frames f = r.enter(DryRunMc.world(level), DryRunCategory.SPAWN.ordinal(), p.x(), p.z(),
+	//$ 		DryRunPoint.SPAWN);
+	//$ 	try {
+	//$ 		original.call(chunk, timeDiff, categories, state);
+	//$ 	} finally {
+	//$ 		f.exit();
+	//$ 	}
+	//$ }
+	//$
+	//$ @WrapMethod(method = McTargets.TICK_CHUNKS, require = 0)
+	//$ private void rozbThreads$dryRunTickChunks(ProfilerFiller profiler, long timeDiff, Operation<Void> original) {
+	//$ 	DryRunRecorder r = DryRun.REC;
+	//$ 	if (!r.on) {
+	//$ 		original.call(profiler, timeDiff);
+	//$ 		return;
+	//$ 	}
+	//$ 	long t = r.now();
+	//$ 	int ph = r.phaseEnter(DryRunRecorder.PHASE_TICK_CHUNKS);
+	//$ 	try {
+	//$ 		original.call(profiler, timeDiff);
+	//$ 	} finally {
+	//$ 		r.phaseExit(ph);
+	//$ 		r.phase(DryRunMc.world(level), DryRunPoint.TICK_CHUNKS, r.now() - t);
+	//$ 	}
+	//$ }
+	//#endif
 
 	@WrapMethod(method = "tick(Ljava/util/function/BooleanSupplier;Z)V", require = 0)
 	private void rozbThreads$dryRunChunkSource(BooleanSupplier hasTime, boolean tickChunks, Operation<Void> original) {

@@ -68,6 +68,22 @@ public final class AreaStartupCheck {
 	static final String[] NEIGHBORS_HANDLERS = {"rozbThreads$perThread"};
 
 	/**
+	 * Ускорения попытки спавна ({@code AreaSpawnMixin}, {@code require = 0}). Точки вызова сверяет
+	 * {@code ThreadsMixinPlugin}; здесь — что миксин вообще вшит: отвалиться целиком он может и молча (ошибка применения
+	 * при необязательном конфиге миксинов только в логе). Этап это не останавливает — без вставок спавн идёт ванильным
+	 * путём, — только отметка ({@link #speedups}).
+	 */
+	public static final String SPAWN = "pw.rozb.mc.threads.mixin.area.AreaSpawnMixin";
+	static final String[] SPAWN_HANDLERS = {"rozbThreads$nearestByGrid", "rozbThreads$rememberMobs", "rozbThreads$recallMobs"};
+
+	/** Обработчики ускорений спавна, которых нет в {@code NaturalSpawner}; пусто — миксин вшит. */
+	public static List<String> speedups(Class<?> naturalSpawner) {
+		List<String> missing = new ArrayList<>(List.of(SPAWN_HANDLERS));
+		missing.removeAll(handlers(naturalSpawner, SPAWN, SPAWN_HANDLERS));
+		return missing;
+	}
+
+	/**
 	 * Интерфейс, который миксин навешивает на класс {@code target} (полное имя, {@code $} у вложенных): аксессор или
 	 * интерфейс состояния. Аксессоры только со статическими методами ({@code @Invoker} конструктора или статического
 	 * метода) не проверяются: код не приводит к ним объекты, а неприменённый бросит {@code AssertionError} при первом

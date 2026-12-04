@@ -2,11 +2,11 @@
 
 *Русская версия — [README.ru.md](README.ru.md).*
 
-rozb-threads is a server-side Fabric mod for Minecraft 26.3. It splits the world into squares of 8×8 chunks (areas)
-and ticks mobs, items, vehicles, natural spawning and random ticks of different areas at the same time on several CPU
-cores. Everything that touches the world as a whole (commands, scoreboards, blocks and redstone, players) is still done
-by the main thread, and the world tick finishes together, as in vanilla. Game rules do not change: the mod changes not
-*what* is computed but *who* computes it and *when*. A player-facing explanation (in Russian) is at
+rozb-threads is a server-side Fabric mod for Minecraft 26.3 and 26.2. It splits the world into squares of 8×8 chunks
+(areas) and ticks mobs, items, vehicles, natural spawning and random ticks of different areas at the same time on
+several CPU cores. Everything that touches the world as a whole (commands, scoreboards, blocks and redstone, players)
+is still done by the main thread, and the world tick finishes together, as in vanilla. Game rules do not change: the
+mod changes not *what* is computed but *who* computes it and *when*. A player-facing explanation (in Russian) is at
 <https://threads.rozb.pw>.
 
 The mod is work in progress. It has been running on a production server since late November 2026, with parallel
@@ -21,10 +21,10 @@ Log messages and the `/threads` status output are in Russian.
 
 | | |
 |---|---|
-| Game | Minecraft **26.3**, dedicated server only (clients do not need the mod) |
+| Game | Minecraft **26.3** or **26.2**, dedicated server only (clients do not need the mod). Each version has its own jar |
 | Loader | Fabric Loader 0.19.3 or newer, Java 25 or newer |
 | Required | Fabric API 0.154.2 or newer |
-| Recommended | VMP (Very Many Players): without it the tracker phase is not enabled. Tested together with Lithium, C2ME, ServerCore, Carpet, ScalableLux |
+| Recommended | VMP (Very Many Players) of the exact version the mod was checked against: `0.2.0+beta.7.238` for 26.3, `0.2.0+beta.7.236` for 26.2; without it or with another version the tracker phase is not enabled. Tested together with Lithium, C2ME, ServerCore, Carpet, ScalableLux |
 | Hardware | Gains start at 3 CPU threads, 4 or more is better; no gain on 2. Needs more memory than without the mod: with 85 players a 10 GB heap already causes long GC pauses, 12 GB or more is better |
 
 The more cores and the more spread out the players, the bigger the gain: with 90 bots scattered over the world the
@@ -52,11 +52,15 @@ they are. That is exactly what the steps below check.
 ## Installation
 
 1. Stop the server and back up the world.
-2. Put `rozb-threads-<version>.jar` into `mods/` next to Fabric API.
+2. Put the jar for your Minecraft version into `mods/` next to Fabric API: `rozb-threads-0.1.0.jar` for 26.3 or
+   `rozb-threads-0.1.0+26.2.jar` for 26.2. The server will refuse to start with a jar built for the other version.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
    `{"stages": {"entities": false}}` there before the first start; everything else takes the defaults. The mod logs a
-   line `rozb-threads … загружен` ("loaded").
+   line `rozb-threads … загружен` ("loaded"). **By default, the mod sends anonymous debug statistics** (tick timings,
+   failures, versions; no player names, UUIDs, IPs or MOTD) — see "Debug reporting" below for what is sent and how to
+   disable it. If you do not want a single network request even on the first start, put
+   `{"debugReport": {"enabled": false}}` in the config file before starting.
 4. Check the log for `rozb-threads` lines with `WARN` and `ERROR`: "миксин не применился" (mixin not applied),
    "Несовместимый мод" (incompatible mod), "не включён" (not enabled). Each such line means the corresponding part is
    switched off and the server works as without it.
@@ -67,10 +71,12 @@ they are. That is exactly what the steps below check.
 `config/rozb_threads/config.json` is read only at startup; restart after editing. The mod creates it on first start
 with all keys. A missing key takes the default, so the file may contain only what you change. A broken file does not
 crash the server: an invalid value is replaced by the default with a `WARN` line in the log; if the file cannot be read
-at all, the mod runs with the defaults. The mod never overwrites your file.
+at all, the mod runs with the defaults. The mod does not overwrite your file; the only thing it may add is an anonymous
+`debugReport.serverName` when debug reporting is enabled and no name is set (see below).
 
 | Key | Default | Meaning |
 |---|---|---|
+| `statsOnly` | `false` | "statistics only" mode: the mod changes nothing in the game — all other keys (stages, caches, speed-ups, fixes, spread autosave) are treated as off and no mod mixins are applied. Tick measurement and `debugReport` (unless disabled) remain active. For measuring "before" — see below |
 | `stages.cheap.createStateCache` | `true` | the natural spawn state is computed every 2 ticks (`createStateCachePeriodTicks`) instead of every tick; no threads |
 | `stages.cheap.axiomPermCache` | `true` | Axiom permissions of a player are cached for 1 s; does nothing without Axiom |
 | `stages.tracker` | `true` | the entity tracker phase (who sees whom) on several threads, `compute` mode (`trackerMode`): packets are sent from the main thread in the original order. VMP only; without VMP it stays off |
@@ -83,11 +89,12 @@ at all, the mod runs with the defaults. The mod never overwrites your file.
 | `poolThreads` | `0` | pool size from the number of CPU threads: three quarters |
 | `violationMode` | `soft` | a violation of area rules is counted and logged; `strict` (throw an exception) is for testing only |
 | `mainThreadEntities`, `markedMods` | empty | see below |
-| `stages.blocks` | `false` | stage 3, not implemented |
-| `spawnInEntities` | `false` | spawning in the entity phase: measured worse |
+| `stages.blocks` | `false` | stage 3 (blocks and redstone on threads) was cancelled: blocks stay on the main thread, the key has no effect |
 | `areaOrderByTime` | `false` | area order by last tick time: not measured yet |
 | `fixes.vmpFarSync` | `false` | position resync for entities outside the simulation distance: experimental |
-| `debugReport` | absent | the debug report mode is off, the mod makes no network requests (see below) |
+| `debugReport.enabled` | `true` | anonymous debug reporting every 5 minutes; `false` makes no network requests (see below) |
+| `debugReport.serverName` | `auto-` + 8 random hex chars | name used to tell your server apart; if omitted, an anonymous one is generated and saved to the file |
+| `debugReport.endpoint`, `debugReport.periodSeconds` | `https://threads.rozb.pw/api/report`, `300` | collector address and interval in seconds |
 
 With an incompatible mod installed (table above) the conflicting parts are not enabled even if the config says `true`.
 
@@ -121,34 +128,65 @@ several threads at once (for example, you are its author), add its id (the `id` 
 **An entity only on the main thread.** If some entity type of another mod behaves oddly, add it to
 `mainThreadEntities` (`"modid:entity"`): it will tick on the main thread, as without the mod.
 
-## Debug report mode (optional, off by default)
+## Debug reporting (`debugReport`)
 
-This mode lets the developer see how the mod behaves on your server. **It is disabled by default**; without it the
-mod makes no network requests at all. It is enabled by a config section and a restart:
+This mode lets the developer see how the mod behaves on real servers. **It is enabled by default.**
+
+**To disable it**, add this to `config/rozb_threads/config.json` and restart the server:
 
 ```json
-"debugReport": {
-  "enabled": true,
-  "serverName": "your-server-name",
-  "endpoint": "https://threads.rozb.pw/api/report",
-  "periodSeconds": 300,
-  "includeProfile": false
+"debugReport": {"enabled": false}
+```
+
+With `"enabled": false` the mod makes no network requests at all (including in `statsOnly` mode).
+
+- **What is sent:** every 5 minutes (configurable from 60 to 3600 s via `periodSeconds`), one batch with tick and phase
+  timings, counts of areas, entities and online players (number only), violations, failures with stack traces (messages
+  are scrubbed of quoted strings, UUIDs, IP addresses and multi-digit numbers), versions of Minecraft, mods, Fabric and
+  Java, OS and CPU architecture, CPU count and max heap, JVM flags (except flags containing `pass`, `token`, `key`,
+  `secret`, `auth`, `cred`; file paths in flags are replaced with `<path>`, e.g. `-javaagent:<path>`,
+  `-Xlog:gc*:file=<path>:time`), the mod config and server brand (`fabric`, etc.). Failures are sent immediately.
+  `includeProfile` is reserved: no profiler data is collected or sent.
+- **Not sent:** player names, UUIDs, IP addresses, MOTD, hostname, chat, commands, coordinates (places are given only
+  as an area index) and world contents.
+- **`serverName`:** how your server is told apart. If omitted, on first start the mod generates an anonymous `auto-`
+  plus 8 random hex characters (not derived from the hostname, IP or anything about the server) and writes it into
+  `config.json` so it stays the same across restarts. A custom name can use Latin letters, digits, `_`, `.`, `-`, up to
+  40 characters; there is no key or password. If the config file has comments or is malformed, the mod leaves the file
+  untouched (the generated name lives until restart and a `WARN` is logged).
+- **`endpoint`:** defaults to `https://threads.rozb.pw/api/report`; mirror: `https://eu-threads.rozb.pw/api/report`.
+  Only `https://` is accepted (`http://` only to localhost). You can point it at your own collector.
+- Sending runs on its own thread; the tick never waits for it. At startup the log gets one `WARN` line
+  "Отладочная отправка включена…" ("debug reporting enabled") with the address, name and how to turn it off, and
+  `/threads` shows its status.
+
+## Measuring "before" and "after" (`statsOnly`)
+
+To compare your server before and after enabling rozb-threads, install the mod with `statsOnly` (debug reporting is on
+by default), play normally for a week, then remove the key:
+
+```json
+{
+  "statsOnly": true,
+  "debugReport": {
+    "serverName": "your-server-name"
+  }
 }
 ```
 
-- `serverName` — any name of Latin letters, digits, `_`, `.`, `-`, up to 40 characters; it is how your server is told
-  apart. Without a name the mode stays off. There is no key or password.
-- `endpoint` — where to send. The default is the developer's collector `https://threads.rozb.pw/api/report`; a mirror
-  is `https://eu-threads.rozb.pw/api/report`. Only `https://` is accepted (`http://` only to localhost). You can point
-  it at your own collector.
-- `periodSeconds` — 60 to 3600, default 300. `includeProfile` is reserved: no profiler data is collected or sent.
-- Every period one batch is sent: tick and phase timings, numbers of areas and entities, violations, failures with
-  stack traces, versions of the game, mods and Java, the mod config, CPU count and max heap, JVM flags (except flags
-  containing `pass`, `token`, `key`, `secret`, `auth`, `cred`), server brand and MOTD. Failures are sent immediately.
-  **Not sent:** player names, UUIDs, IP addresses, chat, commands, coordinates (places are given only as an area index)
-  and world contents. Exception messages are scrubbed: quoted strings, UUIDs, IP addresses and multi-digit numbers are replaced.
-- Sending runs on its own thread; the tick never waits for it. When enabled, the log gets one `WARN` line
-  "Отладочный режим включён…" ("debug mode enabled") with the name, period and address.
+You may omit `serverName` — the mod will generate an anonymous `auto-…` name and save it to the file.
+
+- With `"statsOnly": true` the mod **changes nothing in the game**: no mixins, no tick threads, no caches, no fixes;
+  all other config keys are ignored (you can leave them as they are). Tick timings are measured via Fabric API events.
+  `/threads` shows "Режим: только статистика" ("Mode: statistics only").
+- Two things declared in `fabric.mod.json` are read by Fabric Loader before the config and do not depend on `statsOnly`:
+  when Lithium is installed, its `mixin.alloc.chunk_random` option is disabled (does not affect gameplay, tick time
+  difference is within noise), and the access widener opens a few game fields for reading.
+- `statsOnly` does not affect `debugReport`: `"debugReport": {"enabled": false}` turns reporting off here as well.
+- Batches contain the same tick metrics as with the mod enabled (median, p95, p99 and max tick time, entity and player
+  counts), without phase or area breakdowns, and carry `"statsOnly": true` in their static info.
+- Afterwards, remove `"statsOnly": true` (or set it to `false`) and restart: the mod enables everything with the
+  defaults, keeping the same `serverName` so "after" measurements go under the same server.
 
 ## Rollback
 
@@ -175,12 +213,21 @@ observer clocks, furnaces, mob farm and others) with and without the mod.
 
 ## Building
 
+Both Minecraft 26.3 (root project) and Minecraft 26.2 (`:mc-26.2`) are built from the same `src/` tree; the 26.2
+variant runs the sources and access widener through `preprocess.gradle` (`mc.gradle`).
+
 ```sh
 ./gradlew build
 ```
 
-Requires JDK 25 or newer. The jar is written to `build/libs/`. Compile-only dependencies (VMP, LuckPerms API) are
-fetched from the Modrinth Maven and Maven Central and are not bundled.
+Requires JDK 25 or newer. The jars are written to:
+
+- `build/libs/rozb-threads-0.1.0.jar` — Minecraft 26.3
+- `mc/26.2/build/libs/rozb-threads-0.1.0+26.2.jar` — Minecraft 26.2
+
+Both variants run the full unit test suite, including `MixinTargetsTest`, which verifies every mixin target against the
+bytecode of that Minecraft version and its VMP version. Compile-only dependencies (VMP, LuckPerms API) are fetched from
+the Modrinth Maven and Maven Central and are not bundled.
 
 ## License
 

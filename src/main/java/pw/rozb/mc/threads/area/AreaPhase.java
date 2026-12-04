@@ -85,12 +85,7 @@ public final class AreaPhase implements AutoCloseable {
 		/** {@code Level.randValue} на поток (случайные позиции в чанке); читает и пишет только сам поток. */
 		public int rand = (int) (System.nanoTime() * 0x9E3779B97F4A7C15L >>> 32);
 		/**
-		 * Время текущей области, которое не идёт в её замер для {@link #recordAreas}: ожидание точки безопасности и
-		 * {@link #untimed}. Обнуляется перед областью; читает и пишет только сам поток.
-		 */
-		long untimed;
-		/**
-		 * Ожидание точек безопасности текущей области (часть {@link #untimed}): мимо замера {@link #recordOrder}.
+		 * Ожидание точек безопасности текущей области: мимо замера {@link #recordOrder}.
 		 * Обнуляется перед областью; читает и пишет только сам поток.
 		 */
 		long stalled;
@@ -219,9 +214,7 @@ public final class AreaPhase implements AutoCloseable {
 	private long stallNanos;
 	/** Замер фазы: сумма времени работы областей по всем потокам и самая долгая область. Под монитором. */
 	private long workNanos, maxAreaNanos, maxArea;
-	/** Время каждой области в фазе (наносекунды), если задано {@link #recordAreas}; пишется под монитором. */
-	private it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap areaTimes;
-	/** Время каждой области вместе с {@link #untimed} (для порядка раздачи), если задано {@link #recordOrder}; под монитором. */
+	/** Время каждой области без ожидания точек безопасности (для порядка раздачи), если задано {@link #recordOrder}; под монитором. */
 	private it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap orderTimes;
 	private boolean serial;
 	/** Счётчики кэша чанков потоков с последнего {@link #takeChunkCacheStats}: попадания и промахи. Под монитором. */
@@ -316,41 +309,12 @@ public final class AreaPhase implements AutoCloseable {
 
 	/**
 	 * Записывать время каждой области следующих фаз в {@code into} (до вызова {@link #run} её очищает вызывающий);
-	 * {@code null} — не записывать. Главный поток, вне фазы. В записанное время не входят ожидание точки безопасности и
-	 * то, что работа области вынесла за замер сама ({@link #untimed}).
-	 */
-	public void recordAreas(it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap into) {
-		synchronized (mon) {
-			areaTimes = into;
-		}
-	}
-
-	/**
-	 * Как {@link #recordAreas}, но в записанное время входит и вынесенное {@link #untimed} (отложенный спавн), без одного
-	 * ожидания точки безопасности: столько область держит поток и замок — по нему порядок раздачи ({@link AreaOrder#byTime}).
+	 * {@code null} — не записывать. Главный поток, вне фазы. В записанное время не входит ожидание точки безопасности:
+	 * без него столько область держит поток и замок — по нему порядок раздачи ({@link AreaOrder#byTime}).
 	 */
 	public void recordOrder(it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap into) {
 		synchronized (mon) {
 			orderTimes = into;
-		}
-	}
-
-	/**
-	 * Исполнить часть работы области, не засчитывая её время в замер {@link #recordAreas} (отложенный спавн в фазе
-	 * сущностей — горячую область ищут по самим сущностям). Вне работы области — просто исполняет.
-	 */
-	public static void untimed(Runnable part) {
-		Worker w = currentWorker();
-		if (w == null) {
-			part.run();
-			return;
-		}
-		// точки безопасности внутри части уже вошли в весь её промежуток: прежнее значение плюс промежуток целиком
-		long before = w.untimed, t = System.nanoTime();
-		try {
-			part.run();
-		} finally {
-			w.untimed = before + (System.nanoTime() - t);
 		}
 	}
 
@@ -468,7 +432,6 @@ public final class AreaPhase implements AutoCloseable {
 			}
 			long stall = System.nanoTime() - t;
 			stallNanos += stall;
-			w.untimed += stall;
 			w.stalled += stall;
 			if (interrupted) Thread.currentThread().interrupt();
 			if (!r.done) {
@@ -531,7 +494,6 @@ public final class AreaPhase implements AutoCloseable {
 			}
 			me.memoClear();
 			me.area = area;
-			me.untimed = 0;
 			me.stalled = 0;
 			me.ticking = null;
 			me.inWork = true;
@@ -564,7 +526,6 @@ public final class AreaPhase implements AutoCloseable {
 					maxAreaNanos = took;
 					maxArea = area;
 				}
-				if (areaTimes != null) areaTimes.put(area, Math.max(0, took - me.untimed));
 				if (orderTimes != null) orderTimes.put(area, Math.max(0, took - me.stalled));
 				handlers.forceRelease(me);
 				running.remove((Long) area);

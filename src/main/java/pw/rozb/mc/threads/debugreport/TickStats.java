@@ -6,13 +6,16 @@ import java.util.Map;
 
 /**
  * Замер тиков для сводки отладочной отправки: время каждого тика сервера, время фаз за тик (сумма по мирам), число
- * областей и сущностей за тик, самая тяжёлая область промежутка. По концу промежутка — {@link #close} с медианами и
- * хвостами. Только главный поток; чистая Java.
+ * областей фазы сущностей, число сущностей и игроков на конце тика, самая тяжёлая область промежутка. По концу
+ * промежутка — {@link #close} с медианами и хвостами. Только главный поток; чистая Java.
+ *
+ * <p>Время тика, сущности и игроки считаются одинаково с модом и в режиме «только статистика» (события Fabric API на
+ * конце тика), поэтому сводки «до» и «после» сравнимы; фазы и области есть только у включённого мода.
  */
 public final class TickStats {
 	/** Фазы сводки; {@code id} — имя в JSON. */
 	public enum Phase {
-		/** Фаза областей тика сущностей (с отложенным спавном, если включён конвейер). */
+		/** Фаза областей тика сущностей. */
 		ENTITIES("entities"),
 		/** Сущности главного потока после барьера фазы сущностей. */
 		MAIN("main"),
@@ -34,13 +37,16 @@ public final class TickStats {
 	private long[][] phase = new long[PHASES][1024];
 	private int[] areas = new int[1024];
 	private int[] entities = new int[1024];
+	private int[] players = new int[1024];
 	private int n;
 	/** Какие фазы были в промежутке хоть раз: фаза без замеров в сводку не идёт. */
 	private final boolean[] seen = new boolean[PHASES];
+	/** Была ли в промежутке фаза областей: нет — в сводке {@code areas: null}. */
+	private boolean areasSeen;
 
 	// текущий тик
 	private final long[] cur = new long[PHASES];
-	private int curAreas, curEntities;
+	private int curAreas, curEntities, curPlayers;
 
 	private String hotDim;
 	private long hotArea;
@@ -52,10 +58,16 @@ public final class TickStats {
 		seen[p.ordinal()] = true;
 	}
 
-	/** Области и сущности фазы сущностей мира в текущем тике (миры складываются). */
-	public void areas(int areaCount, int entityCount) {
-		curAreas += areaCount;
-		curEntities += entityCount;
+	/** Области фазы сущностей мира в текущем тике (миры складываются). */
+	public void areas(int areaCount) {
+		curAreas += Math.max(0, areaCount);
+		areasSeen = true;
+	}
+
+	/** Сущностей в списках тика (сумма по мирам) и игроков онлайн на конце текущего тика; последний вызов за тик главный. */
+	public void counts(int entityCount, int playerCount) {
+		curEntities = Math.max(0, entityCount);
+		curPlayers = Math.max(0, playerCount);
 	}
 
 	/** Самая долгая область прохода фазы: остаётся та, что дольше всех за промежуток. */
@@ -77,7 +89,8 @@ public final class TickStats {
 		}
 		areas[n] = curAreas;
 		entities[n] = curEntities;
-		curAreas = curEntities = 0;
+		players[n] = curPlayers;
+		curAreas = curEntities = curPlayers = 0;
 		n++;
 	}
 
@@ -100,13 +113,14 @@ public final class TickStats {
 			Arrays.sort(v);
 			ph.put(p.id, ms(rank(v, 0.5)));
 		}
-		int[] a = Arrays.copyOf(areas, n), e = Arrays.copyOf(entities, n);
+		int[] a = Arrays.copyOf(areas, n), e = Arrays.copyOf(entities, n), pl = Arrays.copyOf(players, n);
 		Arrays.sort(a);
 		Arrays.sort(e);
+		Arrays.sort(pl);
 		DebugBuffer.HotArea hot = hotNanos < 0 ? null
 			: new DebugBuffer.HotArea(hotDim, (int) (hotArea >> 32), (int) hotArea, ms(hotNanos));
 		DebugBuffer.Summary out = new DebugBuffer.Summary(t, n, ms(rank(s, 0.5)), ms(rank(s, 0.95)), ms(rank(s, 0.99)),
-			ms(s[n - 1]), ph, a[(n - 1) / 2], e[(n - 1) / 2], hot);
+			ms(s[n - 1]), ph, areasSeen ? a[(n - 1) / 2] : null, e[(n - 1) / 2], pl[(n - 1) / 2], hot);
 		resetInterval();
 		return out;
 	}
@@ -114,6 +128,7 @@ public final class TickStats {
 	private void resetInterval() {
 		n = 0;
 		Arrays.fill(seen, false);
+		areasSeen = false;
 		hotNanos = -1;
 		hotDim = null;
 	}
@@ -135,5 +150,6 @@ public final class TickStats {
 		for (int i = 0; i < PHASES; i++) phase[i] = Arrays.copyOf(phase[i], len);
 		areas = Arrays.copyOf(areas, len);
 		entities = Arrays.copyOf(entities, len);
+		players = Arrays.copyOf(players, len);
 	}
 }

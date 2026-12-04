@@ -1,0 +1,118 @@
+// Variant build for another Minecraft version (e.g. mc/26.2).
+// Runs Java sources (main & test) and the access widener from the root src/ through preprocess.gradle
+// into build/pp and builds rozb-threads-<version>+<mc>.jar.
+
+apply plugin: 'java-library'
+apply plugin: 'net.fabricmc.fabric-loom'
+apply from: rootProject.file('preprocess.gradle')
+
+def mc = project.mc_version
+def rootDir = rootProject.projectDir
+def ppDir = layout.buildDirectory.dir('pp')
+def RENAMES = []
+
+group = project.group
+version = "${project.version}+${mc}"
+base.archivesName = 'rozb-threads'
+
+repositories {
+	maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' }
+	mavenCentral()
+}
+
+// Loom needs the access widener during configuration, so preprocess it eagerly.
+def awSrc = new File(rootDir, 'src/main/resources/rozb_threads.accesswidener')
+def awOut = layout.buildDirectory.file('pp/aw/rozb_threads.accesswidener').get().asFile
+def awText = mcPp.process(awSrc.getText('UTF-8'), mc, RENAMES, awSrc.name, true)
+if (!awOut.isFile() || awOut.getText('UTF-8') != awText) {
+	awOut.parentFile.mkdirs()
+	awOut.setText(awText, 'UTF-8')
+}
+
+sourceSets {
+	stubs {
+		java.srcDirs = [new File(rootDir, 'src/stubs/java')]
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	compileOnly sourceSets.stubs.output
+	compileOnly "net.luckperms:api:${project.luckperms_api_version}"
+	compileOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"
+	testRuntimeOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"
+
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+loom {
+	accessWidenerPath = awOut
+}
+
+['main', 'test'].each { set ->
+	def srcRoot = new File(rootDir, "src/$set/java")
+	def out = ppDir.map { it.dir(set) }
+	def task = tasks.register(set == 'main' ? 'preprocess' : 'preprocessTest') {
+		inputs.dir(srcRoot)
+		inputs.property('mc', mc)
+		inputs.files(rootProject.file('preprocess.gradle'))
+		outputs.dir(out)
+		doLast {
+			def dest = out.get().asFile
+			dest.deleteDir()
+			srcRoot.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+				if (!f.name.endsWith('.java')) return
+				def rel = srcRoot.toPath().relativize(f.toPath()).toString()
+				def o = new File(dest, rel)
+				o.parentFile.mkdirs()
+				o.setText(mcPp.process(f.getText('UTF-8'), mc, RENAMES, rel), 'UTF-8')
+			}
+		}
+	}
+	sourceSets[set].java.srcDirs = [out]
+	tasks.named(set == 'main' ? 'compileJava' : 'compileTestJava') { dependsOn task }
+}
+
+sourceSets.main.resources {
+	srcDirs = [new File(rootDir, 'src/main/resources')]
+	exclude 'rozb_threads.accesswidener'
+}
+sourceSets.test.resources.srcDirs = [new File(rootDir, 'src/test/resources')]
+
+processResources {
+	def modVer = project.version.toString()
+	def mcDep = project.mc_dep.toString()
+	inputs.properties([version: modVer, mcDep: mcDep])
+	inputs.file(awOut)
+	from(awOut.parentFile)
+	filesMatching('fabric.mod.json') {
+		expand 'version': modVer
+		filter { String l ->
+			l.replaceFirst(/"minecraft": "[^"]+"/, "\"minecraft\": \"${mcDep}\"")
+		}
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = 'UTF-8'
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+	from(new File(rootDir, 'LICENSE'))
+	from(new File(rootDir, 'NOTICE'))
+}
+
+test {
+	useJUnitPlatform()
+	workingDir = rootDir
+}
