@@ -52,8 +52,9 @@ they are. That is exactly what the steps below check.
 ## Installation
 
 1. Stop the server and back up the world.
-2. Put the jar for your Minecraft version into `mods/` next to Fabric API: `rozb-threads-0.1.0.jar` for 26.3 or
-   `rozb-threads-0.1.0+26.2.jar` for 26.2. The server will refuse to start with a jar built for the other version.
+2. Download the jar for your Minecraft version from [Releases](https://github.com/Rozbiynk/rozb-threads/releases) and
+   put it into `mods/` next to Fabric API: `rozb-threads-0.1.0.jar` for 26.3 or `rozb-threads-0.1.0+26.2.jar` for 26.2.
+   The server will refuse to start with a jar built for the other version.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
    `{"stages": {"entities": false}}` there before the first start; everything else takes the defaults. The mod logs a
