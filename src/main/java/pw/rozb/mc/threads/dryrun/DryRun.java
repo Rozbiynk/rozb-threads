@@ -34,7 +34,7 @@ public final class DryRun {
 	private DryRun() {
 	}
 
-	/** Потоков на расчёт по тикам: немного, чтобы не мешать серверу (на 6 vCPU — 2). */
+	/** Потоков на расчёт по тикам: немного, чтобы не мешать серверу (на хостинге 6 vCPU — 2). */
 	static int parallelism() {
 		return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 3));
 	}

@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pw.rozb.mc.threads.AxiomPerms;
 
 /**
- * Кэш прав Axiom (этап 0), логика — в {@link AxiomPerms}. Цель — чужой мод, поэтому {@code @Pseudo} и имя
+ * Кэш прав Axiom (этап 0, п. 0.8), логика — в {@link AxiomPerms}. Цель — чужой мод, поэтому {@code @Pseudo} и имя
  * строкой: нет Axiom — миксин молча пропускается, в сводке «Axiom не найден». Типы Axiom при сборке не нужны:
  * результат {@code calculatePermissions} ({@code AxiomPermissionSet}) проходит как {@code Object}, приведение к типу
  * делает код, который Mixin вставляет в сам метод.

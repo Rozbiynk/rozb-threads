@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.area.AreaPhase;
 
 /**
- * Этап 2.2: {@code Level.randValue} на поток. Поле — состояние генератора случайных
+ * Этап 2.2: {@code Level.randValue} на поток . Поле — состояние генератора случайных
  * позиций в чанке ({@code getBlockRandomPos}: молния, снег и лёд, случайные тики); потоки областей писали в одно поле.
  * Поток области читает и пишет свою ячейку ({@link AreaPhase.Worker#rand}), остальные потоки — поле мира, как в ваниле.
  * Отдельно от {@code AreaLevelRandomMixin} и без {@code require}: не встанет (метод переписан чужим модом) — останется

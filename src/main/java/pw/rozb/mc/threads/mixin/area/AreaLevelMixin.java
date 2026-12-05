@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.area.AreaPhase;
 
 /**
- * Проверка потока в {@code Level.getBlockEntity}: вне потока мира ваниль молча отдаёт
+ * Проверка потока в {@code Level.getBlockEntity} : вне потока мира ваниль молча отдаёт
  * {@code null}. Поток области под своим замком 3×3 считается потоком мира. Обёртка, а не редирект: тот же вызов уже
  * перехватывает Async для своего пула.
  */

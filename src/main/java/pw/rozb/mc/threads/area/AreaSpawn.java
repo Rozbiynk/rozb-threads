@@ -66,24 +66,44 @@ public final class AreaSpawn {
 	}
 
 	/**
-	 * Ячейка потока области ({@link AreaPhase.Worker#spawn}): счётчики и памятка. Пишет сам поток; главный стирает
-	 * памятку только в точке безопасности, когда потоки стоят, а счётчики читает для отчёта.
+	 * Ячейка потока области ({@link AreaPhase.Worker#spawn}): счётчики, памятка и переиспользуемый буфер
+	 * {@link AreaSpawnSkip}. Пишет сам поток; главный стирает памятку только в точке безопасности, когда потоки стоят,
+	 * а счётчики читает для отчёта.
 	 */
 	private static final class Local {
 		long byGrid, byScan, memoHits;
 		final PosMemo<WeightedList<MobSpawnSettings.SpawnerData>> mobs = new PosMemo<>();
+		Object skip;
+	}
+
+	/** Снимок игроков на фазу для {@link AreaSpawnSkip}: плоские координаты и строки счётчиков, без поиска в карте. */
+	static final class SkipSnapshot {
+		final double[] x, z;
+		final net.minecraft.world.level.LocalMobCapCalculator.MobCounts[] rows;
+		final int count;
+
+		SkipSnapshot(double[] x, double[] z, net.minecraft.world.level.LocalMobCapCalculator.MobCounts[] rows, int count) {
+			this.x = x;
+			this.z = z;
+			this.rows = rows;
+			this.count = count;
+		}
 	}
 
 	// главный поток
 	private static final Map<ServerLevel, Snapshot> LAST = new WeakHashMap<>();
 	private static long[] cellsBuf = new long[64];
 	private static ServerLevel phaseLevel;
+	private static Map<ServerPlayer, net.minecraft.world.level.LocalMobCapCalculator.MobCounts> phasePlayerRows;
 	private static long seenGrid, seenScan, seenMemo;
 
 	private static final CopyOnWriteArrayList<Local> LOCALS = new CopyOnWriteArrayList<>();
 	private static volatile Snapshot players;
-	/** Игроки мира на фазу для отсечения спавна ({@link AreaSpawnSkip}); места читаются в момент сбора. */
-	private static volatile ServerPlayer[] skipPlayers;
+	/** Игроки мира на фазу для отсечения спавна ({@link AreaSpawnSkip}); координаты и строки сняты один раз на фазу. */
+	private static volatile SkipSnapshot skipSnap;
+	private static double[] skipXBuf = new double[32], skipZBuf = new double[32];
+	private static net.minecraft.world.level.LocalMobCapCalculator.MobCounts[] skipRowsBuf =
+		new net.minecraft.world.level.LocalMobCapCalculator.MobCounts[32];
 	/**
 	 * Номер снимка игроков: растёт, когда игроки могли сдвинуться, войти или выйти посреди фазы (точка безопасности,
 	 * игрок сдвинут потоком области) и перед каждой фазой. Кто собрал игроков при одном номере, при другом собирает заново.
@@ -99,22 +119,46 @@ public final class AreaSpawn {
 
 	/** Перед фазой тика чанков со спавном: снимки для потоков областей. Главный поток. */
 	public static void begin(ServerLevel level) {
+		begin(level, null);
+	}
+
+	/** Перед фазой тика чанков со спавном: снимки для потоков областей, включая плоский снимок для {@link AreaSpawnSkip}. */
+	public static void begin(ServerLevel level, Map<ServerPlayer, net.minecraft.world.level.LocalMobCapCalculator.MobCounts> rows) {
 		phaseLevel = level;
+		phasePlayerRows = rows;
 		MobCategory[] categories = MobCategory.values();
 		int[] c = new int[categories.length];
 		for (MobCategory m : categories) c[m.ordinal()] = m.getMaxInstancesPerChunk();
 		caps = c;
 		players = snapshot(level);
-		skipPlayers = level.players().toArray(new ServerPlayer[0]);
+		List<ServerPlayer> ps = level.players();
+		int n = ps.size();
+		if (skipXBuf.length < n) {
+			int nc = Math.max(n, skipXBuf.length * 2);
+			skipXBuf = new double[nc];
+			skipZBuf = new double[nc];
+			skipRowsBuf = new net.minecraft.world.level.LocalMobCapCalculator.MobCounts[nc];
+		}
+		for (int i = 0; i < n; i++) {
+			ServerPlayer p = ps.get(i);
+			skipXBuf[i] = p.getX();
+			skipZBuf[i] = p.getZ();
+			skipRowsBuf[i] = rows == null ? null : rows.get(p);
+		}
+		skipSnap = new SkipSnapshot(skipXBuf, skipZBuf, skipRowsBuf, n);
 		EPOCH.incrementAndGet();
 	}
 
 	/** После фазы: снимки больше не годятся. Главный поток. */
 	public static void end() {
 		phaseLevel = null;
+		phasePlayerRows = null;
 		players = null;
 		caps = null;
-		skipPlayers = null;
+		if (skipSnap != null) {
+			java.util.Arrays.fill(skipRowsBuf, 0, skipSnap.count, null);
+			skipSnap = null;
+		}
 		EPOCH.incrementAndGet();
 	}
 
@@ -124,7 +168,7 @@ public final class AreaSpawn {
 	 */
 	public static void refresh() {
 		if (phaseLevel == null) return;
-		begin(phaseLevel);
+		begin(phaseLevel, phasePlayerRows);
 		// команда могла сменить и то, от чего зависит список мобов точки (биом, блок): памятки потоков стереть
 		for (Local l : LOCALS) l.mobs.recall(null, null, 0, 0, 0);
 	}
@@ -132,6 +176,7 @@ public final class AreaSpawn {
 	/** Поток области сдвинул игрока по x или z: раскладка устарела, до конца фазы — ванильный перебор. */
 	public static void playerMoved() {
 		if (players != null) players = null;
+		skipSnap = null;
 		EPOCH.incrementAndGet();
 	}
 
@@ -140,9 +185,20 @@ public final class AreaSpawn {
 		return EPOCH.get();
 	}
 
-	/** Игроки мира на эту фазу, или {@code null} вне фазы со спавном. Любой поток; массив не менять. */
-	static ServerPlayer[] skipPlayers() {
-		return skipPlayers;
+	/** Плоский снимок игроков на эту фазу для {@link AreaSpawnSkip}, или {@code null} вне фазы / после сдвига игрока. */
+	static SkipSnapshot skipSnapshot() {
+		return skipSnap;
+	}
+
+	/** Буфер {@link AreaSpawnSkip} текущего потока области (переиспользуется между областями). */
+	static Object skipScratch() {
+		AreaPhase.Worker w = AreaPhase.currentWorker();
+		return w == null ? null : local(w).skip;
+	}
+
+	static void skipScratch(Object scratch) {
+		AreaPhase.Worker w = AreaPhase.currentWorker();
+		if (w != null) local(w).skip = scratch;
 	}
 
 	private static Snapshot snapshot(ServerLevel level) {

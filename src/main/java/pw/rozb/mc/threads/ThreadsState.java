@@ -39,12 +39,12 @@ public final class ThreadsState {
 		return VIOLATIONS;
 	}
 
-	/** Кэш {@code createState} (этап 0): выключатель, отметка миксина, счётчики. */
+	/** Кэш {@code createState} (этап 0, п. 0.7): выключатель, отметка миксина, счётчики. */
 	public static CreateStateStats createState() {
 		return CREATE_STATE;
 	}
 
-	/** Кэш прав Axiom (этап 0): выключатель, отметка миксина, счётчики. */
+	/** Кэш прав Axiom (этап 0, п. 0.8): выключатель, отметка миксина, счётчики. */
 	public static AxiomPermStats axiomPerm() {
 		return AXIOM_PERM;
 	}

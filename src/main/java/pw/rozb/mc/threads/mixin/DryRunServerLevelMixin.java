@@ -29,7 +29,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
 /**
- * Сухой прогон (этап 0), точки в {@code ServerLevel}. Логика — в {@link DryRunRecorder}; здесь только «чей
+ * Сухой прогон (этап 0, п. 0.5), точки в {@code ServerLevel}. Логика — в {@link DryRunRecorder}; здесь только «чей
  * чанк» и «какая категория». Выключенный сбор — одна проверка {@code on} и вызов оригинала.
  *
  * <ul>

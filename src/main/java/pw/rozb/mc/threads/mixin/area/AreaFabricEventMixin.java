@@ -7,8 +7,7 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import pw.rozb.mc.threads.area.AreaHandlers;
 
 /**
- * Этап 2.2: слушатели событий Fabric API непомеченных модов — под общим замком обработчиков.
- * Подмена — при регистрации: событие получает обёртку того же интерфейса ({@link AreaHandlers}).
+ * Этап 2.2: слушатели событий Fabric API непомеченных модов — под общим замком обработчиков . Подмена — при регистрации: событие получает обёртку того же интерфейса ({@link AreaHandlers}).
  */
 @Mixin(targets = "net.fabricmc.fabric.impl.base.event.ArrayBackedEvent")
 public abstract class AreaFabricEventMixin {

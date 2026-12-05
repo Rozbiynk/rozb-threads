@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Набор активных навигаций Lithium ({@code entity.inactive_navigations}) для фазы областей.
+ * Набор активных навигаций Lithium ({@code entity.inactive_navigations}) для фазы областей .
  * У Lithium это один {@code ReferenceOpenHashSet} на мир: мобы всех областей добавляют и убирают себя из него в своём
  * тике, а каждый {@code setBlock} обходит его целиком. Здесь содержимое лежит в потокобезопасном наборе, а обход из
  * потока области отдаёт только мобов внутри его замка 3×3 — пересчитывать путь чужого моба поток области не вправе.

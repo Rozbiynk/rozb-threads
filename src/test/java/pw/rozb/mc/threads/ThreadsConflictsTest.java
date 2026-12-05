@@ -23,7 +23,7 @@ class ThreadsConflictsTest {
 	@Test
 	void usualModsChangeNothing() {
 		ThreadsConfig c = allOn();
-		// типичный набор серверных модов (без Async)
+		// набор живого сервера (Async с 2026-11-27 на нём нет)
 		Set<String> live = Set.of("lithium", "c2me", "vmp", "servercore", "carpet", "fabric-api");
 		ThreadsConflicts.Result r = ThreadsConflicts.apply(c, live::contains);
 		assertSame(c, r.config());
@@ -69,7 +69,7 @@ class ThreadsConflictsTest {
 
 	@Test
 	void defaultsOnForeignServerStillStepAside() {
-		// умолчания включают этапы 1 и 2: при несовместимом моде они всё равно снимаются, сервер стартует
+		// умолчания включают этапы 1 и 2 : при несовместимом моде они всё равно снимаются, сервер стартует
 		ThreadsConfig d = ThreadsConfig.defaults();
 		ThreadsConflicts.Result r = ThreadsConflicts.apply(d, "fabrolia"::equals);
 		assertFalse(r.config().stages().tracker());
@@ -79,7 +79,7 @@ class ThreadsConflictsTest {
 		for (String id : new String[] {"async", "fabrolia", "moonrise", "perplayerspawns"}) {
 			assertTrue(AreaAsyncGuard.conflict(d.stages().entities(), id::equals) != null, id);
 		}
-		// с Async снимаются этап 2 (AreaAsyncGuard) и фаза трекера, остальное — как в умолчаниях
+		// с Async снимаются этап 2 (AreaAsyncGuard) и фаза трекера , остальное — как в умолчаниях
 		ThreadsConflicts.Result a = ThreadsConflicts.apply(d, "async"::equals);
 		assertFalse(a.config().stages().tracker());
 		assertTrue(a.config().stages().cheap().createStateCache());

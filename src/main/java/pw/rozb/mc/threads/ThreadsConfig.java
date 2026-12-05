@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * <p>Умолчания одни для всех серверов ({@link #defaults}): всё, что на замерах дало прирост, включено; что
  * прироста не дало или ещё не мерилось — выключено до замера. Нет файла — он создаётся с умолчаниями; нет поля в файле
  * — берётся умолчание, без предупреждения (в файле может быть только то, что владелец сервера меняет). Кривой файл или
- * недопустимое значение сервер не роняет: берётся умолчание, причина — в {@link Result#warnings()} (по-русски, без
+ * недопустимое значение сервер не роняет: берётся умолчание, причина — в {@link Result#warnings} (по-русски, без
  * содержимого файла: только имя поля и что сделано). Смена — перезапуск.
  *
  * <p>{@code trackerPool} — в режиме {@code compute} тик трекеров зоны и обход шага 0 фазы трекера идут в пуле
@@ -42,22 +42,29 @@ import java.util.regex.Pattern;
  * <p>{@code spawnCapSkip} — чанк спавна получает только категории, которые ещё может пропустить лимит на игрока;
  * заведомо пустые проверки не идут ({@code AreaSpawnSkip}, только с VMP).
  *
+ * <p>{@code globalMobCap} (по умолчанию {@code false}) — поверх лимита области и лимита на игрока соблюдать общий
+ * ванильный лимит мобов мира. Удерживает число мобов на ванильном уровне (экономит память при ограниченной куче), но
+ * при большой ферме мобов спавн у остальных игроков снова может глохнуть, как в ванили.
+ *
  * <p>{@code areaOrderByTime} (не мерился, выключен) — области фазы сущностей раздаются пулу по времени, которое каждая
  * заняла на прошлом тике (с соседями по замку 3×3), а не по числу сущностей ({@code AreaOrder.byTime}).
  *
- * <p>{@code autosave} — плановое автосохранение чанков проходом со сроком: {@code spread} — выключатель, {@code spreadSeconds} — срок прохода.
+ * <p>{@code autosave} — плановое автосохранение чанков проходом со сроком (документацию проекта
+ * «Автосохранение»): {@code spread} — выключатель, {@code spreadSeconds} — срок прохода. Увеличивает окно возможной
+ * потери блоков при аварийном падении сервера на {@code spreadSeconds} секунд.
  *
- * <p>{@code debugReport} (включён по умолчанию; отказ — {@code "enabled": false}) — отладочный режим с
- * отправкой пачек на сервер разработчика. Нет {@code serverName} — {@link #load} создаёт
- * анонимное имя {@code auto-} и 8 случайных шестнадцатеричных знаков и дописывает его в файл.
+ * <p>{@code debugReport} (выключён по умолчанию, opt-in) — отладочный режим с отправкой пачек на наш сервер
+ * (документацию проекта). Когда владелец включает {@code "enabled": true} без {@code serverName},
+ * {@link #load} читает или создаёт анонимное имя {@code auto-} и 8 случайных шестнадцатеричных знаков в отдельном
+ * файле {@value #INSTANCE_ID_FILE} рядом с конфигом, не изменяя пользовательский {@code config.json}.
  *
  * <p>{@code statsOnly} (по умолчанию {@code false}) — режим «только статистика»: мод в тик не вмешивается, все
  * остальные ключи файла, кроме {@code debugReport}, не действуют ({@link #statsOnlyConfig}). Нужен, чтобы
- * собрать на сервере замер «до» тем же отправщиком: ставят мод с ключом (отправка включена по умолчанию), через
- * неделю ключ снимают. Его видят и загрузчик миксинов (тот же разбор — ни одного миксина), и {@code DryRunGate}.
+ * собрать на чужом сервере замер «до» тем же отправщиком: ставят мод с ключом и {@code "debugReport": {"enabled": true}},
+ * через неделю снимают {@code statsOnly}. Его видят и загрузчик миксинов (тот же разбор — ни одного миксина), и {@code DryRunGate}.
  *
- * <p>Ключи {@code fixes.asyncLockOrder} (исправление Async, убрано) и {@code spawnInEntities} (конвейер
- * спавна, убран) разбор пропускает молча; {@code dryRun} читает {@code DryRunGate}.
+ * <p>Ключи {@code fixes.asyncLockOrder} (исправление Async, убрано по ) и {@code spawnInEntities} (конвейер
+ * спавна, убран по ) разбор пропускает молча; {@code dryRun} читает {@code DryRunGate}.
  */
 public record ThreadsConfig(
 	Stages stages,
@@ -72,6 +79,7 @@ public record ThreadsConfig(
 	boolean areaChunkCache,
 	boolean fastLayouts,
 	boolean spawnCapSkip,
+	boolean globalMobCap,
 	boolean areaOrderByTime,
 	Fixes fixes,
 	Autosave autosave,
@@ -80,14 +88,29 @@ public record ThreadsConfig(
 ) {
 	/** Ключ режима «только статистика» ({@link #statsOnlyConfig}). */
 	public static final String STATS_ONLY = "statsOnly";
+	/** Файл рядом с {@code config.json}, где хранится сгенерированное анонимное имя {@code auto-xxxxxxxx}. */
+	public static final String INSTANCE_ID_FILE = ".instance-id";
+	/** Служебная пометка в разделе {@code autosave} генерируемого конфига. */
+	public static final String AUTOSAVE_NOTE = "Увеличивает окно возможной потери блоков при аварийном падении сервера "
+		+ "на spreadSeconds секунд (на /save-all и штатную остановку не влияет)";
 
-	/** Конфиг без режима «только статистика» — как до появления ключа. */
+	/** Конфиг без режима «только статистика» (с {@code globalMobCap}). */
+	public ThreadsConfig(Stages stages, int areaSizeChunks, int poolThreads, ViolationMode violationMode,
+			int createStateCachePeriodTicks, List<String> mainThreadEntities, List<String> markedMods, TrackerMode trackerMode,
+			boolean trackerPool, boolean areaChunkCache, boolean fastLayouts, boolean spawnCapSkip, boolean globalMobCap,
+			boolean areaOrderByTime, Fixes fixes, Autosave autosave, DebugReport debugReport) {
+		this(stages, areaSizeChunks, poolThreads, violationMode, createStateCachePeriodTicks, mainThreadEntities, markedMods,
+			trackerMode, trackerPool, areaChunkCache, fastLayouts, spawnCapSkip, globalMobCap, areaOrderByTime, fixes, autosave,
+			debugReport, false);
+	}
+
+	/** Совместимый конструктор без {@code globalMobCap} (берёт {@code false}) и без {@code statsOnly}. */
 	public ThreadsConfig(Stages stages, int areaSizeChunks, int poolThreads, ViolationMode violationMode,
 			int createStateCachePeriodTicks, List<String> mainThreadEntities, List<String> markedMods, TrackerMode trackerMode,
 			boolean trackerPool, boolean areaChunkCache, boolean fastLayouts, boolean spawnCapSkip,
 			boolean areaOrderByTime, Fixes fixes, Autosave autosave, DebugReport debugReport) {
 		this(stages, areaSizeChunks, poolThreads, violationMode, createStateCachePeriodTicks, mainThreadEntities, markedMods,
-			trackerMode, trackerPool, areaChunkCache, fastLayouts, spawnCapSkip, areaOrderByTime, fixes, autosave,
+			trackerMode, trackerPool, areaChunkCache, fastLayouts, spawnCapSkip, false, areaOrderByTime, fixes, autosave,
 			debugReport, false);
 	}
 
@@ -98,7 +121,7 @@ public record ThreadsConfig(
 
 	/**
 	 * Пул по числу потоков процессора: три четверти, остальное — главному потоку, сборщику мусора и загрузке чанков.
-	 * По замерам: на 6 потоках пул 4, на 8 пул 6 уже ничего не добавляет к пулу 4, на 16 пул 12 даёт
+	 * По замерам 2026-11-27: на 6 потоках пул 4, на 8 пул 6 уже ничего не добавляет к пулу 4, на 16 пул 12 даёт
 	 * столько же, сколько Async с его 12 потоками.
 	 */
 	public static int autoPool(int processors) {
@@ -119,12 +142,12 @@ public record ThreadsConfig(
 	}
 
 	/**
-	 * Исправления чужих модов (не этапы): каждое — отдельный выключатель.
+	 * Исправления чужих модов (не этапы плана): каждое — отдельный выключатель. Разбор — документацию проекта.
 	 * {@code vmpGhostViewers} (по умолчанию включено) — при уходе игрока из мира снять его со всех трекеров сущностей (VMP
 	 * снимает только со своих, и вышедший игрок остаётся в {@code seenBy}); ставится только при VMP. {@code vmpFarSync}
-	 * (по умолчанию выключено, опытное) — сущность вне зоны симуляции, у которой есть зрители и чья
+	 * (по умолчанию выключено, ждёт проверки на стенде) — сущность вне зоны симуляции, у которой есть зрители и чья
 	 * позиция у клиентов отстала от серверной (телепорт, отбрасывание, последние шаги у границы зоны), получает
-	 * {@code sendChanges} с {@code needsSync} — у VMP и в фазе трекера; ставится только при
+	 * {@code sendChanges} с {@code needsSync} — у VMP и в фазе трекера («Б»); ставится только при
 	 * VMP.
 	 */
 	public record Fixes(boolean vmpGhostViewers, boolean vmpFarSync) {
@@ -134,7 +157,7 @@ public record ThreadsConfig(
 	}
 
 	/**
-	 * Плановое автосохранение со сроком: изменённые к автосохранению чанки пишутся не одним тиком, а
+	 * Плановое автосохранение со сроком : изменённые к автосохранению чанки пишутся не одним тиком, а
 	 * равномерно за {@code spreadSeconds} секунд. Цена — этот срок добавляется к окну потери блоков при падении сервера.
 	 * Остановка, {@code /save-all}, выгрузка чанка, сущности и POI — по ванили. Смена — перезапуск (миксины ставятся
 	 * только при {@code spread: true}).
@@ -146,8 +169,8 @@ public record ThreadsConfig(
 	}
 
 	/**
-	 * Отладочный режим: сводки тика и события пачкой раз в {@code periodSeconds}
-	 * секунд на {@code endpoint}, при сбое — сразу. Включён по умолчанию, выключает {@code "enabled": false}.
+	 * Отладочный режим (документацию проекта): сводки тика и события пачкой раз в {@code periodSeconds}
+	 * секунд на {@code endpoint}, при сбое — сразу. Включён по умолчанию , выключает {@code "enabled": false}.
 	 * Ключа нет: сервер узнаём по имени {@code serverName}; нет имени — {@link ThreadsConfig#load} создаёт анонимное
 	 * {@code auto-xxxxxxxx} ({@link #needsName}). Негодное имя, вписанное владельцем, выключает отправку.
 	 * {@code includeProfile} — зарезервировано: профиль spark не собирается и не отправляется.
@@ -160,8 +183,8 @@ public record ThreadsConfig(
 		public static final Pattern AUTO_NAME = Pattern.compile("auto-[0-9a-f]{8}");
 		/** Выключено ({@code "enabled": false}): ни потока, ни сети. */
 		public static final DebugReport OFF = new DebugReport(false, "", ENDPOINT_DEFAULT, PERIOD_DEFAULT, false);
-		/** Умолчание: включено, имени ещё нет — его создаёт {@link ThreadsConfig#load}. */
-		public static final DebugReport DEFAULT = new DebugReport(true, "", ENDPOINT_DEFAULT, PERIOD_DEFAULT, false);
+		/** Умолчание: выключено (opt-in); включается явно через {@code "enabled": true}. */
+		public static final DebugReport DEFAULT = OFF;
 		private static final Set<String> FIELDS = Set.of("enabled", "serverName", "endpoint", "periodSeconds", "includeProfile");
 
 		/** Включено, но имени нет: до отправки нужно анонимное имя ({@link ThreadsConfig#load}). */
@@ -201,7 +224,7 @@ public record ThreadsConfig(
 	public record Stages(Cheap cheap, boolean tracker, boolean entities, boolean blocks) {
 	}
 
-	/** {@code soft} — нарушение считается и пишется в лог; {@code strict} — исключение (для тестов). */
+	/** {@code soft} — нарушение считается и пишется в лог; {@code strict} — исключение (стенд). */
 	public enum ViolationMode {
 		SOFT, STRICT;
 
@@ -213,9 +236,9 @@ public record ThreadsConfig(
 	/**
 	 * Режим этапа 1 (фаза трекера, выключатель {@code stages.tracker}). {@code compute} — параллельно только вычисление
 	 * (кто кого должен видеть), изменение трекеров и отправка пакетов — на главном потоке в порядке VMP; {@code full} —
-	 * три шага: трекер и его {@code ServerEntity} на каждом шаге принадлежат одному потоку,
+	 * три шага по : трекер и его {@code ServerEntity} на каждом шаге принадлежат одному потоку,
 	 * пакеты уходят из рабочих потоков; {@code sequential} — исходный путь VMP без пула, только замер фазы и проверка
-	 * инвариантов (для сравнения на тестовом сервере).
+	 * инвариантов (для сравнения на стенде).
 	 */
 	public enum TrackerMode {
 		COMPUTE, FULL, SEQUENTIAL;
@@ -233,62 +256,60 @@ public record ThreadsConfig(
 	private static final Pattern ENTITY_ID = Pattern.compile("([a-z0-9_.-]+:)?[a-z0-9_./-]+");
 	private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_-]{1,63}");
 	private static final int MAX_LIST = 1000;
-	// spawnInEntities (конвейер спавна, убран) в старых файлах остаётся — знаком, чтобы не было
+	// spawnInEntities (конвейер спавна, убран по ) в старых файлах остаётся — знаком, чтобы не было
 	// предупреждения, но не читается
 	private static final Set<String> KNOWN = Set.of("stages", "areaSizeChunks", "poolThreads", "violationMode",
 		"createStateCachePeriodTicks", "mainThreadEntities", "markedMods", "dryRun", "trackerMode", "trackerPool", "spawnInEntities", "areaChunkCache",
-		"fastLayouts", "spawnCapSkip", "areaOrderByTime", "fixes", "autosave", "debugReport", STATS_ONLY);
+		"fastLayouts", "spawnCapSkip", "globalMobCap", "areaOrderByTime", "fixes", "autosave", "debugReport", STATS_ONLY);
 
 	/**
-	 * Умолчания мода, одни для всех серверов — то, что проверено на рабочем сервере:
+	 * Умолчания мода, одни для всех серверов — тот же набор, что на живом (живом конфиге):
 	 * кэши этапа 0, фаза трекера {@code compute} с пулом, сущности и чанки по областям (этап 2) с ускорениями
 	 * {@code areaChunkCache}, {@code fastLayouts}, {@code spawnCapSkip}, исправление VMP {@code vmpGhostViewers},
 	 * автосохранение со сроком 30 с; область 8 чанков, пул по числу потоков процессора, нарушения {@code soft}. Выключено
-	 * то, что на замере хуже или ещё не мерилось: этап блоков, {@code areaOrderByTime},
-	 * {@code vmpFarSync}. Отладочная отправка включена по умолчанию, имя сервера к ней добавляет {@link #load}. Части, конфликтующие с загруженными модами, снимают
-	 * {@link ThreadsConflicts} и {@link AreaAsyncGuard}. Так мод работает и без файла, и с кривым файлом; от них же
-	 * недостающие поля файла берут значения.
+	 * то, что на замере хуже, ещё не мерилось или меняется по желанию владельца: этап блоков, {@code globalMobCap},
+	 * {@code areaOrderByTime}, {@code vmpFarSync}, отладочная отправка {@code debugReport} (opt-in). Части, конфликтующие
+	 * с загруженными модами, снимают {@link ThreadsConflicts} и {@link AreaAsyncGuard}. Так мод работает и без файла, и с
+	 * кривым файлом; от них же недостающие поля файла берут значения.
 	 */
 	public static ThreadsConfig defaults() {
 		return new ThreadsConfig(new Stages(new Cheap(true, true), true, true, false),
 			8, POOL_AUTO, ViolationMode.SOFT, 2, List.of(), List.of(), TrackerMode.COMPUTE,
-			true, true, true, true, false, Fixes.DEFAULT, Autosave.DEFAULT, DebugReport.DEFAULT);
+			true, true, true, true, false, false, Fixes.DEFAULT, Autosave.DEFAULT, DebugReport.DEFAULT, false);
 	}
 
 	/**
 	 * Режим «только статистика» ({@code "statsOnly": true}): всё, что вмешивается в тик, выключено — кэши этапа 0, фаза
 	 * трекера, сущности и чанки по областям, ускорения ({@code trackerPool}, {@code areaChunkCache}, {@code fastLayouts},
-	 * {@code spawnCapSkip}, {@code areaOrderByTime}), исправления VMP, автосохранение со сроком;
-	 * списки пустые, числа — умолчания. Остаётся только {@code debugReport} как в файле (по умолчанию включён, как и
-	 * без ключа; {@code "enabled": false} выключает и здесь).
+	 * {@code spawnCapSkip}, {@code globalMobCap}, {@code areaOrderByTime}), исправления VMP, автосохранение со сроком;
+	 * списки пустые, числа — умолчания. Остаётся только {@code debugReport} как в файле (по умолчанию выключен; включается
+	 * через {@code "enabled": true}).
 	 */
 	public static ThreadsConfig statsOnlyConfig(DebugReport debugReport) {
 		ThreadsConfig d = defaults();
 		return new ThreadsConfig(new Stages(new Cheap(false, false), false, false, false), d.areaSizeChunks, d.poolThreads,
 			d.violationMode, d.createStateCachePeriodTicks, List.of(), List.of(), d.trackerMode, false, false, false, false,
-			false, Fixes.NONE, Autosave.OFF, debugReport == null ? DebugReport.DEFAULT : debugReport, true);
+			false, false, Fixes.NONE, Autosave.OFF, debugReport == null ? DebugReport.DEFAULT : debugReport, true);
 	}
 
 	/**
 	 * Прочитать файл; нет файла — создать с {@link #defaults}. Ошибки ввода-вывода не роняют: файл не создался или не
 	 * читается — {@link #defaults} (их же видит загрузчик миксинов, когда файла нет) и предупреждение.
 	 *
-	 * <p>Имя для отладочной отправки: отправка включена, а {@code debugReport.serverName} нет или оно пустое
-	 * — берётся анонимное {@link #autoName} и сохраняется, чтобы между перезапусками имя было тем же. Нет файла — имя
-	 * пишется в новый файл вместе с умолчаниями. Файл есть — в него дописывается только {@code debugReport.serverName}
-	 * ({@link #withServerName}): остальные ключи, значения и их порядок те же. Файл не разбирается строго (кривой, с
-	 * комментариями) или запись не удалась — файл не трогается, имя живёт только в памяти до перезапуска, причина — в
-	 * предупреждениях. Других записей в существующий файл нет.
+	 * <p>Существующий {@code config.json} мод никогда не перезаписывает. Если владелец явно включил
+	 * {@code debugReport.enabled: true} без {@code serverName}, анонимное имя {@link #autoName} читается из отдельного
+	 * файла {@value #INSTANCE_ID_FILE} рядом с конфигом (или создаётся и сохраняется туда); при ошибке записи имя живёт
+	 * только в памяти до перезапуска, причина — в предупреждениях.
 	 */
 	public static Result load(Path file) {
 		if (!Files.exists(file)) {
-			ThreadsConfig c = named(defaults());
+			ThreadsConfig c = defaults();
 			try {
 				Files.createDirectories(file.getParent());
 				writeAtomically(file, c.toJsonString());
 			} catch (IOException | RuntimeException e) {
 				return new Result(c, List.of("не удалось создать " + file.getFileName() + " ("
-					+ e.getClass().getSimpleName() + "), работаем без файла с умолчаниями" + memoryOnly(c)));
+					+ e.getClass().getSimpleName() + "), работаем без файла с умолчаниями"));
 			}
 			return new Result(c, List.of());
 		}
@@ -296,27 +317,39 @@ public record ThreadsConfig(
 		try {
 			text = Files.readString(file, StandardCharsets.UTF_8);
 		} catch (IOException | RuntimeException e) {
-			ThreadsConfig c = named(defaults());
-			return new Result(c, List.of("не удалось прочитать " + file.getFileName() + " ("
-				+ e.getClass().getSimpleName() + "), взяты умолчания" + memoryOnly(c)));
+			return new Result(defaults(), List.of("не удалось прочитать " + file.getFileName() + " ("
+				+ e.getClass().getSimpleName() + "), взяты умолчания"));
 		}
-		// существующий файл не переписываем: даже кривой остаётся как есть, чтобы его можно было поправить руками;
-		// единственное исключение — дописать анонимное имя для отладочной отправки
 		Result r = parse(text);
 		if (!r.config().debugReport().needsName()) return r;
-		ThreadsConfig c = named(r.config());
+		return resolveInstanceId(file, r);
+	}
+
+	/** Прочитать сохранённое анонимное имя из {@value #INSTANCE_ID_FILE} без создания файла; нет или кривое — {@code null}. */
+	public static String readInstanceId(Path configFile) {
+		try {
+			Path idFile = configFile.resolveSibling(INSTANCE_ID_FILE);
+			if (!Files.isRegularFile(idFile)) return null;
+			String saved = Files.readString(idFile, StandardCharsets.UTF_8).strip();
+			return DebugReport.AUTO_NAME.matcher(saved).matches() ? saved : null;
+		} catch (IOException | RuntimeException e) {
+			return null;
+		}
+	}
+
+	private static Result resolveInstanceId(Path configFile, Result r) {
+		String saved = readInstanceId(configFile);
+		if (saved != null) return new Result(withDebugName(r.config(), saved), r.warnings());
+		String name = autoName();
+		ThreadsConfig c = withDebugName(r.config(), name);
 		List<String> w = new ArrayList<>(r.warnings());
-		String updated = withServerName(text, c.debugReport().serverName());
-		if (updated == null) {
-			w.add("имя для отладочной отправки не дописано в " + file.getFileName()
-				+ " (файл не разбирается как строгий JSON, оставлен как есть)" + memoryOnly(c));
-		} else {
-			try {
-				writeAtomically(file, updated);
-			} catch (IOException | RuntimeException e) {
-				w.add("имя для отладочной отправки не дописано в " + file.getFileName() + " ("
-					+ e.getClass().getSimpleName() + ")" + memoryOnly(c));
-			}
+		Path idFile = configFile.resolveSibling(INSTANCE_ID_FILE);
+		try {
+			if (idFile.getParent() != null) Files.createDirectories(idFile.getParent());
+			writeAtomically(idFile, name + "\n");
+		} catch (IOException | RuntimeException e) {
+			w.add("имя для отладочной отправки не сохранено в " + INSTANCE_ID_FILE + " ("
+				+ e.getClass().getSimpleName() + ")" + memoryOnly(c));
 		}
 		return new Result(c, List.copyOf(w));
 	}
@@ -332,12 +365,11 @@ public record ThreadsConfig(
 		Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 	}
 
-	/** Конфиг с анонимным именем, если отправка включена, а имени нет; иначе тот же. */
-	private static ThreadsConfig named(ThreadsConfig c) {
-		if (!c.debugReport().needsName()) return c;
+	/** Конфиг с заданным {@code debugReport.serverName}. */
+	public static ThreadsConfig withDebugName(ThreadsConfig c, String name) {
 		return new ThreadsConfig(c.stages, c.areaSizeChunks, c.poolThreads, c.violationMode, c.createStateCachePeriodTicks,
 			c.mainThreadEntities, c.markedMods, c.trackerMode, c.trackerPool, c.areaChunkCache, c.fastLayouts, c.spawnCapSkip,
-			c.areaOrderByTime, c.fixes, c.autosave, c.debugReport.withName(autoName()), c.statsOnly);
+			c.globalMobCap, c.areaOrderByTime, c.fixes, c.autosave, c.debugReport.withName(name), c.statsOnly);
 	}
 
 	private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
@@ -357,35 +389,6 @@ public record ThreadsConfig(
 		byte[] b = new byte[4];
 		RANDOM.nextBytes(b);
 		return "auto-" + java.util.HexFormat.of().formatHex(b);
-	}
-
-	/**
-	 * Текст файла с {@code debugReport.serverName = name}. Разбор строгий (комментарии и прочие вольности при записи не
-	 * сохранить — такой файл не трогаем), корень и {@code debugReport} — объекты. Ключи и значения остаются те же и в
-	 * том же порядке: имя встаёт на место пустого или в конец {@code debugReport}, нет раздела — он добавляется в конец
-	 * с одним именем. Отступы — как у файла, который создаёт мод. Не вышло — {@code null}.
-	 */
-	static String withServerName(String text, String name) {
-		JsonElement root;
-		try (com.google.gson.stream.JsonReader in = new com.google.gson.stream.JsonReader(new java.io.StringReader(text))) {
-			in.setStrictness(com.google.gson.Strictness.STRICT);
-			root = GSON.getAdapter(JsonElement.class).read(in);
-			if (in.peek() != com.google.gson.stream.JsonToken.END_DOCUMENT) return null;
-		} catch (IOException | RuntimeException e) {
-			return null;
-		}
-		if (root == null || !root.isJsonObject()) return null;
-		JsonObject o = root.getAsJsonObject();
-		if (!o.has("debugReport")) {
-			JsonObject dr = new JsonObject();
-			dr.addProperty("serverName", name);
-			o.add("debugReport", dr);
-		} else if (o.get("debugReport").isJsonObject()) {
-			o.getAsJsonObject("debugReport").addProperty("serverName", name);
-		} else {
-			return null;
-		}
-		return GSON.toJson(o) + "\n";
 	}
 
 	/** Разобрать текст файла; никогда не бросает. */
@@ -425,6 +428,7 @@ public record ThreadsConfig(
 		boolean areaChunkCache = readBool(o, "", "areaChunkCache", d.areaChunkCache, w);
 		boolean fastLayouts = readBool(o, "", "fastLayouts", d.fastLayouts, w);
 		boolean spawnCapSkip = readBool(o, "", "spawnCapSkip", d.spawnCapSkip, w);
+		boolean globalMobCap = readBool(o, "", "globalMobCap", d.globalMobCap, w);
 		boolean areaOrderByTime = readBool(o, "", "areaOrderByTime", d.areaOrderByTime, w);
 		Fixes fixes = readFixes(o, d.fixes, w);
 		Autosave autosave = readAutosave(o, d.autosave, w);
@@ -432,7 +436,8 @@ public record ThreadsConfig(
 		// остальные ключи разобраны (предупреждения о них — к моменту, когда ключ снимут), но не действуют
 		if (statsOnly) return new Result(statsOnlyConfig(debug), List.copyOf(w));
 		return new Result(new ThreadsConfig(stages, area, pool, mode, period, entities, mods, tracker, trackerPool,
-			areaChunkCache, fastLayouts, spawnCapSkip, areaOrderByTime, fixes, autosave, debug), List.copyOf(w));
+			areaChunkCache, fastLayouts, spawnCapSkip, globalMobCap, areaOrderByTime, fixes, autosave, debug, false),
+			List.copyOf(w));
 	}
 
 	/**
@@ -530,7 +535,7 @@ public record ThreadsConfig(
 			return def;
 		}
 		JsonObject f = o.getAsJsonObject("fixes");
-		// asyncLockOrder (исправление Async, убрано) в старых файлах остаётся — пропускается молча, как и
+		// asyncLockOrder (исправление Async, убрано по ) в старых файлах остаётся — пропускается молча, как и
 		// любой другой ключ внутри fixes
 		return new Fixes(readBool(f, "fixes", "vmpGhostViewers", def.vmpGhostViewers(), w),
 			readBool(f, "fixes", "vmpFarSync", def.vmpFarSync(), w));
@@ -664,16 +669,18 @@ public record ThreadsConfig(
 		o.add("areaChunkCache", new JsonPrimitive(areaChunkCache));
 		o.add("fastLayouts", new JsonPrimitive(fastLayouts));
 		o.add("spawnCapSkip", new JsonPrimitive(spawnCapSkip));
+		o.add("globalMobCap", new JsonPrimitive(globalMobCap));
 		o.add("areaOrderByTime", new JsonPrimitive(areaOrderByTime));
 		JsonObject fx = new JsonObject();
 		fx.add("vmpGhostViewers", new JsonPrimitive(fixes.vmpGhostViewers()));
 		fx.add("vmpFarSync", new JsonPrimitive(fixes.vmpFarSync()));
 		o.add("fixes", fx);
 		JsonObject as = new JsonObject();
+		as.add("_note", new JsonPrimitive(AUTOSAVE_NOTE));
 		as.add("spread", new JsonPrimitive(autosave.spread()));
 		as.add("spreadSeconds", new JsonPrimitive(autosave.spreadSeconds()));
 		o.add("autosave", as);
-		// отладочная отправка пишется всегда: владелец видит "enabled": true и где её выключить. Пустое имя (ещё не
+		// отладочная отправка пишется всегда: владелец видит "enabled": false и где её включить. Пустое имя (ещё не
 		// создано) и зарезервированный includeProfile: false не пишутся — разбор даёт то же самое
 		JsonObject dr = new JsonObject();
 		dr.add("enabled", new JsonPrimitive(debugReport.enabled()));

@@ -87,7 +87,7 @@ public final class DebugStatic {
 	}
 
 	/**
-	 * JSON static; brand — как отдаёт сервер ({@code null} — ещё не запущен), до 512 знаков. MOTD не берётся: там
+	 * JSON static; brand — как отдаёт сервер ({@code null} — ещё не запущен), до 512 знаков. MOTD нет : там
 	 * бывают название и адрес сервера.
 	 */
 	public static JsonObject json(Base b, String brand) {

@@ -13,14 +13,14 @@ import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.vmpfix.FarSyncCheck;
 
 /**
- * Исправление {@code fixes.vmpFarSync} в самом трекере VMP ({@code NearbyEntityTracking}, 0.2.0+beta.7.236/238).
- * Условие «тикать трекер» у VMP — только «чанк в зоне тика сущностей»; здесь к нему
+ * Исправление {@code fixes.vmpFarSync} в самом трекере VMP ({@code NearbyEntityTracking}, 0.2.0+beta.7.236/238; разбор —
+ * , «Б»). Условие «тикать трекер» у VMP — только «чанк в зоне тика сущностей»; здесь к нему
  * добавляется «или вне зоны, есть зрители и позиция у клиентов отстала» ({@link FarSyncCheck}), с {@code needsSync}:
  * <ul>
- *   <li>{@code handleTracker} (трекеры зоны, первая встреча за тик): {@code inEntityTickingRange || markIfDue};</li>
- *   <li>{@code tickStaging}, секция не сменилась: то же;</li>
- *   <li>{@code tickStaging}, секция сменилась (VMP тикает трекер и так, но без {@code needsSync} позиция уходит раз из
- *       {@code updateInterval}): после {@code setTrackedSection}, если новая секция вне зоны, — {@code markIfDue}.</li>
+ * <li>{@code handleTracker} (трекеры зоны, первая встреча за тик): {@code inEntityTickingRange || markIfDue};</li>
+ * <li>{@code tickStaging}, секция не сменилась: то же;</li>
+ * <li>{@code tickStaging}, секция сменилась (VMP тикает трекер и так, но без {@code needsSync} позиция уходит раз из
+ * {@code updateInterval}): после {@code setTrackedSection}, если новая секция вне зоны, — {@code markIfDue}.</li>
  * </ul>
  * В зоне поведение VMP не меняется. Фаза трекера rozb-threads повторяет то же условие у себя ({@code TrackerPhase}),
  * этот миксин работает там, где тикает сам VMP: этап трекера выключен, исходный путь после отказа и {@code tick0} при

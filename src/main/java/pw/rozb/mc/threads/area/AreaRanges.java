@@ -7,7 +7,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Значения из команд, NBT и модов, которые помещаются в замок 3×3: {@code follow_range} моба и {@code SpawnRange}
+ * Значения из команд, NBT и модов, которые помещаются в замок 3×3 (строка
+ * «Значения из команд и NBT»): {@code follow_range} моба и {@code SpawnRange}
  * спавнера. Больше предела — ограничивается, в журнал — одна строка на тип. В выживании без админа такого не бывает:
  * ванильный наибольший {@code follow_range} — у гаста (100 и бонус спавна до 11,5 %), {@code SpawnRange} — 4.
  *

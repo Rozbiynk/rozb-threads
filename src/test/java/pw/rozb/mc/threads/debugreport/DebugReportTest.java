@@ -88,20 +88,25 @@ class DebugReportTest {
 	// ---- конфиг ----
 
 	@Test
-	void configMissingOrEmptyIsOnWithoutNameAndWarnings() {
-		// включено по умолчанию, имя добавит ThreadsConfig.load
+	void configMissingOrEmptyIsOffWithoutWarnings() {
+		// отладочная отправка выключена по умолчанию (opt-in)
 		for (String text : new String[] {"{}", "{\"debugReport\":{}}", "{\"debugReport\":{\"serverName\":\"\"}}",
-				"{\"debugReport\":{\"serverName\":null}}", "{\"debugReport\":{\"enabled\":true}}"}) {
+				"{\"debugReport\":{\"serverName\":null}}"}) {
 			ThreadsConfig.Result r = ThreadsConfig.parse(text);
-			assertEquals(ThreadsConfig.DebugReport.DEFAULT, r.config().debugReport(), text);
-			assertTrue(r.config().debugReport().needsName(), text);
+			assertEquals(ThreadsConfig.DebugReport.OFF, r.config().debugReport(), text);
+			assertFalse(r.config().debugReport().enabled(), text);
+			assertFalse(r.config().debugReport().needsName(), text);
 			assertFalse(r.config().debugReport().active(), text);
 			assertTrue(r.warnings().stream().noneMatch(w -> w.contains("debugReport")), r.warnings().toString());
 		}
-		assertTrue(ThreadsConfig.defaults().debugReport().enabled());
-		assertTrue(ThreadsConfig.defaults().toJson().getAsJsonObject("debugReport").get("enabled").getAsBoolean());
-		// без имени отправщик не запускается (имя к этому времени уже дал load)
-		assertNull(DebugReporter.start(ThreadsConfig.DebugReport.DEFAULT, "soft", base(), "v", null));
+		assertFalse(ThreadsConfig.defaults().debugReport().enabled());
+		assertFalse(ThreadsConfig.defaults().toJson().getAsJsonObject("debugReport").get("enabled").getAsBoolean());
+		// явное включение без имени требует .instance-id (его читает/создаёт load)
+		ThreadsConfig.Result onNoName = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true}}");
+		assertTrue(onNoName.config().debugReport().enabled());
+		assertTrue(onNoName.config().debugReport().needsName());
+		assertFalse(onNoName.config().debugReport().active());
+		assertNull(DebugReporter.start(onNoName.config().debugReport(), "soft", base(), "v", null));
 		assertFalse(DebugReporter.on());
 	}
 
@@ -452,7 +457,7 @@ class DebugReportTest {
 		assertEquals(List.of("-Xmx4G", "-XX:+UseG1GC"), args);
 		assertTrue(s.get("brand").getAsString().startsWith("fabricx"));
 		assertTrue(s.get("brand").getAsString().length() <= DebugText.MAX_STATIC);
-		// MOTD (там бывают название и адрес сервера) не отправляется
+		// : MOTD (там бывают название и адрес сервера) не отправляется
 		assertFalse(s.has("motd"));
 		assertFalse(s.has("motdPlain"));
 		// в static нет ничего про игроков и адреса: только перечисленные поля

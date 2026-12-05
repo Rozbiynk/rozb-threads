@@ -8,7 +8,7 @@ import pw.rozb.mc.threads.tracker.TrackerGate;
 import java.util.List;
 
 /**
- * Отмена двух миксинов C2ME, которые бросают исключение вне главного потока: ловец
+ * Отмена двух миксинов C2ME, которые бросают исключение вне главного потока : ловец
  * {@code addEntity/removeEntity/setChunkUnsaved} и проверяемая случайность мира. Только с {@code stages.entities}:
  * без этапа защита C2ME остаётся. Точка входа {@code mixinsquared}; сработала ли отмена, при старте сервера проверяет
  * {@link AreaStartupCheck} по самим классам.

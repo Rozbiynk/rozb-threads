@@ -18,14 +18,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Чужой код в потоках областей: слушатель события Fabric API, который
+ * Чужой код в потоках областей : слушатель события Fabric API, который
  * зарегистрировал непомеченный мод, из потока области вызывается под общим замком обработчиков — по одному потоку за
  * раз. Слушатели помеченных модов ({@code markedMods} в конфиге), самого Fabric API (модули, вложенные в jar
  * {@code fabric-api}) и rozb-threads вызываются напрямую. Мод-владелец определяется по файлу класса слушателя: в чьём
  * jar он лежит; не нашёлся — под замком. С остальных потоков обёртка только передаёт вызов.
  *
  * <p>Вызовы под замком из потоков областей считаются по модам: число, время под замком и ожидание замка — строка
- * {@link #line} в {@code /threads}.
+ * {@link #line} в {@code /threads} .
  */
 public final class AreaHandlers {
 	private static final Logger LOG = LoggerFactory.getLogger("rozb-threads");

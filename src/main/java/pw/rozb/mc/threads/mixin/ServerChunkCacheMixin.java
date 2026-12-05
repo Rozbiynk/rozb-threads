@@ -19,7 +19,7 @@ import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.area.AreaChunks;
 
 /**
- * Кэш {@code NaturalSpawner.createState} (этап 0). Ванильный {@code tickChunks} каждый тик заново обходит
+ * Кэш {@code NaturalSpawner.createState} (этап 0, п. 0.7). Ванильный {@code tickChunks} каждый тик заново обходит
  * все сущности мира, чтобы собрать состояние спавна; здесь вызов обёрнут, и между пересчётами (раз в
  * {@code createStateCachePeriodTicks}) тик получает прошлое состояние — оно же остаётся в {@code lastSpawnState}.
  * Счётчики переиспользуемого состояния растут от спавна прошлых тиков (как и в ваниле — через {@code afterSpawn}),

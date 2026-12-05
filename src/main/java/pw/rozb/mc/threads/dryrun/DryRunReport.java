@@ -28,7 +28,7 @@ public final class DryRunReport {
 	public static final String FORMAT = "rozb-threads dryrun 1";
 	private static final Locale RU = Locale.forLanguageTag("ru");
 	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
-	/** Размер области и потоки, которые идут в краткую сводку (исходные умолчания: область 8, пул 4). */
+	/** Размер области и потоки, которые идут в краткую сводку (умолчания плана: область 8, пул 4). */
 	static final int MAIN_SIZE = 8, MAIN_THREADS = 4;
 
 	private DryRunReport() {
@@ -322,7 +322,7 @@ public final class DryRunReport {
 	static String markdown(DryRunSession s, DryRunAnalysis.Result r, String jsonName, String rawName) {
 		StringBuilder b = new StringBuilder();
 		b.append("# Сухой прогон rozb-threads").append(s.label().isEmpty() ? "" : " «" + s.label() + "»").append("\n\n");
-		b.append("Этап 0, сухой прогон: обычный тик, мод меряет время каждой будущей работы ")
+		b.append("Этап 0, п. 0.5 плана: обычный тик, мод меряет время каждой будущей работы ")
 			.append("области с привязкой к чанку и считает, сколько заняла бы фаза областей. Начало ")
 			.append(Instant.ofEpochMilli(s.startedAtMillis())).append(", тиков ").append(r.ticks()).append(" из ")
 			.append(s.targetTicks()).append(" (").append(s.stopReason()).append("). Данные — `").append(jsonName)

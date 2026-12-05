@@ -21,7 +21,7 @@ import pw.rozb.mc.threads.save.SpreadSave;
 import pw.rozb.mc.threads.save.SpreadSchedule;
 
 /**
- * Плановое автосохранение чанков — проходом со сроком ({@link SpreadSave}). Ставится только при
+ * : плановое автосохранение чанков — проходом со сроком ({@link SpreadSave}). Ставится только при
  * {@code autosave.spread: true}.
  *
  * <p>Точка — {@code @WrapMethod} на {@code saveAllChunks(boolean)}: при плановом автосохранении ({@code flush=false},

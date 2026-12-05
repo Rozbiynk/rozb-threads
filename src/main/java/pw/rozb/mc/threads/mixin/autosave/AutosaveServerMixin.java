@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import pw.rozb.mc.threads.save.SpreadSave;
 
 /**
- * Отличить плановое автосохранение от прочих. {@code autoSave} зовут два места {@code tickServer}: счётчик
+ * : отличить плановое автосохранение от прочих. {@code autoSave} зовут два места {@code tickServer}: счётчик
  * раз в 5 минут и засыпание пустого сервера ({@code pause-when-empty-seconds}). После засыпания тиков нет — растянутый
  * проход не шёл бы, поэтому засыпание сохраняет по ванили: оно узнаётся по тому же условию, что в {@code tickServer}
  * ({@code emptyTicks} дошёл до порога). {@code /save-all} и остановка идут мимо {@code autoSave} — флага нет.

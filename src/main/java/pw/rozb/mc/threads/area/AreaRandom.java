@@ -4,7 +4,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 
 /**
- * Случайность мира на поток: в поле {@code Level.random} стоит эта обёртка. Поток области
+ * Случайность мира на поток : в поле {@code Level.random} стоит эта обёртка. Поток области
  * получает свой экземпляр, все остальные потоки — прежний экземпляр мира. Ванильный {@code LegacyRandomSource} при
  * одновременном обращении двух потоков бросает исключение, поэтому общий экземпляр потокам областей давать нельзя.
  */

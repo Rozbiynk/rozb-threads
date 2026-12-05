@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pw.rozb.mc.threads.area.AreaBarrier;
 
 /**
- * Этап 2.2: block event из потока области. Очередь событий мира —
+ * Этап 2.2: block event из потока области . Очередь событий мира —
  * общая; из области событие только записывается и попадает в неё на барьере (исполнится в следующем тике).
  */
 @Mixin(value = ServerLevel.class, priority = 500)

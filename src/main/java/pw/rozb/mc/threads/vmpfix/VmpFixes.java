@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * Исправления VMP (выключатели {@code fixes.*}): решение, ставить ли миксины
+ * Исправления VMP (выключатели {@code fixes.*}, разбор — документацию проекта): решение, ставить ли миксины
  * пакета {@code mixin.vmpfix}, отметка применения и счётчики для сводки. Конфиг читается один раз при загрузке миксинов
  * тем же разбором, что у мода; нет файла или он кривой — умолчания мода. Без VMP миксины не ставятся. Чистая
  * Java, без классов Minecraft (действие — {@link GhostViewers} и {@link FarSyncCheck}).

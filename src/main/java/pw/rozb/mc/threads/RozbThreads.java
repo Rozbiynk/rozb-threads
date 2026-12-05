@@ -42,9 +42,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * rozb-threads — параллельный тик мира по областям. Этап 0: конфиг, сводка
- * состояния, {@code /threads}, кэш {@code createState} (выключатель {@code stages.cheap.createStateCache}) и
- * кэш прав Axiom ({@code stages.cheap.axiomPermCache}); фоновый поток раз в секунду обновляет снимок сводки и
+ * rozb-threads — параллельный тик мира по областям (план — документации). Этап 0: конфиг, сводка
+ * состояния, {@code /threads}, кэш {@code createState} (п. 0.7, выключатель {@code stages.cheap.createStateCache}) и
+ * кэш прав Axiom (п. 0.8, {@code stages.cheap.axiomPermCache}); фоновый поток раз в секунду обновляет снимок сводки и
  * чистит кэш прав от устаревшего. Этап 1 — параллельная фаза трекера сущностей поверх VMP (выключатель
  * {@code stages.tracker}, режим {@code trackerMode}, пакет {@code tracker}): только он создаёт потоки тика — свой пул
  * {@code rozb-threads-tracker-N} при включённом этапе.
@@ -134,10 +134,11 @@ public final class RozbThreads implements ModInitializer {
 		if (shake != null && c.stages().entities()) LOG.warn("Фаза областей, отладка стенда: {}", shake);
 		if (AreaGate.probe() && !c.statsOnly()) AreaProbe.register(c.areaSizeChunks(), c.effectivePoolThreads());
 		if (c.stages().entities() && AreaGate.blocked() == null) {
-			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}",
-				c.areaSizeChunks(), AreaRuntime.poolThreads());
+			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}{}",
+				c.areaSizeChunks(), AreaRuntime.poolThreads(), c.globalMobCap() ? ", общий лимит мобов мира включён (globalMobCap)" : "");
 			AreaEntities.configure(c.mainThreadEntities());
-			// follow_range и SpawnRange из NBT, команд и модов — не дальше замка 3×3
+			pw.rozb.mc.threads.area.AreaChunks.configure(c.globalMobCap());
+			// follow_range и SpawnRange из NBT, команд и модов — не дальше замка 3×3 
 			pw.rozb.mc.threads.area.AreaRanges.configure(c.areaSizeChunks());
 			// проверка потока: отменённые миксины C2ME не должны оказаться в классах (иначе исключение на первом спавне)
 			ServerLifecycleEvents.SERVER_STARTING.register(s -> {
@@ -220,7 +221,8 @@ public final class RozbThreads implements ModInitializer {
 			accessor(mc + "world.entity.Mob", pw.rozb.mc.threads.mixin.area.AreaMobGoalsAccess.class),
 			accessor(mc + "world.entity.ai.behavior.GateBehavior", pw.rozb.mc.threads.mixin.area.AreaGateBehaviorAccess.class),
 			accessor(mc + "world.entity.ai.Brain", pw.rozb.mc.threads.mixin.area.AreaBrainBehaviorsAccess.class),
-			accessor(mc + "world.entity.ambient.Bat", pw.rozb.mc.threads.mixin.area.AreaBatAccess.class));
+			accessor(mc + "world.entity.ambient.Bat", pw.rozb.mc.threads.mixin.area.AreaBatAccess.class),
+			accessor(mc + "world.entity.ai.attributes.AttributeMap", pw.rozb.mc.threads.area.AreaSpeedCache.class));
 	}
 
 	private static pw.rozb.mc.threads.area.AreaStartupCheck.Accessor accessor(String target, Class<?> iface) {
@@ -271,12 +273,12 @@ public final class RozbThreads implements ModInitializer {
 	}
 
 	/**
-	 * Отладочный режим с отправкой на сервер разработчика ({@code debugReport}; включён по умолчанию): выключен
-	 * ({@code "enabled": false}) — ни потока, ни обработчиков, ни сети. Включён — статическая часть (версии, моды,
-	 * конфиг, железо, флаги JVM, признак режима «только статистика»), часы тика, число сущностей и игроков на конце
-	 * тика, brand сервера при запуске и раз в промежуток сводки (MOTD не отправляется: там бывают название и адрес
-	 * сервера), финальная пачка при остановке. Всё — через события Fabric API, без миксинов: так же и в режиме «только
-	 * статистика».
+	 * Отладочный режим с отправкой на наш сервер ({@code debugReport}, документацию проекта; включён по
+	 * умолчанию): выключен ({@code "enabled": false}) — ни потока, ни обработчиков, ни сети. Включён —
+	 * статическая часть (версии, моды, конфиг, железо, флаги JVM, признак режима «только статистика»), часы тика, число
+	 * сущностей и игроков на конце тика, brand сервера при запуске и раз в промежуток сводки (MOTD не отправляется:
+	 * там бывают название и адрес сервера), финальная пачка при остановке. Всё — через события Fabric API, без
+	 * миксинов: так же и в режиме «только статистика».
 	 */
 	private static void registerDebugReport(ThreadsConfig c, String version) {
 		ThreadsConfig.DebugReport cfg = c.debugReport();
@@ -305,8 +307,8 @@ public final class RozbThreads implements ModInitializer {
 			DebugReporter.serverInfo(s.getServerModName());
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> DebugReporter.stop());
-		LOG.warn("Отладочная отправка включена (debugReport, по умолчанию): сервер «{}», пачка раз в {} с на {}; "
-			+ "без ников, UUID, IP и MOTD, состав — README, раздел debugReport; выключить — \"debugReport\": "
+		LOG.info("Отладочная отправка включена (debugReport): сервер «{}», пачка раз в {} с на {}; "
+			+ "без ников, UUID, IP и MOTD; выключить — \"debugReport\": "
 			+ "{\"enabled\": false} в config/rozb_threads/config.json{}", cfg.serverName(), cfg.periodSeconds(),
 			cfg.endpoint(), cfg.includeProfile() ? "; includeProfile зарезервирован — профиль spark не отправляется" : "");
 	}
@@ -376,8 +378,9 @@ public final class RozbThreads implements ModInitializer {
 			boolean chunkMap = SpreadSave.Host.class.isAssignableFrom(net.minecraft.server.level.ChunkMap.class);
 			boolean server = SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
 			if (chunkMap && server) {
-				LOG.info("Автосохранение со сроком: включено — изменённые чанки пишутся за {} с после планового автосохранения; "
-					+ "сущности, POI, /save-all и остановка — по ванили", c.autosave().spreadSeconds());
+				LOG.info("Автосохранение со сроком: включено — изменённые чанки пишутся за {} с после планового автосохранения "
+					+ "(увеличивает окно возможной потери блоков при аварийном падении на {} с); "
+					+ "сущности, POI, /save-all и остановка — по ванили", c.autosave().spreadSeconds(), c.autosave().spreadSeconds());
 			} else {
 				LOG.warn("Автосохранение со сроком: включено в конфиге, но не встал миксин {} (ошибка выше в логе?); "
 					+ "автосохранение ванильное", chunkMap ? "MinecraftServer.autoSave"
@@ -387,7 +390,7 @@ public final class RozbThreads implements ModInitializer {
 	}
 
 	/**
-	 * {@code /threads dryrun start <тиков> [метка]}, {@code status}, {@code stop} — сухой прогон: сбор начинается
+	 * {@code /threads dryrun start <тиков> [метка]}, {@code status}, {@code stop} — сухой прогон (п. 0.5): сбор начинается
 	 * со следующего тика сервера, расчёт и файлы {@code config/rozb_threads/dryrun-*} — в фоновом потоке после сбора.
 	 */
 	private static LiteralArgumentBuilder<CommandSourceStack> dryRunCommand(String version) {

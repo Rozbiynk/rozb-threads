@@ -17,12 +17,12 @@ import java.util.Map;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * Пачка отладочной отправки, схема 1:
+ * Пачка отладочной отправки, схема 1 (документацию проекта):
  * <pre>
  * {"schema":1,"kind":"batch"|"crash"|"stop","server":…,"instance":…,"seq":…,"sentAt":…,"static":{…}|null,
- *  "summaries":[{"t","ticks","mspt":{"med","p95","p99","max"},"phases":{…},"areas"|null,"entities","players",
- *                "hotArea":{…}|null}],
- *  "events":[{"t","type","count","msg","stack":[…],"entity","dim","ax","az"}]}
+ * "summaries":[{"t","ticks","mspt":{"med","p95","p99","max"},"phases":{…},"areas"|null,"entities","players",
+ * "hotArea":{…}|null}],
+ * "events":[{"t","type","count","msg","stack":[…],"entity","dim","ax","az"}]}
  * </pre>
  * Неизвестное в событии — {@code null}. Тело — JSON в gzip; больше предела — обрезается: сначала старые сводки, потом
  * старые события, в последнюю очередь static. Чистая Java.

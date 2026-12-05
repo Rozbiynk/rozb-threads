@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Этап 2.2: кэш сохранённых данных мира (рейды, карты, случайные последовательности) — к нему обращаются сущности из
- * разных областей. Сами объекты данных закрываются своими замками.
+ * разных областей . Сами объекты данных закрываются своими замками.
  */
 @Mixin(SavedDataStorage.class)
 public abstract class AreaSavedDataStorageMixin {

@@ -30,12 +30,12 @@ import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 /**
- * Тик чанков по областям (этап 2.2): естественный спавн и случайные тики. Ванильный
+ * Тик чанков по областям (этап 2.2; , «Лимит мобов»): естественный спавн и случайные тики. Ванильный
  * {@code tickChunks} идёт как шёл — со всеми вставками ServerCore, Carpet и VMP, — но вызовы «тикнуть чанк спавна» и
  * «тикнуть чанк блоков» главный поток не исполняет, а записывает; перед особыми спавнерами записанное раскладывается
  * по областям и исполняется пулом теми же ванильными методами.
  *
- * <p>Лимит мобов — на область: у области своё состояние спавна со счётчиком категорий по её мобам, а
+ * <p>Лимит мобов — на область : у области своё состояние спавна со счётчиком категорий по её мобам, а
  * предел — ванильный предел мира целиком. Общего лимита мира как отдельного ограничения нет; лимит на игрока общий
  * (при области 8 игрок не бывает рядом с двумя областями, которые тикают одновременно). Счётчики областей
  * пересчитываются вместе с ванильным состоянием спавна (то есть с периодом кэша этапа 0), между пересчётами растут от
@@ -44,8 +44,15 @@ import java.util.function.Consumer;
 public final class AreaChunks {
 	private static final Logger LOG = LoggerFactory.getLogger("rozb-threads");
 	private static final int REPORT_PERIOD = 1200;
+	private static volatile boolean globalMobCap = Boolean.getBoolean("rozb.threads.area.globalMobCap");
+	private static final int[] beforeGlobal = new int[MobCategory.values().length];
 
 	private AreaChunks() {
+	}
+
+	/** Включить или выключить общий ванильный лимит мобов мира ({@code globalMobCap}). */
+	public static void configure(boolean globalCap) {
+		globalMobCap = globalCap || Boolean.getBoolean("rozb.threads.area.globalMobCap");
 	}
 
 	/** Состояния спавна областей одного мира. Меняет только главный поток вне фазы; поток области берёт своё. */
@@ -53,6 +60,14 @@ public final class AreaChunks {
 		NaturalSpawner.SpawnState global;
 		Long2ObjectOpenHashMap<Object2IntOpenHashMap<MobCategory>> counts = new Long2ObjectOpenHashMap<>();
 		final Long2ObjectOpenHashMap<NaturalSpawner.SpawnState> states = new Long2ObjectOpenHashMap<>();
+		final int[] globalAdded = new int[MobCategory.values().length];
+
+		void reset(NaturalSpawner.SpawnState global, Long2ObjectOpenHashMap<Object2IntOpenHashMap<MobCategory>> counts) {
+			this.global = global;
+			this.counts = counts;
+			this.states.clear();
+			java.util.Arrays.fill(this.globalAdded, 0);
+		}
 
 		NaturalSpawner.SpawnState state(long area) {
 			NaturalSpawner.SpawnState s = states.get(area);
@@ -66,16 +81,17 @@ public final class AreaChunks {
 		}
 	}
 
-	/** Чанки области на этот тик. Списки — из раскладки ({@link AreaLayout}), не меняются: их делят тики и потоки. */
-	private static final class Bucket {
-		final List<LevelChunk> spawn;
-		final List<LevelChunk> tick;
-		NaturalSpawner.SpawnState state;
-		List<MobCategory> categories = List.of();
+	// переиспользуемые массивы состояния областей на время run() — без Long2ObjectLinkedOpenHashMap и без Bucket
+	private static NaturalSpawner.SpawnState[] areaStates = new NaturalSpawner.SpawnState[256];
+	@SuppressWarnings("unchecked")
+	private static List<MobCategory>[] areaCats = new List[256];
 
-		Bucket(List<LevelChunk> spawn, List<LevelChunk> tick) {
-			this.spawn = spawn;
-			this.tick = tick;
+	@SuppressWarnings("unchecked")
+	private static void ensureAreaArrays(int n) {
+		if (areaStates.length < n) {
+			int nc = Math.max(n, areaStates.length * 2);
+			areaStates = new NaturalSpawner.SpawnState[nc];
+			areaCats = new List[nc];
 		}
 	}
 
@@ -351,9 +367,7 @@ public final class AreaChunks {
 		}
 		fastMismatches = 0;
 		LevelSpawn ls = SPAWN.computeIfAbsent(level, l -> new LevelSpawn());
-		ls.global = s;
-		ls.counts = c.counts;
-		ls.states.clear();
+		ls.reset(s, c.counts);
 		if (CHECK_FAST) checkFast(level, s, entities, c.counts);
 		return s;
 	}
@@ -407,9 +421,7 @@ public final class AreaChunks {
 			if (run % 6000 == 0) LOG.info("Параллельный счёт мобов: сверка с ванильным на пересчёте {} — совпало ({})", run + 1, r.total());
 		}
 		LevelSpawn ls = SPAWN.computeIfAbsent(level, l -> new LevelSpawn());
-		ls.global = r.state();
-		ls.counts = r.counts();
-		ls.states.clear();
+		ls.reset(r.state(), r.counts());
 		if (CHECK_FAST) checkFast(level, r.state(), entities, r.counts());
 		return r.state();
 	}
@@ -483,9 +495,7 @@ public final class AreaChunks {
 	public static void recount(ServerLevel level, NaturalSpawner.SpawnState global, Iterable<Entity> entities) {
 		if (!AreaGate.entities() || AreaEntities.dead()) return;
 		LevelSpawn ls = SPAWN.computeIfAbsent(level, l -> new LevelSpawn());
-		ls.global = global;
-		ls.counts = new Long2ObjectOpenHashMap<>();
-		ls.states.clear();
+		ls.reset(global, new Long2ObjectOpenHashMap<>());
 		int size = AreaRuntime.areaSize();
 		ServerChunkCache cache = level.getChunkSource();
 		for (Entity e : entities) {
@@ -511,61 +521,108 @@ public final class AreaChunks {
 		}
 		int size = AreaRuntime.areaSize();
 		AreaLayout<LevelChunk> layout = layout(level, size);
-		Long2ObjectLinkedOpenHashMap<Bucket> byArea = new Long2ObjectLinkedOpenHashMap<>(layout.areaCount());
-		for (int k = 0, n = layout.areaCount(); k < n; k++) byArea.put(layout.area(k), new Bucket(layout.spawn(k), layout.tick(k)));
+		int areaCount = layout.areaCount();
+		ensureAreaArrays(areaCount);
+		NaturalSpawner.SpawnState[] states = areaStates;
+		List<MobCategory>[] cats = areaCats;
+		java.util.Arrays.fill(states, 0, areaCount, null);
+		java.util.Arrays.fill(cats, 0, areaCount, List.of());
 		NaturalSpawner.SpawnState global = passed;
 		boolean doSpawn = global != null && level.getGameRules().get(GameRules.SPAWN_MOBS);
 		// фаза в один поток (счётчики Carpet): решается до отбора, от неё зависит и отсечение спавна
 		boolean serial = AreaSerial.now();
 		boolean skip = false;
+		boolean trackGlobalCap = false;
+		LevelSpawn activeSpawn = null;
+		List<MobCategory> globalCats = List.of();
 		if (doSpawn) {
 			LevelSpawn ls = SPAWN.get(level);
 			// состояние пришло не через пересчёт (кэш этапа 0 выключен чужим модом или первый тик): области без счётчиков
 			if (ls == null || ls.global != global) {
 				ls = SPAWN.computeIfAbsent(level, l -> new LevelSpawn());
-				ls.global = global;
-				ls.counts.clear();
-				ls.states.clear();
+				ls.reset(global, new Long2ObjectOpenHashMap<>());
 			}
+			activeSpawn = ls;
 			boolean spawnPersistent = level.getGameTime() % 400L == 0L;
-			for (var e : byArea.long2ObjectEntrySet()) {
-				Bucket b = e.getValue();
-				if (b.spawn.isEmpty()) continue;
-				b.state = ls.state(e.getLongKey());
-				// отбор категорий — главным потоком: в нём стоят вставки ServerCore
-				b.categories = NaturalSpawner.getFilteredSpawningCategories(b.state, spawnEnemies, spawnPersistent);
+			if (globalMobCap) {
+				List<MobCategory> base = NaturalSpawner.getFilteredSpawningCategories(global, spawnEnemies, spawnPersistent);
+				globalCats = AreaGlobalCap.filter(base, Enum::ordinal, c -> global.getMobCategoryCounts().getInt(c),
+					ls.globalAdded, MobCategory::getMaxInstancesPerChunk, global.getSpawnableChunkCount());
+				trackGlobalCap = !globalCats.isEmpty();
+				if (trackGlobalCap) java.util.Arrays.fill(beforeGlobal, 0);
+				for (int k = 0; k < areaCount; k++) {
+					if (layout.spawnCount(k) == 0) continue;
+					NaturalSpawner.SpawnState st = ls.state(layout.area(k));
+					states[k] = st;
+					cats[k] = globalCats;
+					if (trackGlobalCap) {
+						var areaCounts = st.getMobCategoryCounts();
+						for (int i = 0, cn = globalCats.size(); i < cn; i++) {
+							MobCategory cat = globalCats.get(i);
+							beforeGlobal[cat.ordinal()] += areaCounts.getInt(cat);
+						}
+					}
+				}
+			} else {
+				for (int k = 0; k < areaCount; k++) {
+					if (layout.spawnCount(k) == 0) continue;
+					NaturalSpawner.SpawnState st = ls.state(layout.area(k));
+					states[k] = st;
+					// отбор категорий — главным потоком: в нём стоят вставки ServerCore
+					cats[k] = NaturalSpawner.getFilteredSpawningCategories(st, spawnEnemies, spawnPersistent);
+				}
 			}
 			// лимит на игрока: строки игроков заводит главный поток, в фазе карта только читается
 			Map<ServerPlayer, LocalMobCapCalculator.MobCounts> perPlayer = global.localMobCapCalculator.playerMobCounts;
 			for (ServerPlayer p : level.players()) perPlayer.computeIfAbsent(p, k -> new LocalMobCapCalculator.MobCounts());
 			skip = SPAWN_SKIP && AreaSpawnSkip.usable(global, size, serial);
-			// снимки для попытки спавна: раскладка игроков и пределы категорий
-			AreaSpawn.begin(level);
+			// снимки для попытки спавна: раскладка игроков, пределы категорий и плоский снимок для AreaSpawnSkip
+			AreaSpawn.begin(level, perPlayer);
 		}
-		long diff = timeDiff;
 		int speed = tickSpeed;
 		NaturalSpawner.SpawnState fallback = global;
 		AreaPhase phase = AreaRuntime.phase();
 		phase.serial(serial);
 		boolean skipHere = skip;
 		// вес области — чанки спавна (попытка спавна дороже случайных тиков) и чанки блоков
-		long[] order = AreaOrder.heavyFirst(byArea.keySet().toLongArray(), a -> {
-			Bucket w = byArea.get(a);
-			return w.spawn.size() * 2 + w.tick.size();
+		long[] order = AreaOrder.heavyFirst(layout.areas(), a -> {
+			int k = layout.indexOf(a);
+			return layout.spawnCount(k) * 2 + layout.tickCount(k);
 		});
 		boolean debug = DebugReporter.on();
 		String dim = debug ? level.dimension().identifier().toString() : null;
 		if (debug) DebugReporter.phaseDim(dim);
 		AreaPhase.Result r = phase.run(order, a -> {
-			Bucket b = byArea.get(a);
-			spawnArea(cache, b, fallback, a, size, skipHere);
-			for (int i = 0; i < b.tick.size(); i++) {
-				level.tickChunk(b.tick.get(i), speed);
+			int k = layout.indexOf(a);
+			spawnArea(cache, layout, k, states[k], cats[k], fallback, a, size, skipHere);
+			for (int i = layout.tickStart(k), end = layout.tickEnd(k); i < end; i++) {
+				level.tickChunk(layout.tickAt(i), speed);
 				// встряска (стенд): пауза между чанками области
 				if (AreaShake.GLOBAL != null) AreaShake.GLOBAL.pause();
 			}
 		}, AreaRuntime::pump, AreaEntities.timeoutNanos());
 		AreaSpawn.end();
+		if (trackGlobalCap && activeSpawn != null) {
+			for (int i = 0, cn = globalCats.size(); i < cn; i++) {
+				MobCategory cat = globalCats.get(i);
+				int ord = cat.ordinal();
+				int after = 0;
+				for (int k = 0; k < areaCount; k++) {
+					if (states[k] != null && layout.spawnCount(k) > 0) after += states[k].getMobCategoryCounts().getInt(cat);
+				}
+				int delta = after - beforeGlobal[ord];
+				if (delta > 0) activeSpawn.globalAdded[ord] += delta;
+			}
+		}
+		if (r.outcome() != AreaPhase.Outcome.TIMEOUT) {
+			java.util.Arrays.fill(states, 0, areaCount, null);
+			java.util.Arrays.fill(cats, 0, areaCount, null);
+		} else {
+			areaStates = new NaturalSpawner.SpawnState[256];
+			@SuppressWarnings("unchecked")
+			List<MobCategory>[] freshCats = new List[256];
+			areaCats = freshCats;
+		}
 		if (debug) {
 			DebugReporter.phase(TickStats.Phase.CHUNKS, r.nanos());
 			DebugReporter.hot(dim, r.maxArea(), r.maxAreaNanos());
@@ -592,17 +649,21 @@ public final class AreaChunks {
 	}
 
 	/** Чанки спавна области: ванильный вызов на каждый, с отсечением пустых проверок ({@link AreaSpawnSkip}) или без. */
-	private static void spawnArea(ServerChunkCache cache, Bucket b, NaturalSpawner.SpawnState fallback, long area, int size, boolean skip) {
-		NaturalSpawner.SpawnState state = b.state != null ? b.state : fallback;
+	private static void spawnArea(ServerChunkCache cache, AreaLayout<LevelChunk> layout, int k,
+			NaturalSpawner.SpawnState areaState, List<MobCategory> categories, NaturalSpawner.SpawnState fallback,
+			long area, int size, boolean skip) {
+		int from = layout.spawnStart(k), to = layout.spawnEnd(k);
+		if (from >= to) return;
+		NaturalSpawner.SpawnState state = areaState != null ? areaState : fallback;
 		if (skip) {
-			AreaSpawnSkip.spawn(cache, b.spawn, b.categories, state, area, size);
+			AreaSpawnSkip.spawn(cache, layout, from, to, categories, state, area, size);
 			return;
 		}
-		for (int i = 0; i < b.spawn.size(); i++) {
+		for (int i = from; i < to; i++) {
 			//#if MC>=26.3
-			cache.tickSpawningChunk(b.spawn.get(i), b.categories, state);
+			cache.tickSpawningChunk(layout.spawnAt(i), categories, state);
 			//#else
-			//$ cache.tickSpawningChunk(b.spawn.get(i), timeDiff, b.categories, state);
+			//$ cache.tickSpawningChunk(layout.spawnAt(i), timeDiff, categories, state);
 			//#endif
 			if (AreaShake.GLOBAL != null) AreaShake.GLOBAL.pause();
 		}

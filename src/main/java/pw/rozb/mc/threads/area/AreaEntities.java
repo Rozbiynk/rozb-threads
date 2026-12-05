@@ -46,7 +46,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
 
 /**
- * Тик сущностей по областям (этап 2.2, шаг 1). Заменяет обход
+ * Тик сущностей по областям (этап 2.2, шаг 1; , «Появление и исчезновение сущности»). Заменяет обход
  * списка тика в {@code ServerLevel.tick}: главный поток раскладывает сущности по областям их чанка, пул тикает области
  * под замком 3×3, после барьера главный поток тикает сущности главного потока. Работа одной сущности — ванильная:
  * тот же обработчик, что получал {@code EntityTickList.forEach} (проверка исчезновения, транспорт, {@code tick}).
@@ -56,7 +56,7 @@ import java.util.function.Consumer;
  * Состав списков в фазе не меняется: раскладка сделана главным потоком до фазы.
  *
  * <p>Сколько сущностей и времени главного потока приходится на каждую причину, считает {@link MainReasons} — вторая
- * строка отчёта. Замер — {@code System.nanoTime()} после тика каждой сущности главного потока (около 25 нс на
+ * строка отчёта. Замер — {@code System.nanoTime} после тика каждой сущности главного потока (около 25 нс на
  * сущность); выключается свойством {@code -Drozb.threads.area.mainReasons=false}.
  */
 public final class AreaEntities {
@@ -121,7 +121,7 @@ public final class AreaEntities {
 	private static String group(Class<?> type) {
 		if (ServerPlayer.class.isAssignableFrom(type)) return "игрок";
 		if (Projectile.class.isAssignableFrom(type)) return "снаряд";
-		// Вагонетки и лодки с 2026-11-29 идут в области, кроме двух вагонеток. Командная
+		// Вагонетки и лодки с 2026-11-29 идут в области (шаг 3), кроме двух вагонеток. Командная
 		// исполняет любую команду. С динамитом: сила взрыва из NBT до 128 плюс скорость — взрыв дальше замка 3×3.
 		if (MinecartCommandBlock.class.isAssignableFrom(type)) return "вагонетка";
 		if (MinecartTNT.class.isAssignableFrom(type)) return "вагонетка";
@@ -129,7 +129,7 @@ public final class AreaEntities {
 			&& !AbstractBoat.class.isAssignableFrom(type)) {
 			return "транспорт";
 		}
-		// Шалкеры и сферы опыта с 2026-12-01 идут в области: сдвиг игрока открывшимся
+		// Шалкеры и сферы опыта с 2026-12-01 идут в области (шаг 2): сдвиг игрока открывшимся
 		// шалкером — на барьере (AreaShulkerPushMixin), у сфер — полоса у границы, как у предметов (слияние через границу).
 		if (EnderDragon.class.isAssignableFrom(type)) return "дракон";
 		if (EnderDragonPart.class.isAssignableFrom(type)) return "часть дракона";
@@ -173,7 +173,7 @@ public final class AreaEntities {
 	 * абсолютными координатами в данных спавна;
 	 * сущность, перенесённая между своими тиками или посреди тика и ещё несущая старое место, и транспорт с таким пассажиром
 	 * ({@link AreaMoved}); сущность быстрее запаса замка ({@link AreaSpeed}).
-	 * Предметы ({@code ItemEntity}) с 2026-11-28 идут в области, вагонетки, лодки и
+	 * Предметы ({@code ItemEntity}) с 2026-11-28 идут в области (шаг 4), вагонетки, лодки и
 	 * динамит — с 2026-11-29 (шаг 3 и дальние взрывы), шалкеры и сферы опыта — с 2026-12-01 (шаг 2), кроме полосы у
 	 * границы области (у шалкеров её нет); вернуть их главному потоку — {@code "minecraft:item"},
 	 * {@code "minecraft:minecart"}, {@code "minecraft:oak_boat"}, {@code "minecraft:tnt"}, {@code "minecraft:shulker"},
@@ -262,8 +262,7 @@ public final class AreaEntities {
 	private static boolean fast(Entity e, double speedLimit) {
 		Vec3 v = e.getDeltaMovement();
 		if (e instanceof LivingEntity le) {
-			AttributeInstance walk = le.getAttribute(Attributes.MOVEMENT_SPEED), fly = le.getAttribute(Attributes.FLYING_SPEED);
-			double attr = Math.max(walk == null ? 0 : walk.getValue(), fly == null ? 0 : fly.getValue());
+			double attr = ((AreaSpeedCache) le.getAttributes()).rozbThreads$maxSpeedAttr();
 			return AreaSpeed.fast(v.x, v.z, le.getSpeed(), attr, speedLimit);
 		}
 		return AreaSpeed.fast(v.x, v.z, speedLimit);
@@ -285,9 +284,9 @@ public final class AreaEntities {
 
 	/**
 	 * Порядок раздачи областей по времени прошлого тика (ключ {@code "areaOrderByTime": true}, поле
-	 * {@link pw.rozb.mc.threads.ThreadsConfig#areaOrderByTime()}, или свойство JVM
+	 * {@link pw.rozb.mc.threads.ThreadsConfig#areaOrderByTime}, или свойство JVM
 	 * {@code -Drozb.threads.area.areaOrderByTime=true}; по умолчанию выключено — порядок по числу сущностей и весу спавна).
-	 * Замена датчиков жителей в пуле: {@link AreaOrder#byTime}.
+	 * Замена датчиков жителей в пуле (отменено): {@link AreaOrder#byTime}.
 	 */
 	static final boolean ORDER_BY_TIME = AreaChunks.configKey(pw.rozb.mc.threads.ThreadsConfig::areaOrderByTime)
 		|| Boolean.getBoolean("rozb.threads.area.areaOrderByTime");
@@ -300,6 +299,50 @@ public final class AreaEntities {
 		return dead;
 	}
 
+	// переиспользуемые буферы раскладки главного потока (миры тикают по очереди; очищаются в конце тика, чтобы не держать сущности)
+	private static Long2ObjectLinkedOpenHashMap<ArrayList<Entity>> byAreaBuf = new Long2ObjectLinkedOpenHashMap<>(256);
+	private static ArrayList<ArrayList<Entity>> bucketPool = new ArrayList<>(256);
+	private static int bucketsUsed;
+	private static final ArrayList<Entity> mainBuf = new ArrayList<>(128);
+	private static final ArrayList<MainReasons.Slot> whyBuf = new ArrayList<>(128);
+	private static ConcurrentLinkedQueue<Entity> deferredBuf = new ConcurrentLinkedQueue<>();
+
+	private static ArrayList<Entity> bucketFor(Long2ObjectLinkedOpenHashMap<ArrayList<Entity>> byArea, long area) {
+		ArrayList<Entity> b = byArea.get(area);
+		if (b != null) return b;
+		if (bucketsUsed < bucketPool.size()) {
+			b = bucketPool.get(bucketsUsed);
+		} else {
+			b = new ArrayList<>(32);
+			bucketPool.add(b);
+		}
+		bucketsUsed++;
+		byArea.put(area, b);
+		return b;
+	}
+
+	private static void releaseBuckets(boolean keep) {
+		if (!keep) {
+			// таймаут фазы: зависший поток мог остаться со старыми списками — отдаём их GC и заводим чистые
+			byAreaBuf = new Long2ObjectLinkedOpenHashMap<>(256);
+			bucketPool = new ArrayList<>(256);
+			deferredBuf = new ConcurrentLinkedQueue<>();
+			bucketsUsed = 0;
+			mainBuf.clear();
+			whyBuf.clear();
+			return;
+		}
+		for (int i = 0; i < bucketsUsed; i++) {
+			ArrayList<Entity> b = bucketPool.get(i);
+			b.clear();
+		}
+		bucketsUsed = 0;
+		byAreaBuf.clear();
+		mainBuf.clear();
+		whyBuf.clear();
+		deferredBuf.clear();
+	}
+
 	/** Обход списка тика сущностей мира. {@code original} — ванильный обход (с тем, что в нём стоит от других модов). */
 	public static void tick(ServerLevel level, EntityTickList list, Consumer<Entity> consumer, Runnable original) {
 		if (dead) {
@@ -307,9 +350,12 @@ public final class AreaEntities {
 			return;
 		}
 		int size = AreaRuntime.areaSize();
-		Long2ObjectLinkedOpenHashMap<ArrayList<Entity>> byArea = new Long2ObjectLinkedOpenHashMap<>();
-		ArrayList<Entity> main = new ArrayList<>();
-		ArrayList<MainReasons.Slot> why = new ArrayList<>();
+		Long2ObjectLinkedOpenHashMap<ArrayList<Entity>> byArea = byAreaBuf;
+		ArrayList<Entity> main = mainBuf;
+		ArrayList<MainReasons.Slot> why = whyBuf;
+		ConcurrentLinkedQueue<Entity> deferred = deferredBuf;
+		boolean timedOut = false;
+		try {
 		double speedLimit = AreaSpeed.limit(size);
 		int[] count = {0};
 		if (AreaChunks.FAST_LAYOUTS) {
@@ -323,14 +369,13 @@ public final class AreaEntities {
 					return;
 				}
 				ChunkPos p = e.chunkPosition();
-				byArea.computeIfAbsent(AreaGrid.ofChunk(p.x(), p.z(), size), k -> new ArrayList<>()).add(e);
+				bucketFor(byArea, AreaGrid.ofChunk(p.x(), p.z(), size)).add(e);
 				count[0]++;
 			});
 		}
 		// strict: счёт тиков каждой сущности для проверки инвариантов в конце (AreaInvariants); в soft — исходный обработчик
 		AreaCheck.Ticks<Entity> counted = AreaInvariants.on() ? new AreaCheck.Ticks<>() : null;
 		Consumer<Entity> tick = counted == null ? consumer : counted.wrap(consumer);
-		ConcurrentLinkedQueue<Entity> deferred = new ConcurrentLinkedQueue<>();
 		AreaPhase.Result r = null;
 		boolean debug = DebugReporter.on();
 		String dim = debug ? level.dimension().identifier().toString() : null;
@@ -383,6 +428,7 @@ public final class AreaEntities {
 				DebugReporter.phase(TickStats.Phase.ENTITIES, r.nanos());
 				DebugReporter.hot(dim, r.maxArea(), r.maxAreaNanos());
 			}
+			if (r.outcome() == AreaPhase.Outcome.TIMEOUT) timedOut = true;
 			barrierSum += barrier(r, "тик сущностей по областям");
 			if (r.outcome() != AreaPhase.Outcome.DONE) failed("тик сущностей по областям", r);
 		} else {
@@ -442,6 +488,9 @@ public final class AreaEntities {
 			byArea.keySet().toLongArray());
 		if (level.getPathTypeCache() instanceof AreaPathTypes types) types.tick();
 		if (ticks >= REPORT_PERIOD) report();
+		} finally {
+			releaseBuckets(!timedOut);
+		}
 	}
 
 	/**
@@ -483,6 +532,7 @@ public final class AreaEntities {
 		private static final boolean CHECK = Boolean.getBoolean("rozb.threads.area.speedCheck");
 
 		private Entity[] all = new Entity[4096];
+		private Rule[] rules = new Rule[4096];
 		private MainReasons.Slot[] reasons = new MainReasons.Slot[4096];
 		private int[] pending = new int[4096];
 		private boolean[] fast = new boolean[4096];
@@ -497,13 +547,16 @@ public final class AreaEntities {
 			n = 0;
 			list.forEach(this::add);
 			Entity[] es = all;
+			Rule[] rls = rules;
 			MainReasons.Slot[] rs = reasons;
 			if (pending.length < es.length) pending = new int[es.length];
 			int[] idx = pending;
 			int np = 0;
 			for (int i = 0; i < n; i++) {
 				Entity e = es[i];
-				MainReasons.Slot s = early(e, RULES.get(e.getClass()), speedLimit, size);
+				Rule rule = RULES.get(e.getClass());
+				rls[i] = rule;
+				MainReasons.Slot s = early(e, rule, speedLimit, size);
 				rs[i] = s;
 				if (s == null) idx[np++] = i;
 			}
@@ -523,18 +576,19 @@ public final class AreaEntities {
 			for (int i = 0, k = 0; i < n; i++) {
 				Entity e = es[i];
 				MainReasons.Slot reason = rs[i];
-				if (reason == null) reason = late(e, RULES.get(e.getClass()), f[k++], size);
+				if (reason == null) reason = late(e, rls[i], f[k++], size);
 				if (reason != null) {
 					main.add(e);
 					why.add(reason);
 					continue;
 				}
 				ChunkPos p = e.chunkPosition();
-				byArea.computeIfAbsent(AreaGrid.ofChunk(p.x(), p.z(), size), x -> new ArrayList<>()).add(e);
+				bucketFor(byArea, AreaGrid.ofChunk(p.x(), p.z(), size)).add(e);
 				count++;
 			}
 			// сущности и ячейки не держать до следующего тика
 			java.util.Arrays.fill(es, 0, n, null);
+			java.util.Arrays.fill(rls, 0, n, null);
 			java.util.Arrays.fill(rs, 0, n, null);
 			return count;
 		}
@@ -542,6 +596,7 @@ public final class AreaEntities {
 		private void add(Entity e) {
 			if (n == all.length) {
 				all = java.util.Arrays.copyOf(all, n * 2);
+				rules = java.util.Arrays.copyOf(rules, n * 2);
 				reasons = java.util.Arrays.copyOf(reasons, n * 2);
 			}
 			all[n++] = e;
@@ -651,7 +706,7 @@ public final class AreaEntities {
 		}
 		LOG.info(line);
 		AreaGate.entitiesLine(line);
-		// разбивка главного потока по причинам — отдельной строкой: поля первой читают внешние скрипты
+		// разбивка главного потока по причинам — отдельной строкой: поля первой читают панель и скрипты
 		String reasons = REASONS.line(ticks, REASONS_TOP);
 		if (reasons != null) LOG.info(reasons);
 		AreaGate.mainReasonsLine(reasons);

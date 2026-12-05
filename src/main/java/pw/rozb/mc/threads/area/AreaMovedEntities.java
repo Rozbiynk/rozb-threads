@@ -43,7 +43,7 @@ final class AreaMovedEntities {
 
 	/**
 	 * Памяти мозга, которые ваниль читает у сохранённой позиции без проверки расстояния и которые не закрыты своими
-	 * вставками: узлы пути ({@code InteractWithDoor} открывает по
+	 * вставками (разбор — , «Перенесённая сущность»): узлы пути ({@code InteractWithDoor} открывает по
 	 * ним двери), кровать детёныша ({@code JumpOnBed}), цель взгляда аксолотля ({@code isWaterAt}).
 	 */
 	private static final List<MemoryModuleType<?>> MEMORIES = List.of(MemoryModuleType.PATH, MemoryModuleType.NEAREST_BED,

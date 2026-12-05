@@ -10,15 +10,15 @@ import java.util.function.Predicate;
  * Чистая Java: загружен ли мод, говорит переданная проверка ({@code FabricLoader::isModLoaded}).
  *
  * <ul>
- *   <li>Async ({@code async}) — этап 2 и фаза трекера не включаются: проверка «фаза под монитором Async»
- *   убрана вместе с кодом под Async; кэши этапа 0 с ним работают.</li>
- *   <li>Fabrolia ({@code fabrolia}) — мод того же рода: сам тикает сущности, спавн и трекер VMP по своим регионам.
- *   Вместе не проверялись (с Async она даже не стартует) — не включается ничего,
- *   что лезет в тик: этапы 1 и 2, кэш {@code createState}, автосохранение со сроком.</li>
- *   <li>Moonrise ({@code moonrise}) — переписывает чанковую систему; вставка этапа 2 в POI при нём не встаёт
- *   — этап 2 не включается.</li>
- *   <li>fabric-per-player-spawns ({@code perplayerspawns}) — на этапе 2 NPE в потоке области и снятый лимит на
- *   область, с кэшем {@code createState} его счётчики удваиваются.</li>
+ * <li>Async ({@code async}) — этап 2 и фаза трекера не включаются: проверка «фаза под монитором Async»
+ * убрана вместе с кодом под Async ; кэши этапа 0 с ним работали на живом до 2026-11-27.</li>
+ * <li>Fabrolia ({@code fabrolia}) — мод того же рода: сам тикает сущности, спавн и трекер VMP по своим регионам.
+ * Вместе не проверялись (с Async она даже не стартует, {@code } п. 9) — не включается ничего,
+ * что лезет в тик: этапы 1 и 2, кэш {@code createState}, автосохранение со сроком.</li>
+ * <li>Moonrise ({@code moonrise}) — переписывает чанковую систему; вставка этапа 2 в POI при нём не встаёт
+ * ({@code } «Один поток, Async, Moonrise») — этап 2 не включается.</li>
+ * <li>fabric-per-player-spawns ({@code perplayerspawns}) — на этапе 2 NPE в потоке области и снятый лимит на
+ * область, с кэшем {@code createState} его счётчики удваиваются ({@code } §5).</li>
  * </ul>
  */
 public final class ThreadsConflicts {
@@ -36,7 +36,7 @@ public final class ThreadsConflicts {
 	/** Почему этап 2 (сущности и чанки по областям) не включается при таких модах; {@code null} — включается. */
 	public static String entities(Predicate<String> loaded) {
 		List<String> why = new ArrayList<>();
-		if (loaded.test(ASYNC)) why.add("загружен мод Async (вместе с ним сущности и чанки по областям не включаются)");
+		if (loaded.test(ASYNC)) why.add("загружен мод Async ");
 		if (loaded.test(FABROLIA)) why.add("загружен мод Fabrolia (он сам тикает сущности по своим регионам)");
 		if (loaded.test(MOONRISE)) why.add("загружен Moonrise (переписывает чанковую систему, вставки этапа в POI не встают)");
 		if (loaded.test(PER_PLAYER_SPAWNS)) why.add("загружен fabric-per-player-spawns (падение в потоке области, лимит мобов на "
@@ -58,7 +58,7 @@ public final class ThreadsConflicts {
 		} else if (tracker && loaded.test(ASYNC)) {
 			tracker = false;
 			out.add("фаза трекера (stages.tracker) не включена: загружен Async — с ним фаза больше не проверяется "
-				+ "(код под Async убран)");
+				+ "");
 		}
 		boolean cache = c.stages().cheap().createStateCache();
 		if (cache && fabrolia) {
@@ -80,8 +80,8 @@ public final class ThreadsConflicts {
 		ThreadsConfig r = new ThreadsConfig(new ThreadsConfig.Stages(new ThreadsConfig.Cheap(cache, st.cheap().axiomPermCache()),
 			tracker, st.entities(), st.blocks()), c.areaSizeChunks(), c.poolThreads(), c.violationMode(),
 			c.createStateCachePeriodTicks(), c.mainThreadEntities(), c.markedMods(), c.trackerMode(), c.trackerPool(),
-			c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.areaOrderByTime(), c.fixes(), autosave, c.debugReport(),
-			c.statsOnly());
+			c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.globalMobCap(), c.areaOrderByTime(), c.fixes(), autosave,
+			c.debugReport(), c.statsOnly());
 		return new Result(r, List.copyOf(out));
 	}
 

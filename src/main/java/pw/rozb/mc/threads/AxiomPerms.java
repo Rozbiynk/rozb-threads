@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Кэш прав Axiom (этап 0) — то, что делают обработчики {@code AxiomServerMixin}. Axiom в конце каждого тика
+ * Кэш прав Axiom (этап 0, п. 0.8) — то, что делают обработчики {@code AxiomServerMixin}. Axiom в конце каждого тика
  * обходит всех онлайн-игроков (и ботов) и для каждого не-оператора заново считает права {@code calculatePermissions}:
  * 97 узлов {@code axiom.*}, на каждый — {@code Permissions.getPermissionValue(Entity, …)} из fabric-permissions-api,
  * то есть новый {@code CommandSourceStack} (с ником через {@code NameDecor}) и запрос в LuckPerms. Свой кэш

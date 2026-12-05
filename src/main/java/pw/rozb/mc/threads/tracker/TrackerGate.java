@@ -41,7 +41,12 @@ public final class TrackerGate {
 	static ThreadsConfig read(Path configFile) {
 		try {
 			if (!Files.isRegularFile(configFile)) return ThreadsConfig.defaults();
-			return ThreadsConfig.parse(Files.readString(configFile)).config();
+			ThreadsConfig c = ThreadsConfig.parse(Files.readString(configFile)).config();
+			if (c.debugReport().needsName()) {
+				String saved = ThreadsConfig.readInstanceId(configFile);
+				if (saved != null) c = ThreadsConfig.withDebugName(c, saved);
+			}
+			return c;
 		} catch (Exception e) {
 			return ThreadsConfig.defaults();
 		}

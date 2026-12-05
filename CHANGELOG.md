@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Configuration & Compatibility
+- **Debug reporting is now opt-in (`debugReport.enabled: false` by default).** When enabled without an explicit
+  `serverName`, the auto-generated `auto-xxxxxxxx` ID is stored in a separate `config/rozb_threads/.instance-id` file
+  instead of rewriting `config.json`.
+- **Optional vanilla global mob cap (`globalMobCap`, default `false`).** When enabled, enforces the vanilla world-wide
+  mob cap (`maxPerChunk * spawnableChunks / 289`) on top of per-area and per-player caps.
+- **VMP compatibility check by bytecode signatures.** Stage 1 no longer refuses to start solely because the VMP version
+  string differs from the tested build; if all required VMP classes, methods and mixins match, the tracker stage enables
+  with a warning (`-Drozb.threads.tracker.strictVmpVersion=true` restores strict string matching).
+- **Autosave durability note.** `autosave._note` in generated `config.json` and the startup log explicitly note that
+  spreading autosave over `spreadSeconds` widens the window of potential block loss on an unclean crash.
+
+### Performance & Memory
+- **Reduced per-tick allocations and GC pressure.** Pooled area entity buckets, CSR flat arrays for `AreaLayout` instead
+  of hundreds of temporary lists, array-indexed chunk phase buffers, and reusable `SendBuffer` slots in the tracker.
+- **Cached entity movement/flying speed (`AreaSpeedCache`).** Caches the max speed per `AttributeMap` without forcing
+  `AttributeInstance` allocations on every mob twice per tick; invalidated on attribute changes.
+- **Faster tracker staging pass.** Pre-extracted flat player arrays, early distance culling before `seenBy` lookups, and
+  pool execution for unchanged staging trackers with exact VMP send order preserved.
+- **Faster spawn skip pass.** Reusable per-worker scratch buffers and a flat player/mob-count snapshot once per chunk
+  phase.
+- **Measured A/B impact (8 threads, real network bots):**
+  - 16 GiB heap, 90 bots: tracker −10% (`seq` −26%, `staging` −35%), P95 −2.7 ms, P99 −7.3 ms, entity rollbacks −4.3×.
+  - 10 GiB heap, 85 bots: P50 −2.0 ms, P95 −5.6 ms, P99 −42.7 ms (−28%), Full GC count 13 → 7 (−46%), total GC pause
+    time 40.5 s → 26.2 s (−35%), live heap −203 MiB.
+
 ## 0.1.0 — first public release
 
 Minecraft 26.3 and 26.2 (separate jars built from the same source via `mc.gradle`), Fabric Loader 0.19.3+, Fabric API

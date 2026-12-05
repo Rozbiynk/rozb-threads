@@ -6,7 +6,7 @@ import org.slf4j.LoggerFactory;
 import pw.rozb.mc.threads.area.AreaGate;
 
 /**
- * Мод при старте не включает этап 2 (сущности и чанки по областям), если загружен Async. Оба мода занимают
+ * : мод при старте не включает этап 2 (сущности и чанки по областям), если загружен Async. Оба мода занимают
  * одни и те же точки тика (`ServerLevel.tick`, `tickChunks`, `getChunk`) и вместе не уживутся. То же — при Fabrolia,
  * Moonrise и fabric-per-player-spawns ({@link ThreadsConflicts#entities}). Причина идёт в одну строку WARN и в
  * {@code /threads} через {@link AreaGate#block}. Чистая часть — {@link #conflict}, её проверяют тесты.

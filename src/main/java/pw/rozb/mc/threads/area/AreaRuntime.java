@@ -16,7 +16,7 @@ public final class AreaRuntime {
 
 	public static void configure(int size, int threads) {
 		areaSize = size;
-		// встряска: пул больше, чем на рабочем сервере и чем ядер у тестовой машины (свойство JVM, AreaShake)
+		// встряска: пул больше, чем на хостинге и чем ядер у стенда (свойство JVM, AreaShake)
 		poolThreads = AreaShake.pool(System.getProperty(AreaShake.POOL_PROP), threads);
 		poolForced = poolThreads != threads;
 	}

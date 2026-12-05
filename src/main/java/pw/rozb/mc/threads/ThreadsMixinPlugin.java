@@ -96,7 +96,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String LEVEL_TICKS_TICK = "Lnet/minecraft/world/ticks/LevelTicks;tick(JILjava/util/function/BiConsumer;)V";
 
 	/**
-	 * Цели точек сухого прогона: миксин → (точка, метод, дескриптор[, полная цель вызова внутри — как в
+	 * Цели точек сухого прогона (п. 0.5): миксин → (точка, метод, дескриптор[, полная цель вызова внутри — как в
 	 * {@code @At}]).
 	 * {@code @WrapMethod}/{@code @WrapOperation} применяются позже {@link #postApply}, поэтому здесь видно только, есть
 	 * ли метод (и вызов внутри — его мог забрать чужой {@code @Redirect}); нет — точка «не применилась» в сводке.
@@ -473,13 +473,13 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 				&& lazyAiCacheNeedsWrap();
 			return entities;
 		}
-		// опыты для тестов: только со своим свойством JVM, на рабочем сервере их нет
+		// опыты стенда: только со своим свойством JVM, на живом их нет
 		if (mixinClassName.contains(".mixin.experiment.")) {
 			boolean on = Boolean.getBoolean("rozb.threads.experiment.noGlobalMobCap");
 			if (on) LOG.warn("ОПЫТ СТЕНДА: общий лимит мобов мира выключен (rozb.threads.experiment.noGlobalMobCap) — не для живого сервера");
 			return on;
 		}
-		// автосохранение со сроком: без autosave.spread — ни одного миксина, сохранение ванильное
+		// автосохранение со сроком : без autosave.spread — ни одного миксина, сохранение ванильное
 		if (mixinClassName.contains(".mixin.autosave.")) {
 			return effective().autosave().spread();
 		}

@@ -24,7 +24,7 @@ Log messages and the `/threads` status output are in Russian.
 | Game | Minecraft **26.3** or **26.2**, dedicated server only (clients do not need the mod). Each version has its own jar |
 | Loader | Fabric Loader 0.19.3 or newer, Java 25 or newer |
 | Required | Fabric API 0.154.2 or newer |
-| Recommended | VMP (Very Many Players) of the exact version the mod was checked against: `0.2.0+beta.7.238` for 26.3, `0.2.0+beta.7.236` for 26.2; without it or with another version the tracker phase is not enabled. Tested together with Lithium, C2ME, ServerCore, Carpet, ScalableLux |
+| Recommended | VMP (Very Many Players) — verified against `0.2.0+beta.7.238` (26.3) and `0.2.0+beta.7.236` (26.2); other VMP builds are accepted automatically with a `WARN` if all required classes, methods and mixins match. Without VMP the tracker phase stays off. Tested together with Lithium, C2ME, ServerCore, Carpet, ScalableLux |
 | Hardware | Gains start at 3 CPU threads, 4 or more is better; no gain on 2. Needs more memory than without the mod: with 85 players a 10 GB heap already causes long GC pauses, 12 GB or more is better |
 
 The more cores and the more spread out the players, the bigger the gain: with 90 bots scattered over the world the
@@ -58,10 +58,8 @@ they are. That is exactly what the steps below check.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
    `{"stages": {"entities": false}}` there before the first start; everything else takes the defaults. The mod logs a
-   line `rozb-threads … загружен` ("loaded"). **By default, the mod sends anonymous debug statistics** (tick timings,
-   failures, versions; no player names, UUIDs, IPs or MOTD) — see "Debug reporting" below for what is sent and how to
-   disable it. If you do not want a single network request even on the first start, put
-   `{"debugReport": {"enabled": false}}` in the config file before starting.
+   line `rozb-threads … загружен` ("loaded"). **Debug reporting is off by default**: the mod makes no network requests
+   unless you explicitly enable `debugReport` (see below).
 4. Check the log for `rozb-threads` lines with `WARN` and `ERROR`: "миксин не применился" (mixin not applied),
    "Несовместимый мод" (incompatible mod), "не включён" (not enabled). Each such line means the corresponding part is
    switched off and the server works as without it.
@@ -72,8 +70,7 @@ they are. That is exactly what the steps below check.
 `config/rozb_threads/config.json` is read only at startup; restart after editing. The mod creates it on first start
 with all keys. A missing key takes the default, so the file may contain only what you change. A broken file does not
 crash the server: an invalid value is replaced by the default with a `WARN` line in the log; if the file cannot be read
-at all, the mod runs with the defaults. The mod does not overwrite your file; the only thing it may add is an anonymous
-`debugReport.serverName` when debug reporting is enabled and no name is set (see below).
+at all, the mod runs with the defaults. The mod never overwrites an existing `config.json`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -84,17 +81,18 @@ at all, the mod runs with the defaults. The mod does not overwrite your file; th
 | `trackerPool` | `true` | tracker ticks also run in the pool |
 | `stages.entities` | `true` | stage 2: entities and chunks by areas — the main speed-up |
 | `areaChunkCache`, `fastLayouts`, `spawnCapSkip` | `true` | stage 2 speed-ups (about 5 ms of tick with 90 players in our measurements); `spawnCapSkip` works only with VMP |
-| `autosave.spread`, `autosave.spreadSeconds` | `true`, `30` | spread autosave: every 5 minutes the changed chunks are written evenly over 30 seconds instead of in one tick. Removes the autosave tick spike; the cost is a window of possible block loss on a crash that is longer by those 30 seconds |
+| `globalMobCap` | `false` | optional world-wide vanilla mob cap on top of per-area and per-player caps: keeps total entity counts at vanilla levels (useful with tight heaps), at the cost of large mob farms suppressing spawns elsewhere as in vanilla |
+| `autosave.spread`, `autosave.spreadSeconds` | `true`, `30` | spread autosave: every 5 minutes the changed chunks are written evenly over 30 seconds instead of in one tick. Removes the autosave tick spike; the cost (also noted in `autosave._note` in the config) is a window of possible block loss on an unexpected crash that is longer by those 30 seconds |
 | `fixes.vmpGhostViewers` | `true` | VMP fix: a player who left the world is removed from all entity trackers. VMP only |
 | `areaSizeChunks` | `8` | side of an area in chunks |
 | `poolThreads` | `0` | pool size from the number of CPU threads: three quarters |
 | `violationMode` | `soft` | a violation of area rules is counted and logged; `strict` (throw an exception) is for testing only |
 | `mainThreadEntities`, `markedMods` | empty | see below |
 | `stages.blocks` | `false` | stage 3 (blocks and redstone on threads) was cancelled: blocks stay on the main thread, the key has no effect |
-| `areaOrderByTime` | `false` | area order by last tick time: not measured yet |
+| `areaOrderByTime` | `false` | area order by last tick time: experimental |
 | `fixes.vmpFarSync` | `false` | position resync for entities outside the simulation distance: experimental |
-| `debugReport.enabled` | `true` | anonymous debug reporting every 5 minutes; `false` makes no network requests (see below) |
-| `debugReport.serverName` | `auto-` + 8 random hex chars | name used to tell your server apart; if omitted, an anonymous one is generated and saved to the file |
+| `debugReport.enabled` | `false` | opt-in anonymous debug reporting every 5 minutes; off by default — makes no network requests unless set to `true` (see below) |
+| `debugReport.serverName` | empty (auto `.instance-id`) | name used to tell your server apart when enabled; if omitted, an anonymous `auto-xxxxxxxx` id is stored in `config/rozb_threads/.instance-id` |
 | `debugReport.endpoint`, `debugReport.periodSeconds` | `https://threads.rozb.pw/api/report`, `300` | collector address and interval in seconds |
 
 With an incompatible mod installed (table above) the conflicting parts are not enabled even if the config says `true`.
@@ -131,15 +129,14 @@ several threads at once (for example, you are its author), add its id (the `id` 
 
 ## Debug reporting (`debugReport`)
 
-This mode lets the developer see how the mod behaves on real servers. **It is enabled by default.**
+This mode lets the developer see how the mod behaves on real servers. **It is off by default (opt-in)**: unless you
+enable it, the mod makes no network requests at all (including in `statsOnly` mode).
 
-**To disable it**, add this to `config/rozb_threads/config.json` and restart the server:
+**To enable it**, add this to `config/rozb_threads/config.json` and restart the server:
 
 ```json
-"debugReport": {"enabled": false}
+"debugReport": {"enabled": true}
 ```
-
-With `"enabled": false` the mod makes no network requests at all (including in `statsOnly` mode).
 
 - **What is sent:** every 5 minutes (configurable from 60 to 3600 s via `periodSeconds`), one batch with tick and phase
   timings, counts of areas, entities and online players (number only), violations, failures with stack traces (messages
@@ -150,32 +147,32 @@ With `"enabled": false` the mod makes no network requests at all (including in `
   `includeProfile` is reserved: no profiler data is collected or sent.
 - **Not sent:** player names, UUIDs, IP addresses, MOTD, hostname, chat, commands, coordinates (places are given only
   as an area index) and world contents.
-- **`serverName`:** how your server is told apart. If omitted, on first start the mod generates an anonymous `auto-`
-  plus 8 random hex characters (not derived from the hostname, IP or anything about the server) and writes it into
-  `config.json` so it stays the same across restarts. A custom name can use Latin letters, digits, `_`, `.`, `-`, up to
-  40 characters; there is no key or password. If the config file has comments or is malformed, the mod leaves the file
-  untouched (the generated name lives until restart and a `WARN` is logged).
+- **`serverName`:** how your server is told apart. If omitted while enabled, the mod generates an anonymous `auto-`
+  plus 8 random hex characters (not derived from the hostname, IP or anything about the server) and saves it to a
+  separate file `config/rozb_threads/.instance-id` so your `config.json` is never modified. A custom name can use Latin
+  letters, digits, `_`, `.`, `-`, up to 40 characters; there is no key or password.
 - **`endpoint`:** defaults to `https://threads.rozb.pw/api/report`; mirror: `https://eu-threads.rozb.pw/api/report`.
   Only `https://` is accepted (`http://` only to localhost). You can point it at your own collector.
-- Sending runs on its own thread; the tick never waits for it. At startup the log gets one `WARN` line
+- Sending runs on its own thread; the tick never waits for it. At startup the log gets one `INFO` line
   "Отладочная отправка включена…" ("debug reporting enabled") with the address, name and how to turn it off, and
   `/threads` shows its status.
 
 ## Measuring "before" and "after" (`statsOnly`)
 
-To compare your server before and after enabling rozb-threads, install the mod with `statsOnly` (debug reporting is on
-by default), play normally for a week, then remove the key:
+To compare your server before and after enabling rozb-threads, install the mod with `statsOnly` and `debugReport`
+enabled, play normally for a week, then remove `statsOnly`:
 
 ```json
 {
   "statsOnly": true,
   "debugReport": {
+    "enabled": true,
     "serverName": "your-server-name"
   }
 }
 ```
 
-You may omit `serverName` — the mod will generate an anonymous `auto-…` name and save it to the file.
+You may omit `serverName` — the mod will generate an anonymous `auto-…` id in `config/rozb_threads/.instance-id`.
 
 - With `"statsOnly": true` the mod **changes nothing in the game**: no mixins, no tick threads, no caches, no fixes;
   all other config keys are ignored (you can leave them as they are). Tick timings are measured via Fabric API events.

@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Кэш итоговых прав Axiom по игрокам (этап 0): результат настоящей проверки живёт {@code ttl}, сброс по
+ * Кэш итоговых прав Axiom по игрокам (этап 0, п. 0.8): результат настоящей проверки живёт {@code ttl}, сброс по
  * событию смены прав — для одного игрока ({@link #invalidate}) или для всех ({@link #invalidateAll}). Чистая Java без
  * классов Minecraft: тип результата — параметр, время — наносекунды, их передаёт вызывающий.
  *

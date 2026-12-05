@@ -93,10 +93,16 @@ class StatsOnlyTest {
 
 	@Test
 	void debugReportFollowsItsOwnSwitch() {
-		// отправка включена по умолчанию — и в этом режиме, ключ её не трогает; имя добавит load
+		// отправка выключена по умолчанию (opt-in) — и в этом режиме, ключ её не трогает
 		ThreadsConfig c = ThreadsConfig.parse("{\"statsOnly\":true}").config();
-		assertEquals(ThreadsConfig.DebugReport.DEFAULT, c.debugReport());
-		assertTrue(c.debugReport().needsName());
+		assertEquals(ThreadsConfig.DebugReport.OFF, c.debugReport());
+		assertFalse(c.debugReport().enabled());
+		// явное включение без имени требует .instance-id (его подставит load)
+		ThreadsConfig.Result on = ThreadsConfig.parse("{\"statsOnly\":true,\"debugReport\":{\"enabled\":true}}");
+		assertTrue(on.config().debugReport().enabled());
+		assertTrue(on.config().debugReport().needsName());
+		assertTrue(on.config().statsOnly());
+		assertTrue(on.warnings().isEmpty(), on.warnings().toString());
 		// явный отказ действует и в этом режиме
 		ThreadsConfig.Result off = ThreadsConfig.parse("{\"statsOnly\":true,\"debugReport\":{\"enabled\":false}}");
 		assertFalse(off.config().debugReport().enabled());

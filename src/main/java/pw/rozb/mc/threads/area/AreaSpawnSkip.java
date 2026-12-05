@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * Отсечение заведомо пустых проверок естественного спавна (ключ {@code spawnCapSkip}, опытный). Ванильный {@code tickSpawningChunk} для каждого чанка спавна по каждой категории спрашивает
+ * Отсечение заведомо пустых проверок естественного спавна (ключ {@code spawnCapSkip}, опытный; 
+ * «Спавн: отсекать раньше»). Ванильный {@code tickSpawningChunk} для каждого чанка спавна по каждой категории спрашивает
  * лимит на игрока ({@code canSpawnForCategoryLocal}: у VMP — игроки рядом с чанком по его карте областей, расстояние до
  * каждого, строка счётчиков игрока). Когда мобов у игроков уже под предел, ответ «нет» на все категории, и это вся
  * работа чанка — но она идёт на каждом из 14 тыс. чанков спавна каждый тик.
@@ -86,44 +87,60 @@ public final class AreaSpawnSkip {
 		return vmp;
 	}
 
-	/** Игроки, которые могут достать до области, и маски категорий их строк. Свой у каждого вызова {@link #spawn}. */
+	/**
+	 * Переиспользуемый буфер потока области для {@link #spawn}: игроки у области, маски их строк и кэш подсписков
+	 * категорий по маске (чтобы не аллоцировать массивы на каждой из сотен областей каждый тик).
+	 */
 	private static final class Near {
-		final List<MobCategory> categories;
-		final int full;
-		final Map<ServerPlayer, LocalMobCapCalculator.MobCounts> rows;
-		final double minX, minZ, maxX, maxZ;
-		double[] x = new double[4], z = new double[4];
-		int[] mask = new int[4];
+		List<MobCategory> categories;
+		int full;
+		double minX, minZ, maxX, maxZ;
+		double[] x = new double[8], z = new double[8];
+		int[] mask = new int[8];
 		int count;
+		int anyMask;
 		int epoch;
+		@SuppressWarnings("unchecked")
+		List<MobCategory>[] byMask = new List[128];
+		List<MobCategory> cachedCats;
 
-		Near(List<MobCategory> categories, Map<ServerPlayer, LocalMobCapCalculator.MobCounts> rows, long area, int size) {
+		void init(List<MobCategory> categories, long area, int size) {
 			this.categories = categories;
 			this.full = (1 << categories.size()) - 1;
-			this.rows = rows;
 			int cx = AreaGrid.x(area) * size, cz = AreaGrid.z(area) * size;
 			minX = center(cx);
 			minZ = center(cz);
 			maxX = center(cx + size - 1);
 			maxZ = center(cz + size - 1);
+			if (byMask.length <= full) byMask = new List[full + 1];
+			if (cachedCats != categories) {
+				java.util.Arrays.fill(byMask, 0, byMask.length, null);
+				cachedCats = categories;
+			}
 		}
 
 		/** Собрать игроков заново (начало области, точка безопасности, сдвинутый игрок). {@code false} — снимка нет. */
 		boolean collect(int epoch) {
 			this.epoch = epoch;
 			count = 0;
-			ServerPlayer[] ps = AreaSpawn.skipPlayers();
-			if (ps == null) return false;
-			for (ServerPlayer p : ps) {
-				double px = p.getX(), pz = p.getZ();
+			anyMask = 0;
+			AreaSpawn.SkipSnapshot snap = AreaSpawn.skipSnapshot();
+			if (snap == null) return false;
+			double[] sx = snap.x, sz = snap.z;
+			LocalMobCapCalculator.MobCounts[] srows = snap.rows;
+			int sn = snap.count;
+			int catN = categories.size();
+			for (int p = 0; p < sn; p++) {
+				double px = sx[p], pz = sz[p];
 				// не число в месте — ни ваниль, ни VMP такого игрока у чанка не видят
 				if (!(boxDistSq(minX, minZ, maxX, maxZ, px, pz) <= AREA_REACH_SQ)) continue;
-				LocalMobCapCalculator.MobCounts row = rows.get(p);
+				LocalMobCapCalculator.MobCounts row = srows[p];
 				int m = full;
 				if (row != null) {
 					m = 0;
-					for (int i = 0; i < categories.size(); i++) if (row.canSpawn(categories.get(i))) m |= 1 << i;
+					for (int i = 0; i < catN; i++) if (row.canSpawn(categories.get(i))) m |= 1 << i;
 				}
+				if (m == 0) continue; // игрок не пропускает ни одну категорию — проверять его для чанков незачем
 				if (count == x.length) {
 					x = java.util.Arrays.copyOf(x, count * 2);
 					z = java.util.Arrays.copyOf(z, count * 2);
@@ -132,6 +149,7 @@ public final class AreaSpawnSkip {
 				x[count] = px;
 				z[count] = pz;
 				mask[count] = m;
+				anyMask |= m;
 				count++;
 			}
 			return true;
@@ -143,36 +161,52 @@ public final class AreaSpawnSkip {
 		}
 	}
 
+	private static Near scratch() {
+		Object o = AreaSpawn.skipScratch();
+		if (o instanceof Near n) return n;
+		Near n = new Near();
+		AreaSpawn.skipScratch(n);
+		return n;
+	}
+
 	/**
-	 * Чанки спавна одной области: ванильный {@code tickSpawningChunk} на каждый, со списком категорий без заведомо
-	 * пустых. Поток области (или главный поток без фазы); состояние спавна — то же, что получил бы ванильный вызов.
+	 * Чанки спавна одной области (диапазон {@code [from, to)} в плоском массиве {@link AreaLayout}): ванильный
+	 * {@code tickSpawningChunk} на каждый, со списком категорий без заведомо пустых.
 	 */
-	@SuppressWarnings("unchecked")
-	static void spawn(ServerChunkCache cache, List<LevelChunk> chunks, List<MobCategory> categories, NaturalSpawner.SpawnState state,
-			long area, int size) {
+	static void spawn(ServerChunkCache cache, AreaLayout<LevelChunk> layout, int from, int to,
+			List<MobCategory> categories, NaturalSpawner.SpawnState state, long area, int size) {
+		int chunkCount = to - from;
 		int n = categories.size();
-		if (n == 0 || n > MAX_CATEGORIES || chunks.isEmpty()) {
-			//#if MC>=26.3
-			for (int i = 0; i < chunks.size(); i++) cache.tickSpawningChunk(chunks.get(i), categories, state);
-			//#else
-			//$ for (int i = 0; i < chunks.size(); i++) cache.tickSpawningChunk(chunks.get(i), AreaChunks.spawnTimeDiff(), categories, state);
-			//#endif
+		if (n == 0 || n > MAX_CATEGORIES || chunkCount <= 0) {
+			for (int i = from; i < to; i++) {
+				//#if MC>=26.3
+				cache.tickSpawningChunk(layout.spawnAt(i), categories, state);
+				//#else
+				//$ cache.tickSpawningChunk(layout.spawnAt(i), AreaChunks.spawnTimeDiff(), categories, state);
+				//#endif
+			}
 			return;
 		}
 		LocalMobCapCalculator calc = state.localMobCapCalculator;
-		Near near = new Near(categories, calc.playerMobCounts, area, size);
+		Near near = scratch();
+		near.init(categories, area, size);
 		boolean have = near.collect(AreaSpawn.epoch());
-		List<MobCategory>[] byMask = new List[near.full + 1];
+		List<MobCategory>[] byMask = near.byMask;
 		long skipped = 0, dropped = 0;
-		for (int i = 0; i < chunks.size(); i++) {
-			LevelChunk chunk = chunks.get(i);
+		for (int i = from; i < to; i++) {
+			LevelChunk chunk = layout.spawnAt(i);
 			int e = AreaSpawn.epoch();
 			if (e != near.epoch) have = near.collect(e);
 			List<MobCategory> use = categories;
 			if (have) {
-				ChunkPos pos = chunk.getPos();
-				int m = near.chunkMask(pos.x(), pos.z());
-				if (m != near.full && (!CHECK || verify(calc, categories, m, pos))) {
+				int m;
+				if (near.anyMask == 0) {
+					m = 0;
+				} else {
+					ChunkPos pos = chunk.getPos();
+					m = near.chunkMask(pos.x(), pos.z());
+				}
+				if (m != near.full && (!CHECK || verify(calc, categories, m, chunk.getPos()))) {
 					use = byMask[m];
 					if (use == null) byMask[m] = use = select(categories, m);
 					if (m == 0) skipped++;
@@ -185,7 +219,7 @@ public final class AreaSpawnSkip {
 			//$ cache.tickSpawningChunk(chunk, AreaChunks.spawnTimeDiff(), use, state);
 			//#endif
 		}
-		CHUNKS.add(chunks.size());
+		CHUNKS.add(chunkCount);
 		if (skipped != 0) SKIPPED.add(skipped);
 		if (dropped != 0) DROPPED.add(dropped);
 	}

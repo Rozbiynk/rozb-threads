@@ -51,7 +51,7 @@ public final class TrackerRuntime {
 	 * дороже самой работы). Свойство JVM для стенда; 0 — всегда параллельно.
 	 */
 	static final int MIN_PAIRS = Integer.getInteger("rozb.threads.tracker.minPairs", 2000);
-	private static final boolean ANY_VMP = Boolean.getBoolean("rozb.threads.tracker.anyVmp");
+	private static final boolean STRICT_VMP_VERSION = Boolean.getBoolean("rozb.threads.tracker.strictVmpVersion");
 	/**
 	 * Сколько рабочий пула ждёт следующий шаг активно, прежде чем заснуть, мкс ({@link TrackerPool}); свойство JVM
 	 * стенда, 0 (по умолчанию) — сразу засыпает, как раньше.
@@ -173,13 +173,23 @@ public final class TrackerRuntime {
 			return;
 		}
 		String version = vmp.get().getMetadata().getVersion().getFriendlyString();
-		if (!VMP_VERSION.equals(version) && !ANY_VMP) {
+		boolean versionDiffers = !VMP_VERSION.equals(version);
+		if (versionDiffers && STRICT_VMP_VERSION) {
 			STATS.state(TrackerStats.State.VMP_VERSION, "VMP " + version + ", порт цикла сверен с " + VMP_VERSION);
-			RozbThreads.LOG.warn("Фаза трекера: VMP {} вместо {} — порт цикла не сверен с этой версией, этап не включается",
+			RozbThreads.LOG.warn("Фаза трекера: VMP {} вместо {} (строгая проверка версии) — этап не включается",
 				version, VMP_VERSION);
 			return;
 		}
-		if (!Config.USE_OPTIMIZED_ENTITY_TRACKING) {
+		boolean vmpTrackingOn;
+		try {
+			vmpTrackingOn = Config.USE_OPTIMIZED_ENTITY_TRACKING;
+		} catch (LinkageError e) {
+			STATS.state(TrackerStats.State.VMP_VERSION, "VMP " + version + ": не читается Config.USE_OPTIMIZED_ENTITY_TRACKING (" + e + ")");
+			RozbThreads.LOG.warn("Фаза трекера: VMP {} несовместим — не читается Config.USE_OPTIMIZED_ENTITY_TRACKING ({}), этап не включается",
+				version, e.toString());
+			return;
+		}
+		if (!vmpTrackingOn) {
 			STATS.state(TrackerStats.State.VMP_TRACKING_OFF, "use_optimized_entity_tracking=false — фаза идёт ванильным путём");
 			RozbThreads.LOG.info("Фаза трекера: трекер VMP выключен в его конфиге (use_optimized_entity_tracking=false) — "
 				+ "этап 1 не включается");
@@ -187,10 +197,16 @@ public final class TrackerRuntime {
 		}
 		String problem = TrackerGate.mixinProblem();
 		if (problem.isEmpty()) problem = checkInterfaces();
+		if (problem.isEmpty()) problem = checkVmpSignatures();
 		if (!problem.isEmpty()) {
-			STATS.state(TrackerStats.State.NOT_APPLIED, problem);
-			RozbThreads.LOG.warn("Фаза трекера: миксин не применился ({}) — этап не включается, трекер VMP как без мода", problem);
+			STATS.state(versionDiffers ? TrackerStats.State.VMP_VERSION : TrackerStats.State.NOT_APPLIED,
+				(versionDiffers ? "VMP " + version + ": " : "") + problem);
+			RozbThreads.LOG.warn("Фаза трекера: {} (VMP {}) — этап не включается, трекер VMP как без мода", problem, version);
 			return;
+		}
+		if (versionDiffers) {
+			RozbThreads.LOG.warn("Фаза трекера: версия VMP {} отличается от проверенной {}, но миксины и сигнатуры "
+				+ "совпали — этап 1 включается", version, VMP_VERSION);
 		}
 		// структуры трекера посреди фазы менять некому: сущности тикает главный поток или области этапа 2, а те начало и
 		// конец отслеживания отдают главному потоку на барьер — монитор ChunkMap фазе не нужен
@@ -241,6 +257,40 @@ public final class TrackerRuntime {
 			return "";
 		} catch (ClassNotFoundException | LinkageError e) {
 			return "класс VMP не загрузился: " + e;
+		}
+	}
+
+	/**
+	 * Проверка всех классов и методов VMP, которые вызывает порт цикла {@link TrackerPhase}: если VMP обновился и
+	 * переименовал/сменил сигнатуру любого из них, этап 1 не включается до первого тика вместо падения на ходу.
+	 */
+	static String checkVmpSignatures() {
+		try {
+			Class<?> staged = Class.forName("com.ishland.vmp.common.playerwatching.NearbyEntityTracking$StagedTracker");
+			staged.getDeclaredMethod("tracker");
+			staged.getDeclaredMethod("tickAdded");
+			Class<?> areaMap = Class.forName("com.ishland.vmp.common.maps.AreaMap");
+			areaMap.getMethod("getObjectsInRange", long.class);
+			areaMap.getMethod("update", Object.class, int.class, int.class, int.class);
+			Class<?> trackerExt = Class.forName("com.ishland.vmp.common.playerwatching.EntityTrackerExtension");
+			trackerExt.getMethod("isPositionUpdated");
+			trackerExt.getMethod("tryTick");
+			trackerExt.getMethod("updatePosition");
+			Class<?> playerExt = Class.forName("com.ishland.vmp.common.playerwatching.ServerPlayerEntityExtension");
+			playerExt.getMethod("vmpTracking$isPositionUpdated");
+			playerExt.getMethod("vmpTracking$updatePosition");
+			Class<?> tacs = Class.forName("com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorage");
+			tacs.getMethod("getWorld");
+			tacs.getMethod("invokeGetViewDistance", net.minecraft.server.level.ServerPlayer.class);
+			Class<?> tacsTracker = Class.forName("com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorageEntityTracker");
+			tacsTracker.getMethod("getTrackedSection");
+			tacsTracker.getMethod("setTrackedSection", net.minecraft.core.SectionPos.class);
+			tacsTracker.getMethod("invokeGetMaxTrackDistance");
+			Class<?> tacsLm = Class.forName("com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorageLevelManager");
+			tacsLm.getMethod("getField_17443");
+			return "";
+		} catch (ReflectiveOperationException | LinkageError e) {
+			return "сигнатуры VMP не совпали: " + e;
 		}
 	}
 
@@ -377,7 +427,7 @@ public final class TrackerRuntime {
 	/**
 	 * Шаг чужой работы на общем пуле ({@link #sharedPool}, счёт мобов для спавна) не дошёл до барьера: пул после этого
 	 * мёртв, и параллельная фаза трекера до перезапуска идёт исходным путём VMP — этап честно числится выключенным после
-	 * ошибки (сводка). ERROR в лог всегда (пул умирает один раз, второго вызова нет): причина, стек ошибки или
+	 * ошибки (сводка, панель). ERROR в лог всегда (пул умирает один раз, второго вызова нет): причина, стек ошибки или
 	 * стеки пула при таймауте. Если этап уже выключен другой ошибкой, её причина в сводке остаётся.
 	 */
 	public static void sharedStepFailed(String step, TrackerPool p, TrackerPool.StepResult r) {

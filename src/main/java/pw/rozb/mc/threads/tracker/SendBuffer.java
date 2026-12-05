@@ -3,7 +3,7 @@ package pw.rozb.mc.threads.tracker;
 import java.util.Arrays;
 
 /**
- * Буфер пакетов трекеров для тика в пуле: рабочий поток выполняет
+ * Буфер пакетов трекеров для тика в пуле : рабочий поток выполняет
  * {@code tryTick} трекера, а то, что {@code sendChanges} хотел разослать зрителям, складывается сюда по номеру трекера
  * в фазе. Главный поток после барьера отправляет записи штатными методами трекера в том же порядке — получатели
  * ({@code seenBy} на момент отправки) и порядок пакетов по соединению те же, что у VMP. Чистая Java.
@@ -68,18 +68,28 @@ final class SendBuffer {
 		Object[] b = buf[s];
 		// сначала забыть: отправка может бросить исключение, второй раз те же пакеты уйти не должны
 		len[s] = 0;
-		buf[s] = null;
-		for (int i = 0; i < n; i += 2) {
-			Object kind = b[i];
-			if (kind instanceof Foreign f) sink.send(f.tracker(), f.kind(), b[i + 1]);
-			else sink.send(owner, kind, b[i + 1]);
+		if (b.length > 16) buf[s] = null;
+		try {
+			for (int i = 0; i < n; i += 2) {
+				Object kind = b[i];
+				if (kind instanceof Foreign f) sink.send(f.tracker(), f.kind(), b[i + 1]);
+				else sink.send(owner, kind, b[i + 1]);
+			}
+		} finally {
+			if (b.length <= 16) Arrays.fill(b, 0, n, null);
 		}
 		return n / 2;
 	}
 
 	/** Главный поток: забыть записи номера {@code s} без отправки (трекер в карантине или фаза брошена). */
 	void drop(int s) {
+		int n = len[s];
+		if (n == 0) return;
 		len[s] = 0;
-		buf[s] = null;
+		Object[] b = buf[s];
+		if (b != null) {
+			if (b.length > 16) buf[s] = null;
+			else Arrays.fill(b, 0, n, null);
+		}
 	}
 }

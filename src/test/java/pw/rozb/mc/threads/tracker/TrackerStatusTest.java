@@ -89,7 +89,7 @@ class TrackerStatusTest {
 		assertTrue(t.get("trackerPool").getAsBoolean());
 		assertTrue(t.get("poolTick").getAsBoolean());
 		assertTrue(t.get("poolStep0").getAsBoolean());
-		// только свойство JVM
+		// только свойство стенда
 		st.pooling(false, false, true);
 		s = s.withLive(Map.of(), 0, List.of(), CreateStateStats.Snapshot.NONE, AxiomPermStats.Snapshot.NONE, st.snapshot(), 6L);
 		assertTrue(ThreadsReport.text(s).contains("в пуле: тик трекеров — нет, шаг 0 — да (свойство JVM стенда)"),
@@ -159,18 +159,18 @@ class TrackerStatusTest {
 		assertEquals(ThreadsConfig.defaults(), TrackerGate.read(f));
 		ThreadsConfig mod = ThreadsConfig.load(f).config();
 		assertEquals(mod, TrackerGate.read(f));
-		// умолчания и анонимное имя для отладочной отправки — его загрузчик миксинов видит тоже
-		assertTrue(ThreadsConfig.DebugReport.AUTO_NAME.matcher(mod.debugReport().serverName()).matches());
-		assertEquals(ThreadsConfig.DebugReport.DEFAULT, mod.debugReport().withName(""));
-		com.google.gson.JsonObject dj = ThreadsConfig.defaults().toJson(), mj = mod.toJson();
-		dj.remove("debugReport");
-		mj.remove("debugReport");
-		assertEquals(dj, mj);
+		assertEquals(ThreadsConfig.defaults(), mod);
+		assertEquals(ThreadsConfig.DebugReport.OFF, mod.debugReport());
 		String base = "pw.rozb.mc.threads.mixin.tracker.";
 		assertTrue(TrackerGate.apply(mod, base + "TrackerNearbyMixin", false));
 		assertFalse(TrackerGate.apply(mod, base + "TrackerFlushMixin", false));
 		java.nio.file.Files.writeString(f, "{ сломано");
 		assertEquals(ThreadsConfig.defaults(), TrackerGate.read(f));
+	}
+
+	@Test
+	void vmpSignatureCheckMatchesBundledVmp() {
+		assertEquals("", TrackerRuntime.checkVmpSignatures());
 	}
 
 	@Test
