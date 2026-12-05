@@ -30,7 +30,7 @@ dependencies {
 	// Optional: cache invalidation on LuckPerms events (the hook is loaded only when LuckPerms is installed).
 	compileOnly "net.luckperms:api:${project.luckperms_api_version}"
 	// Optional: the parallel entity tracker phase plugs into VMP's tracker. Without VMP the tracker mixins (@Pseudo)
-	// are skipped. The phase is enabled only with the exact VMP version it was checked against.
+	// are skipped. Compatibility is checked against VMP's bytecode signatures at startup.
 	compileOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"
 	// MixinTargetsTest verifies tracker and VMP-fix mixin targets against VMP's bytecode (classes are only read).
 	testRuntimeOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"

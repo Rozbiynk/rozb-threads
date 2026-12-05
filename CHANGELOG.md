@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-06
 
 ### Configuration & Compatibility
 - **Debug reporting is now opt-in (`debugReport.enabled: false` by default).** When enabled without an explicit
