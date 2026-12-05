@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#16181f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3efe9" media="(prefers-color-scheme: light)">
+<title>Потоки Рубильника</title>
+<meta name="description" content="Как серверный мод rozb-threads считает мир Рубильника в несколько потоков, что это меняет для игрока и чем он отличается от Folia и Fabrolia.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preload" href="fonts/WixText-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/WixDisplay-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/site.css">
+<script src="js/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">К содержанию</a>
+
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#main"><img src="icon.svg" alt="" width="24" height="24"><span>Рубильник · потоки</span></a>
+    <span class="asof"><span class="asof-prefix">состояние на </span>06.12.2026</span>
+  </div>
+</header>
+
+<main id="main" class="page">
+
+<section class="hero" aria-labelledby="h-hero">
+  <p class="kicker">Серверный мод rozb-threads</p>
+  <h1 id="h-hero">Как Рубильник считает мир в&nbsp;несколько потоков</h1>
+  <p class="lead">Обычный сервер Minecraft считает почти весь мир одним ядром процессора, даже если ядер шесть. Наш мод делит мир на квадраты и считает их одновременно на нескольких ядрах, а там, где одновременно нельзя, — по очереди. Ниже по шагам: как это устроено, что изменится для игрока и чем это отличается от Folia и Fabrolia.</p>
+  <ul class="status-strip" aria-label="Где сейчас мод">
+    <li class="st st-live"><b>На живом сервере</b> этапы 0, 1 и 2.2, трекер в пуле, ускорения, свои моды без замка и автосохранение по частям</li>
+    <li class="st st-check"><b>Ждет замера</b> досылка позиций VMP (<code>fixes.vmpFarSync</code> — в коде, выключена)</li>
+    <li class="st st-next"><b>Не будет</b> этап 3 (блоки у главного потока), область 4×4, дробление горячей области и <code>areaOrderByTime</code> (проверено — без прироста)</li>
+  </ul>
+  <div class="hero-actions">
+    <a class="btn" href="https://github.com/Rozbiynk/rozb-threads/releases">Скачать v0.1.1 (MC 26.3 и 26.2)</a>
+    <a class="btn ghost" href="https://github.com/Rozbiynk/rozb-threads">Исходники на GitHub</a>
+  </div>
+  <nav class="toc" aria-label="Разделы">
+    <a href="#tldr">Коротко</a>
+    <a href="#oblasti">Как устроено</a>
+    <a href="#igroku">Что изменится</a>
+    <a href="#sravnenie">Folia, Fabrolia, Async</a>
+    <a href="#zamery">Замеры</a>
+    <a href="#etapy">Этапы</a>
+    <a href="#svoy">Свой сервер</a>
+  </nav>
+</section>
+
+<!-- 0. Коротко -->
+<section id="tldr" class="sec tldr" aria-labelledby="h-tldr">
+  <h2 id="h-tldr">Коротко (TL;DR)</h2>
+  <p class="lead">Если читать всё лень, вот главное.</p>
+  <ul class="ticks">
+    <li><b>Что делает мод.</b> Мир порезан на квадраты 8×8 чанков. Мобов, спавн, случайные тики, предметы и транспорт в разных квадратах считают разные ядра процессора, а не одно, как в ванили.</li>
+    <li><b>Для игрока правила те же.</b> Мод меняет не то, что считается, а кто и когда это считает. Фермы и механизмы дают то же самое: это проверяется постройками-<a class="term" href="#t-etalon">эталонами</a> с модом и без.</li>
+    <li><b>Что это дает.</b> Замер на хостинге: боты вразброс по дикой местности, одинаковые условия у всех вариантов, дальность прорисовки 12. Потолок — число ботов, при котором медиана тика еще не больше 50&nbsp;мс. Fabrolia (альфа, конфиг по умолчанию) держит 50 и не держит 56, Async — 68 и 75, наш мод — 93 и 100. На 50 ботах тик с Async — 41&nbsp;мс, с нашим модом — 33&nbsp;мс. Границы искали делением пополам, по одному прогону на ступень, точность около шести ботов. В отдельной серии на стенде с настоящими сетевыми ботами (50 ботов, 8 потоков) наш мод в 2,2 раза быстрее базового Fabric с C2ME, в 3 раза быстрее настроенного Purpur и в 4,3 раза быстрее Paper и Purpur из коробки. <b>Это боты, а не живые игроки</b>: цифры сравнивают моды между собой, а не обещают число людей. Подробно — в разделе <a href="#zamery">«Сколько игроков держит сервер»</a>.</li>
+    <li><b>Сколько нужно ядер.</b> На стенде наш мод держит больше ботов, чем Async, начиная с трех потоков процессора (на шести — 90 против 80, на восьми — 100 против 90). На двух потоках у обоих 40 ботов: ничья.</li>
+    <li><b>Где выигрыша мало.</b> Когда все стоят кучно на одной базе: соседние квадраты нельзя считать одновременно. Подробнее — в разделе <a href="#kuchno">«Кучно и разбросано»</a>.</li>
+    <li><b>Где мы сейчас.</b> Кэши и трекер работают на живом сервере с 25&nbsp;ноября, потоки областей — с 27&nbsp;ноября; Async с сервера убран и не вернется. Блоки и редстоун считает главный поток: этап 3 отменен, потому что блоки занимают малую часть тика, а гонок дали бы много. Чем игра с модом отличается от ванильной — на <a href="https://wiki.rozb.pw/otlichiya/">странице вики «Известные отличия»</a>.</li>
+    <li><b>Исходники и чужие серверы.</b> Код открыт (GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>, готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases">v0.1.1</a> для Minecraft 26.3 и 26.2 собирается в GitHub Actions. Мод делался под наш сервер и наш набор модов. Если хотите поставить себе, сначала прочитайте раздел <a href="#svoy">«Если хотите поставить себе»</a>: там про железо, память, отладочную отправку и несовместимые моды.</li>
+    <li><b>Если что-то сломается.</b> У каждого этапа свой выключатель: этап выключается одним ключом в конфиге (после перезапуска сервера), и сервер работает как раньше.</li>
+  </ul>
+</section>
+
+<!-- 1. Зачем -->
+<section id="zachem" class="sec" aria-labelledby="h-zachem">
+  <h2 id="h-zachem">Зачем это нужно</h2>
+  <p>Сервер живет тиками: 20 тиков в секунду, на каждый — 50&nbsp;миллисекунд. За один тик мобы думают и ходят, растут посевы, воронки перекладывают предметы, срабатывает редстоун, летят стрелы, а игрокам уходят пакеты с тем, что поменялось. Почти всё это ванильный сервер делает в <b>одном потоке</b>, то есть на одном ядре. Остальные ядра в это время заняты мелочами или простаивают.</p>
+  <p>Пока тик укладывается в 50&nbsp;мс, всё хорошо. Когда фермы, мобы и толпа игроков не влезают в бюджет, тик растягивается, и в секунду помещается меньше 20 тиков: падает TPS. Мир буквально замедляется — фермы дают меньше за минуту, мобы дергаются, сломанный блок «возвращается».</p>
+
+  <figure class="fig" id="fig-second" aria-labelledby="cap-second">
+    <figcaption id="cap-second" class="fig-head">
+      <span class="fig-title">Секунда сервера</span>
+      <span class="fig-sub">Подвигайте длину тика и посмотрите, сколько тиков влезает в секунду.</span>
+    </figcaption>
+    <div class="ctl-row">
+      <label class="range">
+        <span>Длина тика: <output id="sec-ms" class="num">35</output>&nbsp;мс</span>
+        <input id="sec-range" type="range" min="15" max="120" step="1" value="35" aria-describedby="sec-verdict">
+      </label>
+    </div>
+    <div class="second" id="sec-bar" aria-hidden="true"></div>
+    <div class="second-scale" aria-hidden="true"><span>0</span><span>0,5 с</span><span>1 с</span></div>
+    <p class="verdict" id="sec-verdict" aria-live="polite">TPS 20 — тик укладывается в 50&nbsp;мс, остаток секунды сервер отдыхает.</p>
+  </figure>
+
+  <p>Куда уходит время, видно по профилю. Ниже — свежий профиль хостинга от 1 декабря (90 ботов вразброс, 6 потоков, медиана 45,9&nbsp;мс уже с rozb-threads). Нажмите на кусок полосы.</p>
+
+  <figure class="fig" id="fig-profile" aria-labelledby="cap-profile">
+    <figcaption id="cap-profile" class="fig-head">
+      <span class="fig-title">На что уходит тик главного потока</span>
+      <span class="fig-sub">Профиль spark 01.12, хостинг, 90 ботов. Блок-сущности занимают всего 5% тика.</span>
+    </figcaption>
+    <div class="stack" id="prof-bar" role="group" aria-label="Доли тика, выберите кусок"></div>
+    <div class="prof-info" id="prof-info" aria-live="polite"></div>
+  </figure>
+</section>
+
+<!-- 2. Области -->
+<section id="oblasti" class="sec" aria-labelledby="h-oblasti">
+  <h2 id="h-oblasti">Как устроено: области и замок</h2>
+  <p class="lead">Коротко: мир порезан на квадраты, и разные квадраты считают разные потоки. Чтобы потоки не мешали друг другу на границах, каждый на время работы занимает не только свой квадрат, но и все соседние. Это и есть замок. Ниже — то же самое по шагам.</p>
+
+  <h3 class="step"><span class="step-n" aria-hidden="true">1</span>Мир порезан на квадраты</h3>
+  <p>Квадрат называется <a class="term" href="#t-oblast">область</a>. Это 8×8 чанков, то есть 128×128 блоков. Сетка неподвижная, как клетки в тетради: она отсчитывается от нуля координат, линии идут через каждые 128 блоков (X = 0, 128, 256… и так же по Z). Границы не двигаются и не зависят от того, где стоят игроки и что построено.</p>
+  <figure class="fig fig-step1">
+    <figcaption class="fig-head"><span class="fig-title">Сетка областей</span><span class="fig-sub">Слева мир сверху, справа одна клетка крупно.</span></figcaption>
+    <svg class="pic" viewBox="0 0 360 196" role="img" aria-label="Слева сетка из шестнадцати областей, одна выделена. Справа она же крупно: восемь на восемь чанков."><rect class="c" x="10" y="14" width="36" height="36"/><rect class="c" x="46" y="14" width="36" height="36"/><rect class="c" x="82" y="14" width="36" height="36"/><rect class="c" x="118" y="14" width="36" height="36"/><rect class="c" x="10" y="50" width="36" height="36"/><rect class="c" x="46" y="50" width="36" height="36"/><rect class="c" x="82" y="50" width="36" height="36"/><rect class="c" x="118" y="50" width="36" height="36"/><rect class="c" x="10" y="86" width="36" height="36"/><rect class="c" x="46" y="86" width="36" height="36"/><rect class="c" x="82" y="86" width="36" height="36"/><rect class="c" x="118" y="86" width="36" height="36"/><rect class="c" x="10" y="122" width="36" height="36"/><rect class="c" x="46" y="122" width="36" height="36"/><rect class="c" x="82" y="122" width="36" height="36"/><rect class="c" x="118" y="122" width="36" height="36"/><rect class="s1 w3" x="46" y="50" width="36" height="36" rx="4"/><path class="sm dash" d="M82 50L206 14M82 86L206 158"/><rect class="c" x="206" y="14" width="18" height="18"/><rect class="c" x="224" y="14" width="18" height="18"/><rect class="c" x="242" y="14" width="18" height="18"/><rect class="c" x="260" y="14" width="18" height="18"/><rect class="c" x="278" y="14" width="18" height="18"/><rect class="c" x="296" y="14" width="18" height="18"/><rect class="c" x="314" y="14" width="18" height="18"/><rect class="c" x="332" y="14" width="18" height="18"/><rect class="c" x="206" y="32" width="18" height="18"/><rect class="c" x="224" y="32" width="18" height="18"/><rect class="c" x="242" y="32" width="18" height="18"/><rect class="c" x="260" y="32" width="18" height="18"/><rect class="c" x="278" y="32" width="18" height="18"/><rect class="c" x="296" y="32" width="18" height="18"/><rect class="c" x="314" y="32" width="18" height="18"/><rect class="c" x="332" y="32" width="18" height="18"/><rect class="c" x="206" y="50" width="18" height="18"/><rect class="c" x="224" y="50" width="18" height="18"/><rect class="c" x="242" y="50" width="18" height="18"/><rect class="c" x="260" y="50" width="18" height="18"/><rect class="c" x="278" y="50" width="18" height="18"/><rect class="c" x="296" y="50" width="18" height="18"/><rect class="c" x="314" y="50" width="18" height="18"/><rect class="c" x="332" y="50" width="18" height="18"/><rect class="c" x="206" y="68" width="18" height="18"/><rect class="c" x="224" y="68" width="18" height="18"/><rect class="c" x="242" y="68" width="18" height="18"/><rect class="c" x="260" y="68" width="18" height="18"/><rect class="c" x="278" y="68" width="18" height="18"/><rect class="c" x="296" y="68" width="18" height="18"/><rect class="c" x="314" y="68" width="18" height="18"/><rect class="c" x="332" y="68" width="18" height="18"/><rect class="c" x="206" y="86" width="18" height="18"/><rect class="c" x="224" y="86" width="18" height="18"/><rect class="c" x="242" y="86" width="18" height="18"/><rect class="c" x="260" y="86" width="18" height="18"/><rect class="c" x="278" y="86" width="18" height="18"/><rect class="c" x="296" y="86" width="18" height="18"/><rect class="c" x="314" y="86" width="18" height="18"/><rect class="c" x="332" y="86" width="18" height="18"/><rect class="c" x="206" y="104" width="18" height="18"/><rect class="c" x="224" y="104" width="18" height="18"/><rect class="c" x="242" y="104" width="18" height="18"/><rect class="c" x="260" y="104" width="18" height="18"/><rect class="c" x="278" y="104" width="18" height="18"/><rect class="c" x="296" y="104" width="18" height="18"/><rect class="c" x="314" y="104" width="18" height="18"/><rect class="c" x="332" y="104" width="18" height="18"/><rect class="c" x="206" y="122" width="18" height="18"/><rect class="c" x="224" y="122" width="18" height="18"/><rect class="c" x="242" y="122" width="18" height="18"/><rect class="c" x="260" y="122" width="18" height="18"/><rect class="c" x="278" y="122" width="18" height="18"/><rect class="c" x="296" y="122" width="18" height="18"/><rect class="c" x="314" y="122" width="18" height="18"/><rect class="c" x="332" y="122" width="18" height="18"/><rect class="c" x="206" y="140" width="18" height="18"/><rect class="c" x="224" y="140" width="18" height="18"/><rect class="c" x="242" y="140" width="18" height="18"/><rect class="c" x="260" y="140" width="18" height="18"/><rect class="c" x="278" y="140" width="18" height="18"/><rect class="c" x="296" y="140" width="18" height="18"/><rect class="c" x="314" y="140" width="18" height="18"/><rect class="c" x="332" y="140" width="18" height="18"/><rect class="s1 w3" x="206" y="14" width="144" height="144" rx="6"/><rect class="f1 o5" x="206" y="14" width="18" height="18"/><text x="82" y="176" text-anchor="middle">мир — сетка областей</text><text x="278" y="176" text-anchor="middle">одна область: 8×8 чанков</text><text class="t1" x="278" y="190" text-anchor="middle">128×128 блоков</text></svg>
+    <p class="note">Маленький зеленый квадратик справа — один чанк, 16×16 блоков.</p>
+  </figure>
+
+  <h3 class="step"><span class="step-n" aria-hidden="true">2</span>Одну область считает один поток</h3>
+  <p>Потоков в пуле несколько: на живом сейчас шесть, в схемах на этой странице для простоты четыре. Каждый берет себе область и считает в ней всё живое: мобов, рост растений, появление новых мобов. Закончил — берет следующую. <a class="term" href="#t-main">Главный поток</a> в это время сам ничего не считает: он раздал работу и ждет, пока все закончат.</p>
+  <figure class="fig fig-step2">
+    <figcaption class="fig-head"><span class="fig-title">Кто какую область считает</span><span class="fig-sub">Кусок мира сверху в один момент тика.</span></figcaption>
+    <svg class="pic" viewBox="0 0 360 266" role="img" aria-label="Кусок мира сверху с осями координат: линии сетки идут через каждые 128 блоков. Четыре области с игроками закрашены цветами четырех потоков. Еще четыре области с игроками обведены пунктиром — ждут в очереди. Остальные пустые. Главный поток ждет."><rect class="c" x="30" y="30" width="36" height="36"/><rect class="c" x="66" y="30" width="36" height="36"/><rect class="c" x="102" y="30" width="36" height="36"/><rect class="c" x="138" y="30" width="36" height="36"/><rect class="c" x="174" y="30" width="36" height="36"/><rect class="c" x="210" y="30" width="36" height="36"/><rect class="c" x="246" y="30" width="36" height="36"/><rect class="c" x="282" y="30" width="36" height="36"/><rect class="c" x="318" y="30" width="36" height="36"/><rect class="c" x="30" y="66" width="36" height="36"/><rect class="c" x="66" y="66" width="36" height="36"/><rect class="c" x="102" y="66" width="36" height="36"/><rect class="c" x="138" y="66" width="36" height="36"/><rect class="c" x="174" y="66" width="36" height="36"/><rect class="c" x="210" y="66" width="36" height="36"/><rect class="c" x="246" y="66" width="36" height="36"/><rect class="c" x="282" y="66" width="36" height="36"/><rect class="c" x="318" y="66" width="36" height="36"/><rect class="c" x="30" y="102" width="36" height="36"/><rect class="c" x="66" y="102" width="36" height="36"/><rect class="c" x="102" y="102" width="36" height="36"/><rect class="c" x="138" y="102" width="36" height="36"/><rect class="c" x="174" y="102" width="36" height="36"/><rect class="c" x="210" y="102" width="36" height="36"/><rect class="c" x="246" y="102" width="36" height="36"/><rect class="c" x="282" y="102" width="36" height="36"/><rect class="c" x="318" y="102" width="36" height="36"/><rect class="c" x="30" y="138" width="36" height="36"/><rect class="c" x="66" y="138" width="36" height="36"/><rect class="c" x="102" y="138" width="36" height="36"/><rect class="c" x="138" y="138" width="36" height="36"/><rect class="c" x="174" y="138" width="36" height="36"/><rect class="c" x="210" y="138" width="36" height="36"/><rect class="c" x="246" y="138" width="36" height="36"/><rect class="c" x="282" y="138" width="36" height="36"/><rect class="c" x="318" y="138" width="36" height="36"/><path class="sm" d="M30 25v5"/><text class="ax" x="30" y="21" text-anchor="middle">0</text><path class="sm" d="M102 25v5"/><text class="ax" x="102" y="21" text-anchor="middle">256</text><path class="sm" d="M174 25v5"/><text class="ax" x="174" y="21" text-anchor="middle">512</text><path class="sm" d="M246 25v5"/><text class="ax" x="246" y="21" text-anchor="middle">768</text><path class="sm" d="M318 25v5"/><text class="ax" x="318" y="21" text-anchor="middle">1024</text><path class="sm" d="M25 30h5"/><text class="ax" x="22" y="33.5" text-anchor="end">0</text><path class="sm" d="M25 66h5"/><text class="ax" x="22" y="69.5" text-anchor="end">128</text><path class="sm" d="M25 102h5"/><text class="ax" x="22" y="105.5" text-anchor="end">256</text><path class="sm" d="M25 138h5"/><text class="ax" x="22" y="141.5" text-anchor="end">384</text><path class="sm" d="M25 174h5"/><text class="ax" x="22" y="177.5" text-anchor="end">512</text><text class="ax" x="354" y="10" text-anchor="end">координата X, блоки</text><rect class="sw dash w15" x="70" y="34" width="28" height="28" rx="5"/><rect class="sw dash w15" x="142" y="106" width="28" height="28" rx="5"/><rect class="sw dash w15" x="286" y="34" width="28" height="28" rx="5"/><rect class="sw dash w15" x="214" y="106" width="28" height="28" rx="5"/><rect class="f1 o7" x="33" y="33" width="30" height="30" rx="6"/><rect class="f2 o7" x="141" y="141" width="30" height="30" rx="6"/><rect class="f3 o7" x="249" y="33" width="30" height="30" rx="6"/><rect class="f4 o7" x="321" y="141" width="30" height="30" rx="6"/><circle class="pl" cx="49.8" cy="51.6" r="4.5"/><circle class="pl" cx="76.8" cy="46.2" r="4.5"/><circle class="pl" cx="156.0" cy="152.4" r="4.5"/><circle class="pl" cx="159.6" cy="123.6" r="4.5"/><circle class="pl" cx="264.0" cy="49.8" r="4.5"/><circle class="pl" cx="291.0" cy="55.2" r="4.5"/><circle class="pl" cx="336.0" cy="154.2" r="4.5"/><circle class="pl" cx="228.0" cy="120.0" r="4.5"/><text class="on" x="56" y="58" text-anchor="middle">1</text><text class="on" x="164" y="166" text-anchor="middle">2</text><text class="on" x="272" y="58" text-anchor="middle">3</text><text class="on" x="344" y="166" text-anchor="middle">4</text><circle class="pl" cx="36" cy="192" r="4.5"/><text x="46" y="196">игрок</text><rect class="sw dash w15" x="92" y="185" width="14" height="14" rx="4"/><text x="112" y="196">ждет в очереди</text><rect class="c" x="216" y="185" width="14" height="14"/><text x="236" y="196">пусто, считать нечего</text><rect class="f1" x="30" y="210" width="56" height="22" rx="11"/><text class="on" x="58" y="225" text-anchor="middle">поток 1</text><rect class="f2" x="92" y="210" width="56" height="22" rx="11"/><text class="on" x="120" y="225" text-anchor="middle">поток 2</text><rect class="f3" x="154" y="210" width="56" height="22" rx="11"/><text class="on" x="182" y="225" text-anchor="middle">поток 3</text><rect class="f4" x="216" y="210" width="56" height="22" rx="11"/><text class="on" x="244" y="225" text-anchor="middle">поток 4</text><rect class="fm" x="30" y="238" width="242" height="22" rx="11"/><text class="onm" x="151" y="253" text-anchor="middle">главный поток: раздал работу и ждет</text></svg>
+    <p class="note">Сетка привязана к координатам мира: линия проходит через каждые 128 блоков, начиная с нуля. Чтобы узнать свою область, нажмите F3 и разделите X и Z на 128. Считать приходится только области рядом с игроками — в остальных чанки не загружены и там ничего не происходит. Цветная клетка с номером — область, которую прямо сейчас считает поток с этим номером.</p>
+  </figure>
+  <p>Если бы области были наглухо отделены друг от друга, на этом можно было бы остановиться. Но они не отделены.</p>
+
+  <h3 class="step"><span class="step-n" aria-hidden="true">3</span>Проблема: мобы не знают про границы</h3>
+  <p>Зомби стоит у самого края области A. Житель — в двух блоках от него, но уже в области B. Область A считает первый поток, область B — второй, оба в одно и то же время.</p>
+  <figure class="fig fig-edge" aria-labelledby="cap-edge">
+    <figcaption id="cap-edge" class="fig-head">
+      <span class="fig-title">Два потока и один житель</span>
+      <span class="fig-sub">Так было бы без замка.</span>
+    </figcaption>
+    <svg class="edge" viewBox="0 0 360 150" role="img" aria-label="Слева область A с зомби у правого края, справа область B с жителем у левого края. Зомби бьет жителя через границу, житель в это же время убегает.">
+      <rect class="e-area e-a" x="6" y="26" width="174" height="118" rx="8"/>
+      <rect class="e-area e-b" x="180" y="26" width="174" height="118" rx="8"/>
+      <line class="e-border" x1="180" y1="20" x2="180" y2="148"/>
+      <text class="e-cap e-cap-a" x="14" y="17">область A · поток 1</text>
+      <text class="e-cap e-cap-b" x="346" y="17" text-anchor="end">область B · поток 2</text>
+      <rect class="e-zombie" x="138" y="70" width="26" height="26" rx="6"/>
+      <text class="e-name" x="151" y="114" text-anchor="middle">зомби</text>
+      <circle class="e-ring" cx="212" cy="83" r="19"/>
+      <circle class="e-villager" cx="212" cy="83" r="13"/>
+      <text class="e-name" x="212" y="120" text-anchor="middle">житель</text>
+      <path class="e-arrow e-arrow-a" d="M166 83H190M184 77l7 6l-7 6"/>
+      <text class="e-act e-act-a" x="150" y="60" text-anchor="middle">бьет</text>
+      <path class="e-arrow e-arrow-b" d="M232 83H284M278 77l7 6l-7 6"/>
+      <text class="e-act e-act-b" x="262" y="72" text-anchor="middle">убегает</text>
+    </svg>
+    <p class="verdict">Первый поток считает зомби: тот бьет жителя и меняет его здоровье. Второй поток в этот же миг считает самого жителя: двигает его и тоже меняет его данные. <b>Два потока одновременно правят одного и того же жителя.</b> От этого данные портятся: моб пропадает, двоится или сервер падает.</p>
+  </figure>
+  <p>То же самое с поиском пути, взрывами, стрелами, жителями, которые идут к кровати через границу. Мобу всё равно, где проведена линия.</p>
+
+  <h3 class="step"><span class="step-n" aria-hidden="true">4</span>Решение: занять и соседей</h3>
+  <p>Поэтому поток, взяв область, занимает ее вместе с кольцом из восьми соседних — квадрат 3×3 области. Это <a class="term" href="#t-zamok">замок 3×3</a>. Смысл как у таблички «занято»: пока замок висит, ни один другой поток в эти девять областей не заходит.</p>
+  <ul class="plain">
+    <li><b>Свою область</b> (в центре) поток считает: двигает мобов, растит пшеницу.</li>
+    <li><b>Соседние</b> он не считает, а только придерживает. Его мобы могут туда дотянуться — ударить, выстрелить, найти путь, — и там в этот момент точно никого нет.</li>
+  </ul>
+  <figure class="fig fig-step4">
+    <figcaption class="fig-head"><span class="fig-title">Замок 3×3</span><span class="fig-sub">Тот же зомби и тот же житель, но уже с замком.</span></figcaption>
+    <svg class="pic" viewBox="0 0 360 210" role="img" aria-label="Девять областей обведены рамкой замка первого потока. Центральную он считает, восемь вокруг держит. Зомби из центральной области бьет жителя в соседней, и она тоже под замком. Второй поток работает через две области в стороне."><rect class="c" x="30" y="22" width="60" height="60"/><rect class="c" x="90" y="22" width="60" height="60"/><rect class="c" x="150" y="22" width="60" height="60"/><rect class="c" x="210" y="22" width="60" height="60"/><rect class="c" x="270" y="22" width="60" height="60"/><rect class="c" x="30" y="82" width="60" height="60"/><rect class="c" x="90" y="82" width="60" height="60"/><rect class="c" x="150" y="82" width="60" height="60"/><rect class="c" x="210" y="82" width="60" height="60"/><rect class="c" x="270" y="82" width="60" height="60"/><rect class="c" x="30" y="142" width="60" height="60"/><rect class="c" x="90" y="142" width="60" height="60"/><rect class="c" x="150" y="142" width="60" height="60"/><rect class="c" x="210" y="142" width="60" height="60"/><rect class="c" x="270" y="142" width="60" height="60"/><rect class="lk1" x="32" y="24" width="176" height="176" rx="10"/><rect class="f1 o5" x="94" y="86" width="52" height="52" rx="7"/><rect class="f2 o5" x="274" y="86" width="52" height="52" rx="7"/><text class="t1" x="120.0" y="14" text-anchor="middle">замок потока 1: 3×3 области</text><text class="t1" x="120.0" y="100" text-anchor="middle">считает</text><text x="60.0" y="56.0" text-anchor="middle">держит</text><text x="180.0" y="56.0" text-anchor="middle">держит</text><text x="60.0" y="176.0" text-anchor="middle">держит</text><text x="180.0" y="176.0" text-anchor="middle">держит</text><rect class="f1" x="126" y="112" width="18" height="18" rx="4"/><circle class="f3" cx="176" cy="121" r="9"/><path class="s1 w25" d="M146 121H163M158 116l6 5l-6 5"/><text class="t2" x="300.0" y="100" text-anchor="middle">поток 2</text><text x="240.0" y="110.0" text-anchor="middle">ничья</text><text x="240.0" y="123.0" text-anchor="middle">полоса</text></svg>
+    <p class="note">Житель стоит в области, которую поток 1 держит, поэтому никто другой его сейчас не трогает. Поток 2 работает в стороне: его собственный замок сюда не достает.</p>
+  </figure>
+  <p>Одного кольца хватает: область шириной 128 блоков, и за один тик моб дальше соседней не дотягивается. Редкие дальние действия мод обрабатывает отдельно: упрощает или откладывает до <a class="term" href="#t-barier">барьера</a>, когда потоки уже закончили.</p>
+  <p>В примере выше: первый поток взял A — область B попала в его замок, и второй поток ее не тронет. Жителя правит только один поток. Когда A готова, замок снимается, и B считают следующей.</p>
+
+  <h3 class="step"><span class="step-n" aria-hidden="true">5</span>Какие области можно считать одновременно</h3>
+  <p>Правило одно: <b>две области считаются одновременно, только если их замки не накладываются</b>. Проверьте сами — подвигайте область B.</p>
+  <figure class="fig fig-pair" id="fig-pair" aria-labelledby="cap-pair">
+    <figcaption id="cap-pair" class="fig-head">
+      <span class="fig-title">Можно ли считать A и B сразу</span>
+      <span class="fig-sub">Нажмите на любую клетку — туда встанет область B.</span>
+    </figcaption>
+    <div class="ctl-row">
+      <div class="seg" role="radiogroup" aria-label="Где стоит область B" data-pair-preset>
+        <button type="button" role="radio" aria-checked="false" data-d="1">Сосед</button>
+        <button type="button" role="radio" aria-checked="true" data-d="2">Через одну</button>
+        <button type="button" role="radio" aria-checked="false" data-d="3">Через две</button>
+      </div>
+    </div>
+    <div class="map-wrap">
+      <svg class="map map-pair" data-pair viewBox="0 0 360 200" role="application" aria-label="Сетка областей. Область A стоит на месте, область B переставляется нажатием или стрелками." tabindex="0"></svg>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="lg lg-la"></i>замок области A</span>
+      <span><i class="lg lg-lb"></i>замок области B</span>
+      <span><i class="lg lg-over"></i>замки накладываются</span>
+    </div>
+    <p class="verdict pair-verdict" data-pair-verdict aria-live="polite"></p>
+  </figure>
+  <p>Отсюда простая примета: между двумя областями, которые считаются одновременно, должно быть <b>минимум две другие</b> — по горизонтали или по вертикали. «Через одну» не годится: сами области не соседи, но между ними остается полоса, до которой дотянутся оба потока.</p>
+
+  <h3 class="step"><span class="step-n" aria-hidden="true">6</span>Как это выглядит за один тик</h3>
+  <p>Области, в которых есть работа, стоят в очереди. Свободный поток берет из нее первую область, чей замок сейчас ни с чьим не накладывается, считает ее и снимает замок. Если подходящей нет — ждет, пока кто-то закончит. На карте ниже это можно проиграть: цветная клетка — область, которую считают, рамка вокруг — ее замок, оранжевый пунктир — область ждет, потому что попала под чужой замок.</p>
+
+  <figure class="fig fig-map" id="fig-map" aria-labelledby="cap-map">
+    <figcaption id="cap-map" class="fig-head">
+      <span class="fig-title">Карта областей</span>
+      <span class="fig-sub">Игрушечная модель: показывает принцип, а не скорость сервера.</span>
+    </figcaption>
+    <div class="ctl-row">
+      <div class="seg" role="radiogroup" aria-label="Расстановка игроков" data-map-preset>
+        <button type="button" role="radio" aria-checked="true" data-preset="bases">Базы и толпа</button>
+        <button type="button" role="radio" aria-checked="false" data-preset="spread">Разбросано</button>
+        <button type="button" role="radio" aria-checked="false" data-preset="crowd">Кучно</button>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Что делает нажатие на карту" data-map-mode>
+        <button type="button" role="radio" aria-checked="true" data-mode="players">Ставить игроков</button>
+        <button type="button" role="radio" aria-checked="false" data-mode="lock">Смотреть замок</button>
+      </div>
+    </div>
+    <p class="hint" data-map-hint>Нажмите на пустое место — появится игрок, перетащите игрока пальцем или мышью. С клавиатуры: Tab до игрока, стрелки двигают, Delete убирает.</p>
+    <div class="map-wrap">
+      <svg class="map" data-map viewBox="0 0 360 360" role="application" aria-label="Карта областей 9 на 9. Игроки и замки потоков." tabindex="0"></svg>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="lg lg-run"></i>считается сейчас</span>
+      <span><i class="lg lg-lock"></i>замок 3×3</span>
+      <span><i class="lg lg-wait"></i>ждет: замок занят</span>
+      <span><i class="lg lg-queue"></i>ждет свободный поток</span>
+      <span><i class="lg lg-done"></i>готово</span>
+      <span><i class="lg lg-player"></i>игрок</span>
+    </div>
+    <div class="player-bar">
+      <button type="button" class="btn" data-play>Проиграть фазу</button>
+      <button type="button" class="btn ghost" data-step>Шаг</button>
+      <button type="button" class="btn ghost" data-remove>Убрать игрока</button>
+      <label class="range range-time"><span class="sr">Время внутри фазы</span><input type="range" min="0" max="1000" value="0" data-scrub></label>
+    </div>
+    <div class="lanes" data-lanes aria-hidden="true"></div>
+    <dl class="stats" data-stats aria-live="polite"></dl>
+    <p class="note">Работа области в модели — число тикающих чанков в ней плюс добавка за игроков рядом. Настоящий поток берет первую область из очереди, чей замок 3×3 не пересекается с занятыми; так же устроена и модель.</p>
+  </figure>
+</section>
+
+<!-- 3. Тик -->
+<section id="tik" class="sec" aria-labelledby="h-tik">
+  <h2 id="h-tik">Один тик по шагам</h2>
+  <p>Так выглядит тик мира на этапе 2. Главный поток готовит работу, две фазы областей идут в пуле, а между ними и после них стоит <a class="term" href="#t-barier">барьер</a> — момент, когда все области закончили и главный поток снова один.</p>
+
+  <figure class="fig" id="fig-tick" aria-labelledby="cap-tick">
+    <figcaption id="cap-tick" class="fig-head">
+      <span class="fig-title">Тик мира</span>
+      <span class="fig-sub">Пропорции условные. Можно проиграть целиком или идти по шагам.</span>
+    </figcaption>
+    <div class="lanes lanes-tick" data-tick-lanes aria-hidden="true"></div>
+    <div class="player-bar">
+      <button type="button" class="btn ghost" data-tick-prev aria-label="Предыдущий шаг">Назад</button>
+      <button type="button" class="btn" data-tick-play>Проиграть</button>
+      <button type="button" class="btn ghost" data-tick-next aria-label="Следующий шаг">Дальше</button>
+      <span class="step-no num" data-tick-no aria-hidden="true">1 / 8</span>
+    </div>
+    <p class="caption-now" data-tick-caption aria-live="polite"></p>
+    <details class="steps-more">
+    <summary>Все шаги списком</summary>
+    <ol class="steps" data-tick-steps>
+      <li><b>Подготовка.</b> Главный поток двигает время и погоду, исполняет отложенные тики блоков и жидкостей, рейды и события блоков (поршни, ноты, сундуки).</li>
+      <li><b>Раскладка.</b> Главный поток собирает тикающие чанки, раскладывает их по областям и считает лимиты мобов.</li>
+      <li><b>Фаза областей: чанки.</b> Потоки берут области и в каждой делают естественный спавн и случайные тики (рост посевов, листва, лед). Главный поток ждет.</li>
+      <li><b>Барьер.</b> Все области закончили. Главный поток применяет то, что потоки записали в очередь.</li>
+      <li><b>Фаза областей: сущности.</b> Мобы, животные, жители, шалкеры, сферы опыта, лежащие предметы, транспорт и динамит — каждая область своим потоком под замком 3×3. Главный поток ждет.</li>
+      <li><b>Барьер и очереди.</b> Появившиеся и исчезнувшие сущности, записи за край замка, молния, телепорт питомца, достижения — по порядку, одним потоком.</li>
+      <li><b>Сущности главного потока.</b> Игроки, снаряды, падающие блоки, дракон, командная вагонетка и транспорт с игроком, предметы и всё остальное в полосе трех блоков у границы области. Затем блок-сущности (печи, воронки) — их считает главный поток.</li>
+      <li><b>Рассылка.</b> Трекер решает, кто кого видит (это тоже идет в несколько потоков — этап 1), и игрокам уходят изменения блоков и сущностей.</li>
+    </ol>
+    </details>
+  </figure>
+
+  <h3 id="barier">Почему главный поток ждет, а не работает рядом</h3>
+  <p>Правило мода: пока идет фаза областей, главный поток <b>ничего не пишет в мир</b>. Команды, пакеты игроков, задачи модов — всё ждет барьера, как в ваниле ждет конца тика. Поэтому всё, что главный поток читает в фазе, никто не меняет, и защищать это не нужно.</p>
+  <p>То, что нельзя сделать внутри своего замка 3×3, поток не делает сразу и никого не ждет — записывает в очередь до барьера. Там главный поток исполняет записи в одном и том же порядке. Блокирующего ожидания чужой области нет нигде, поэтому две области не могут намертво ждать друг друга.</p>
+  <div class="cards cards-3">
+    <div class="card"><h4>Что уходит на барьер</h4><p>Появление и исчезновение сущностей для трекера, табло и локатора; записи блоков за край замка; молния и громоотвод; телепорт питомца к далекому хозяину; достижения.</p></div>
+    <div class="card"><h4>Что живет в замке</h4><p>Блоки, сущности и данные чанков своей области и восьми соседей: путь моба, атака, взрыв, дроп, воронка рядом.</p></div>
+    <div class="card"><h4>Что всегда у главного</h4><p>Игроки, команды, чат, вход и выход, телепорт между мирами, загрузка чанков, сохранение мира.</p></div>
+  </div>
+</section>
+
+<!-- 4. Точка безопасности -->
+<section id="tochka" class="sec" aria-labelledby="h-tochka">
+  <h2 id="h-tochka">Точка безопасности</h2>
+  <p>Иногда потоку области нужен чанк, которого нет в памяти: моб дошел до края прогруженного, спавнер ищет постройку. Грузить чанк — это большая работа, которая трогает весь мир, и делать ее рядом с работающими потоками нельзя. Для этого есть <a class="term" href="#t-tochka">точка безопасности</a>: все встают, главный поток грузит, все продолжают.</p>
+
+  <figure class="fig" id="fig-safe" aria-labelledby="cap-safe">
+    <figcaption id="cap-safe" class="fig-head">
+      <span class="fig-title">Поток просит чанк</span>
+      <span class="fig-sub">Пять шагов. Нажимайте «Дальше».</span>
+    </figcaption>
+    <div class="lanes lanes-tick" data-safe-lanes aria-hidden="true"></div>
+    <div class="player-bar">
+      <button type="button" class="btn ghost" data-safe-prev>Назад</button>
+      <button type="button" class="btn" data-safe-next>Дальше</button>
+      <span class="step-no num" data-safe-no aria-hidden="true">1 / 5</span>
+    </div>
+    <p class="caption-now" data-safe-caption aria-live="polite"></p>
+  </figure>
+
+  <div class="facts">
+    <div class="fact"><span class="fact-n num">0</span><span class="fact-t">таких остановок за 12&nbsp;000 тиков на стенде «баз» при обычной прорисовке</span></div>
+    <div class="fact"><span class="fact-n num">759&nbsp;274</span><span class="fact-t">точки безопасности, вызванные нарочно в пробе на 500 тысяч тиков, — ни одного нарушения</span></div>
+    <div class="fact"><span class="fact-n num">20&nbsp;с</span><span class="fact-t">через столько свой сторож мода останавливает зависшую фазу — штатно, с сохранением мира</span></div>
+  </div>
+  <p>Про сторожа подробнее. У ванильного сервера свой сторож: если тик висит 60 секунд, он убивает процесс, и всё с последнего автосохранения теряется. Сторож мода срабатывает раньше: пишет, где стоял каждый поток, и останавливает сервер обычным путем, с сохранением. На стенде это проверено: блок, поставленный за 12 секунд до зависания, после перезапуска на месте.</p>
+</section>
+
+<!-- 5. Кучно и разбросано -->
+<section id="kuchno" class="sec" aria-labelledby="h-kuchno">
+  <h2 id="h-kuchno">Почему кучно хуже, чем разбросано</h2>
+  <p>Параллельность берется из расстояния. Если все игроки стоят в одном месте, их области соседние, замки 3×3 пересекаются, и потоки берут их по одной: остальные три ждут. Если игроки разошлись по своим базам, их области далеко друг от друга, и четыре потока работают сразу.</p>
+
+  <figure class="fig" id="fig-crowd" aria-labelledby="cap-crowd">
+    <figcaption id="cap-crowd" class="fig-head">
+      <span class="fig-title">Восемь игроков, четыре потока</span>
+      <span class="fig-sub">Та же модель, что на карте выше.</span>
+    </figcaption>
+    <div class="ctl-row">
+      <div class="seg" role="radiogroup" aria-label="Расстановка" data-crowd-preset>
+        <button type="button" role="radio" aria-checked="true" data-preset="crowd">Кучно</button>
+        <button type="button" role="radio" aria-checked="false" data-preset="spread">Разбросано</button>
+      </div>
+    </div>
+    <div class="crowd-grid">
+      <div class="map-wrap"><svg class="map" data-map viewBox="0 0 360 360" role="img" aria-label="Карта областей для выбранной расстановки"></svg></div>
+      <div class="crowd-side">
+        <div class="big"><span class="big-n num" data-crowd-avg>1,0</span><span class="big-t">области тикают одновременно в среднем</span></div>
+        <div class="big"><span class="big-n num" data-crowd-max>1</span><span class="big-t">максимум одновременно из 4 потоков</span></div>
+        <div class="lanes lanes-compact" data-lanes aria-hidden="true"></div>
+      </div>
+    </div>
+  </figure>
+
+  <p>На настоящем мире так и есть. На стенде «баз» (копия живого мира, 50 ботов у ферм и толпой в центре) сущности лежат в 30–38 областях, и одновременно в среднем тикает до 3,2 области из 4 возможных. На «природе», где 50 ботов разошлись, заняты все 4 потока.</p>
+  <p>С толпой в центре честно: несколько центральных областей под замками 3×3 и у нас идут друг за другом. Поэтому отдельно в несколько потоков сделаны вещи, которые от расстояния не зависят: трекер (этап 1) считает «кто кого видит» по игрокам, а не по областям.</p>
+  <p>Самый трудный для нас случай — большие фермы в одном месте. На стенде с чужим миром, где почти вся работа в одной-двух областях, наш сервер занимает ровно одно ядро: тик около 12,4&nbsp;мс против 10,2&nbsp;мс у Async, который делит работу по сущностям, а не по месту. Эту разницу не закрыть переносом работы с главного потока, а саму горячую область дробить мы не стали: четверти по 4×4 чанка стояли бы вплотную, их замки 3×3 пересекаются, и тикали бы они всё равно по одной; область 4×4 для всего мира тоже отменена (см. <a href="#etapy">этапы</a>). Остается ускорять тик самой области. Цифры 12,4 и 10,2&nbsp;мс — замер конца ноября, до трекера в пуле и ускорений 1 декабря, свежего сравнения на фермах у нас пока нет.</p>
+</section>
+
+<!-- 6. Что изменится -->
+<section id="igroku" class="sec" aria-labelledby="h-igroku">
+  <h2 id="h-igroku">Что изменится для игрока, а что нет</h2>
+  <div class="two">
+    <div class="col col-same">
+      <h3>Не изменится</h3>
+      <ul class="ticks">
+        <li><b>Правила игры ванильные.</b> Мод меняет не то, что считается, а кто и когда это считает. Мобы, фермы, жители, редстоун работают по тем же правилам.</li>
+        <li><b>Постройки дают то же.</b> Четырнадцать построек-<a class="term" href="#t-etalon">эталонов</a> — сортировщик, вагонетка-воронка, часы на наблюдателях с поршнем, печи, линии редстоуна, ферма мобов, грядка, предметы, транспорт, взрывы, рельсовая линия, шалкеры со сферами опыта, ферма на шалкерах и беспроводной редстоун на номерах сущностей — гоняются с этапом и без, внутри области и поперек границы. Совпало: точные — точно, фермы — в допуске.</li>
+        <li><b>Моды сервера.</b> Лавки, кланы, ядро и чужие моды работают как раньше. Обработчики модов, которые еще не проверены, вызываются под одним общим замком — по одному за раз; наши собственные моды проверены по одному и вызываются напрямую, без общего замка.</li>
+        <li><b>Блоки и редстоун</b> считает главный поток, как и раньше.</li>
+      </ul>
+    </div>
+    <div class="col col-diff">
+      <h3>Изменится</h3>
+      <ul class="ticks">
+        <li><b>Монстры у баз.</b> Сейчас золотая ферма держит счетчик монстров выше общего предела мира: на стенде из 1337 монстров 1252 — свинозомби из ее порталов. Пока ферма загружена, обычный спавн монстров выключен для всех. На этапе 2 у каждой области свой лимит, и ночью и в пещерах у баз снова появятся монстры. На стенде «баз» их стало в 1,33 раза больше: прибавка — около 9 монстров на игрока при ванильном лимите на игрока 70.</li>
+        <li><b>Ферма не мешает соседям.</b> Мобы одной области не занимают лимит другой. Лимит на игрока остается ванильным и держит число мобов вокруг каждого.</li>
+        <li><b>Редкие сдвиги на один тик.</b> Поршень, который сработал от выросшего рядом посева без наблюдателя, сдвинется на тик позже. Игрок видит движение мобов и изменения блоков на тик раньше. Игроки, стрелы и предметы тикают после остальных сущностей, а не вперемешку.</li>
+        <li><b>Далекие вещи — на барьере.</b> Карта исследователя из сундука и поиск сокровища дельфином дают ответ в следующем тике.</li>
+        <li><b>Пределы значений.</b> Дальность преследования моба не больше 120 блоков, дальность спавнера не больше 80, даже если команда или данные ставят больше (подробности — на <a href="https://wiki.rozb.pw/otlichiya/">вики</a>).</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout">
+    <h3>А сервер станет быстрее?</h3>
+    <p>Да, когда игроки разбросаны по миру: на хостинге при 50 ботах вразброс тик с Async 41&nbsp;мс, с нашим модом 33&nbsp;мс, а потолок выше на треть (93 ботов против 68). Подробные цифры — в разделе <a href="#zamery">«Сколько игроков держит сервер»</a>. Там, где все стоят кучно, выигрыш меньше: соседние области нельзя считать одновременно, и на плотных фермах в замере 29&nbsp;ноября (до трекера в пуле и ускорений 1 декабря) Async был быстрее нас на 2&nbsp;мс; нового сравнения на фермах у нас пока нет. Но живой сервер с игроками мы не мерили, а ботов от людей отличает многое, поэтому ждем результата не от цифры TPS, а от запаса по времени тика. Выигрывает мод еще и в надежности: у Async найдена взаимная блокировка (см. ниже), и на те же области позже можно перенести остальную работу.</p>
+  </div>
+</section>
+
+<!-- 7. Сравнение -->
+<section id="sravnenie" class="sec" aria-labelledby="h-sravnenie">
+  <h2 id="h-sravnenie">Ванилла, Async, Folia, Fabrolia и rozb-threads</h2>
+  <p>Идея «считать мир в несколько потоков» не новая, и у каждого проекта свой ответ на главный вопрос: как не дать двум потокам одновременно поменять одно и то же. Переключайте вкладки — сверху схема того, как делится мир, снизу — кто работает во времени одного тика.</p>
+
+  <figure class="fig" id="fig-cmp" aria-labelledby="cap-cmp">
+    <figcaption id="cap-cmp" class="fig-head">
+      <span class="fig-title">Пять подходов</span>
+      <span class="fig-sub">Схемы упрощены, пропорции условные.</span>
+    </figcaption>
+    <div class="tabs" role="tablist" aria-label="Подход" data-cmp-tabs>
+      <button type="button" role="tab" id="tab-vanilla" aria-selected="true" tabindex="0" data-k="vanilla">Ванилла</button>
+      <button type="button" role="tab" id="tab-async" aria-selected="false" tabindex="-1" data-k="async">Async</button>
+      <button type="button" role="tab" id="tab-folia" aria-selected="false" tabindex="-1" data-k="folia">Folia</button>
+      <button type="button" role="tab" id="tab-fabrolia" aria-selected="false" tabindex="-1" data-k="fabrolia">Fabrolia</button>
+      <button type="button" role="tab" id="tab-rozb" aria-selected="false" tabindex="-1" data-k="rozb">rozb-threads</button>
+    </div>
+
+    <div class="tabpanel" role="tabpanel" aria-labelledby="tab-vanilla" data-k="vanilla">
+      <div class="cmp-vis"><svg class="cmp-map" viewBox="0 0 360 120" aria-hidden="true" data-cmp-map="vanilla"></svg><div class="lanes lanes-compact" data-cmp-lanes="vanilla"></div></div>
+      <p>Весь мир считает один главный поток, от погоды до последней стрелы. Порядок всегда один и тот же, поэтому любая механика воспроизводится точно. Цена — потолок одного ядра: когда работы больше, чем влезает в 50&nbsp;мс, падает TPS.</p>
+    </div>
+    <div class="tabpanel" role="tabpanel" aria-labelledby="tab-async" data-k="async" hidden>
+      <div class="cmp-vis"><svg class="cmp-map" viewBox="0 0 360 120" aria-hidden="true" data-cmp-map="async"></svg><div class="lanes lanes-compact" data-cmp-lanes="async"></div></div>
+      <p>Мод для Fabric, который стоял у нас на живом до 27 ноября. Мир не делится на куски: сущности раздаются пулу потоков, главный ждет, пока пул закончит. На живом в фоне шли еще спавн и случайные тики. Общие места мира защищены большими замками — например, взрыв и дроп держат замок на весь мир, а 15 классов коллекций синхронизированы во всей Java-машине. На «базах» ускоряет тик примерно вдвое.</p>
+      <p>Долгими прогонами у Async найдены две ошибки: взаимная блокировка «взрыв против соседского обновления» (два потока ждут друг друга навсегда, на стенде — примерно раз на полмиллиона тиков при 50 ботах) и гонка с модом VMP при проверке исчезновения моба. Пока Async стоял на живом, блокировку обходил rozb-threads; с этапом 2.2 Async с сервера убран и не вернется, а код, нужный только рядом с ним, из нашего мода убран. Если Async стоит у вас, наш мод этап 2 и трекер не включит.</p>
+    </div>
+    <div class="tabpanel" role="tabpanel" aria-labelledby="tab-folia" data-k="folia" hidden>
+      <div class="cmp-vis"><svg class="cmp-map" viewBox="0 0 360 120" aria-hidden="true" data-cmp-map="folia"></svg><div class="lanes lanes-compact" data-cmp-lanes="folia"></div></div>
+      <p>Сервер от команды PaperMC, форк Paper. Прогруженные чанки рядом друг с другом собираются в регионы, и каждый регион живет своим тиком на своем потоке, не дожидаясь остальных. Игроки сошлись — регионы сливаются, разошлись — делятся. Общего главного потока, который ждет всех, нет.</p>
+      <p>Это дает настоящий рост на больших серверах, где игроки разбросаны, но требует своего: плагины должны быть переписаны под Folia, большинство обычных плагинов на ней не работает. Folia рассчитана на машины с большим числом ядер. И главное для нас: это сервер Paper с плагинами, а Рубильник — на Fabric с модами, и наши моды на Folia не запустить.</p>
+    </div>
+    <div class="tabpanel" role="tabpanel" aria-labelledby="tab-fabrolia" data-k="fabrolia" hidden>
+      <div class="cmp-vis"><svg class="cmp-map" viewBox="0 0 360 120" aria-hidden="true" data-cmp-map="fabrolia"></svg><div class="lanes lanes-compact" data-cmp-lanes="fabrolia"></div></div>
+      <p>Мод для Fabric и NeoForge на версию 26.3, ближайший родственник по идее. Мир режется той же сеткой 8×8 чанков, а заселенные ячейки, между которыми меньше двух пустых, склеиваются в «острова». Каждый остров тикает один поток со своими часами, как регион Folia. Главный поток не ждет островов: занимается входом, командами и соединениями параллельно с ними.</p>
+      <p>Сильные стороны: уже умеет блоки и редстоун, около 1600 тестов, а отстающий остров не тормозит остальные. Особенности: внутри острова всё последовательно, игроки тикают на своем острове, обработчики событий чужих модов вызываются из потоков островов без общего замка.</p>
+    </div>
+    <div class="tabpanel" role="tabpanel" aria-labelledby="tab-rozb" data-k="rozb" hidden>
+      <div class="cmp-vis"><svg class="cmp-map" viewBox="0 0 360 120" aria-hidden="true" data-cmp-map="rozb"></svg><div class="lanes lanes-compact" data-cmp-lanes="rozb"></div></div>
+      <p>Наш мод: сделан под наш сервер, исходники и готовые сборки под 26.3 и 26.2 открыты (<a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>, <a href="https://github.com/Rozbiynk/rozb-threads/releases">Releases</a>). Неподвижная сетка областей 8×8 чанков, замок 3×3, пул потоков (на живом их шесть при восьми потоках процессора). Главный поток остается хозяином: раздает области, ждет барьера, сам считает игроков и всё, что трогает весь мир. Идея сетки и замка 3×3 взята у ShreddedPaper (тоже форк Paper), а отдельные готовые решения — из кода Folia, Async и Fabrolia; мод поэтому под лицензией GPLv3.</p>
+      <p>Цена: кучные игроки параллелятся хуже, фаза ждет самую медленную область, порядок кое-где сдвигается на тик.</p>
+    </div>
+  </figure>
+
+  <h3>Сводная таблица</h3>
+  <div class="tbl-wrap">
+    <table class="cmp">
+      <thead>
+        <tr><th scope="col">Подход</th><th scope="col">Что делится</th><th scope="col">Главный поток</th><th scope="col">Границы</th><th scope="col">Моды и плагины</th><th scope="col">Цена</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row" data-c="vanilla">Ванилла</th>
+          <td data-label="Что делится">Ничего</td>
+          <td data-label="Главный поток">Делает всё</td>
+          <td data-label="Границы">Нет границ</td>
+          <td data-label="Моды и плагины">Работают все</td>
+          <td data-label="Цена">Потолок одного ядра</td>
+        </tr>
+        <tr>
+          <th scope="row" data-c="async">Async</th>
+          <td data-label="Что делится">Сущности (на живом еще спавн и случайные тики в фоне)</td>
+          <td data-label="Главный поток">Есть, ждет пул</td>
+          <td data-label="Границы">Мир не делится; общее защищено большими замками</td>
+          <td data-label="Моды и плагины">Fabric-моды, большинство работает</td>
+          <td data-label="Цена">Взаимные блокировки и гонки в редких случаях</td>
+        </tr>
+        <tr>
+          <th scope="row" data-c="folia">Folia</th>
+          <td data-label="Что делится">Весь тик по регионам вокруг игроков</td>
+          <td data-label="Главный поток">Нет; у региона свой тик</td>
+          <td data-label="Границы">Регионы сливаются, когда сходятся</td>
+          <td data-label="Моды и плагины">Только плагины Paper, переписанные под Folia</td>
+          <td data-label="Цена">Много ядер, ломает обычные плагины</td>
+        </tr>
+        <tr>
+          <th scope="row" data-c="fabrolia">Fabrolia</th>
+          <td data-label="Что делится">Весь тик по островам из ячеек 8×8</td>
+          <td data-label="Главный поток">Есть, но не ждет островов</td>
+          <td data-label="Границы">Ячейки с зазором меньше двух склеиваются в остров</td>
+          <td data-label="Моды и плагины">Fabric и NeoForge, 26.3; чужие обработчики без общего замка</td>
+          <td data-label="Цена">Толпа — один остров и один поток; альфа</td>
+        </tr>
+        <tr>
+          <th scope="row" data-c="rozb">rozb-threads</th>
+          <td data-label="Что делится">Сущности, спавн, случайные тики; блоки и редстоун — у главного потока</td>
+          <td data-label="Главный поток">Хозяин тика, ждет барьера</td>
+          <td data-label="Границы">Замок 3×3, дальнее — на барьер</td>
+          <td data-label="Моды и плагины">Моды нашего сервера; непроверенные — под общим замком</td>
+          <td data-label="Цена">Толпа параллелится хуже; сдвиги на тик</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="two">
+    <div class="col">
+      <h3>Чем мы отличаемся от Folia</h3>
+      <ul class="dashes">
+        <li><b>Главный поток остается.</b> У Folia его нет, поэтому команды, табло и моды, которые ждут «один хозяин на весь сервер», приходится переписывать. У нас всё, что трогает весь мир, по-прежнему делает главный поток после барьера.</li>
+        <li><b>Сетка неподвижная.</b> Регионы Folia живые: сливаются и делятся вслед за игроками. Наши области стоят на месте, а соседство решает замок 3×3.</li>
+        <li><b>Общий тик.</b> В Folia регион может отстать и жить в своем темпе. У нас весь мир заканчивает тик вместе, как в ваниле. <a href="#otstavanie">Почему так</a> — ниже.</li>
+        <li><b>Платформа.</b> Folia — сервер Paper, ее чанковая система несовместима с модом C2ME, который у нас стоит. Нам нужен мод для Fabric поверх уже стоящих модов.</li>
+        <li><b>Масштаб.</b> Folia задумана под большие машины и разбросанных игроков. У нашего хостинга 8 потоков процессора, поэтому пул из шести потоков и неподвижная сетка.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>Сравнение с Fabrolia</h3>
+      <ul class="dashes">
+        <li><b>Общее.</b> Тот же Fabric, та же сетка 8×8 чанков, похожие приемы для общих структур. Мы разобрали ее код: несколько точечных решений (например, бронь пачки мобов под лимит игрока и защита точек интереса жителей) взяты как образец.</li>
+        <li><b>Острова против областей.</b> По правилу островов на расстановке наших «баз» 35 игроков из 50 оказываются в одном острове, а он тикается одним потоком. Наши области в той же толпе тоже идут по очереди, но остальной мир параллелится по областям, а трекер — по игрокам.</li>
+        <li><b>Главный поток и часы.</b> У Fabrolia острова живут по своим часам, главный их не ждет. Мы держим общий тик и барьер: так проще сохранять ванильный порядок и сверять с эталонами.</li>
+        <li><b>Чужой код.</b> У Fabrolia обработчики событий модов идут из потоков островов без замка. У нас непроверенные моды вызываются под общим замком, а свои моды проверяются по одному и только потом вызываются напрямую.</li>
+        <li><b>Аварии.</b> В разобранной версии 3.2.6 при исключении сервер останавливается без сохранения мира; для альфы это ожидаемо и автору известно. У нас сервер останавливается с сохранением.</li>
+        <li><b>Версия и зрелость.</b> Fabrolia — альфа на 26.3, наш сервер тоже на 26.3. У нее уже есть параллельные блоки и редстоун, у нас они остаются на главном потоке: мы решили их не дробить. Цифры сравнения на хостинге — в разделе <a href="#zamery">«Сколько игроков держит сервер»</a>.</li>
+      </ul>
+    </div>
+  </div>
+  <h3 id="otstavanie">Почему области не отстают по отдельности</h3>
+  <p>В Folia и Fabrolia кусок мира может отстать и жить в своем темпе: тяжелая ферма тормозит только свой кусок, остальные ее не ждут. У нас весь мир заканчивает тик вместе. Дело в том, где проходит граница.</p>
+  <figure class="fig">
+    <figcaption class="fig-head"><span class="fig-title">Граница по пустоте и граница по сетке</span><span class="fig-sub">Один и тот же мир сверху, два способа его делить.</span></figcaption>
+    <div class="two-pic">
+      <div>
+        <svg class="pic" viewBox="0 0 320 190" role="img" aria-label="Две группы игроков далеко друг от друга, каждая в своем острове со своим номером тика. Между островами пустая полоса."><rect class="c" x="0" y="24" width="40" height="40"/><rect class="c" x="40" y="24" width="40" height="40"/><rect class="c" x="80" y="24" width="40" height="40"/><rect class="c" x="120" y="24" width="40" height="40"/><rect class="c" x="160" y="24" width="40" height="40"/><rect class="c" x="200" y="24" width="40" height="40"/><rect class="c" x="240" y="24" width="40" height="40"/><rect class="c" x="280" y="24" width="40" height="40"/><rect class="c" x="0" y="64" width="40" height="40"/><rect class="c" x="40" y="64" width="40" height="40"/><rect class="c" x="80" y="64" width="40" height="40"/><rect class="c" x="120" y="64" width="40" height="40"/><rect class="c" x="160" y="64" width="40" height="40"/><rect class="c" x="200" y="64" width="40" height="40"/><rect class="c" x="240" y="64" width="40" height="40"/><rect class="c" x="280" y="64" width="40" height="40"/><rect class="c" x="0" y="104" width="40" height="40"/><rect class="c" x="40" y="104" width="40" height="40"/><rect class="c" x="80" y="104" width="40" height="40"/><rect class="c" x="120" y="104" width="40" height="40"/><rect class="c" x="160" y="104" width="40" height="40"/><rect class="c" x="200" y="104" width="40" height="40"/><rect class="c" x="240" y="104" width="40" height="40"/><rect class="c" x="280" y="104" width="40" height="40"/><rect class="c" x="0" y="144" width="40" height="40"/><rect class="c" x="40" y="144" width="40" height="40"/><rect class="c" x="80" y="144" width="40" height="40"/><rect class="c" x="120" y="144" width="40" height="40"/><rect class="c" x="160" y="144" width="40" height="40"/><rect class="c" x="200" y="144" width="40" height="40"/><rect class="c" x="240" y="144" width="40" height="40"/><rect class="c" x="280" y="144" width="40" height="40"/><rect class="lk1" x="3" y="27" width="114" height="154" rx="10"/><rect class="lk2" x="203" y="27" width="114" height="154" rx="10"/><circle class="pl" cx="30" cy="70" r="4.5"/><circle class="pl" cx="62" cy="96" r="4.5"/><circle class="pl" cx="44" cy="132" r="4.5"/><circle class="pl" cx="88" cy="60" r="4.5"/><circle class="pl" cx="84" cy="150" r="4.5"/><circle class="pl" cx="232" cy="64" r="4.5"/><circle class="pl" cx="270" cy="110" r="4.5"/><circle class="pl" cx="294" cy="76" r="4.5"/><circle class="pl" cx="246" cy="150" r="4.5"/><text class="t1" x="60" y="15" text-anchor="middle">остров 1 · тик 1000</text><text class="t2" x="260" y="15" text-anchor="middle">остров 2 · тик 990</text><text x="160" y="100" text-anchor="middle">пусто:</text><text x="160" y="114" text-anchor="middle">никого нет</text><path class="sm dash" d="M120 24v160M200 24v160"/></svg>
+        <p class="verdict"><b>Folia и Fabrolia.</b> Всё, что стоит рядом, сливается в один остров. Между островами всегда остается полоса, где никого нет (в Fabrolia — не меньше 16 чанков). Через нее ничего не ходит, поэтому одному острову можно быть на тике 1000, а другому на 990.</p>
+      </div>
+      <div>
+        <svg class="pic" viewBox="0 0 320 190" role="img" aria-label="Две соседние области нашей сетки. Цепочка воронок пересекает границу между ними. У обеих областей общий номер тика."><rect class="c" x="0" y="24" width="40" height="40"/><rect class="c" x="40" y="24" width="40" height="40"/><rect class="c" x="80" y="24" width="40" height="40"/><rect class="c" x="120" y="24" width="40" height="40"/><rect class="c" x="160" y="24" width="40" height="40"/><rect class="c" x="200" y="24" width="40" height="40"/><rect class="c" x="240" y="24" width="40" height="40"/><rect class="c" x="280" y="24" width="40" height="40"/><rect class="c" x="0" y="64" width="40" height="40"/><rect class="c" x="40" y="64" width="40" height="40"/><rect class="c" x="80" y="64" width="40" height="40"/><rect class="c" x="120" y="64" width="40" height="40"/><rect class="c" x="160" y="64" width="40" height="40"/><rect class="c" x="200" y="64" width="40" height="40"/><rect class="c" x="240" y="64" width="40" height="40"/><rect class="c" x="280" y="64" width="40" height="40"/><rect class="c" x="0" y="104" width="40" height="40"/><rect class="c" x="40" y="104" width="40" height="40"/><rect class="c" x="80" y="104" width="40" height="40"/><rect class="c" x="120" y="104" width="40" height="40"/><rect class="c" x="160" y="104" width="40" height="40"/><rect class="c" x="200" y="104" width="40" height="40"/><rect class="c" x="240" y="104" width="40" height="40"/><rect class="c" x="280" y="104" width="40" height="40"/><rect class="c" x="0" y="144" width="40" height="40"/><rect class="c" x="40" y="144" width="40" height="40"/><rect class="c" x="80" y="144" width="40" height="40"/><rect class="c" x="120" y="144" width="40" height="40"/><rect class="c" x="160" y="144" width="40" height="40"/><rect class="c" x="200" y="144" width="40" height="40"/><rect class="c" x="240" y="144" width="40" height="40"/><rect class="c" x="280" y="144" width="40" height="40"/><rect class="lk1" x="42" y="66" width="116" height="76" rx="8"/><rect class="lk2" x="162" y="66" width="116" height="76" rx="8"/><path class="si dash" d="M160 24v124"/><rect class="f3" x="86" y="95" width="18" height="18" rx="4"/><rect class="f3" x="112" y="95" width="18" height="18" rx="4"/><rect class="f3" x="138" y="95" width="18" height="18" rx="4"/><rect class="f3" x="164" y="95" width="18" height="18" rx="4"/><rect class="f3" x="190" y="95" width="18" height="18" rx="4"/><rect class="f3" x="216" y="95" width="18" height="18" rx="4"/><path class="si" d="M90 124H236M229 118l8 6l-8 6"/><circle class="pl" cx="64" cy="84" r="4.5"/><circle class="pl" cx="252" cy="86" r="4.5"/><text class="t1" x="100" y="58" text-anchor="middle">область A</text><text class="t2" x="220" y="58" text-anchor="middle">область B</text><rect class="fm" x="104" y="2" width="112" height="20" rx="10"/><text class="onm" x="160" y="16" text-anchor="middle">общий тик 1000</text><text x="160" y="160" text-anchor="middle">цепочка воронок идет через границу</text></svg>
+        <p class="verdict"><b>rozb-threads.</b> Сетка неподвижная, и граница может пройти прямо через ферму. Если бы область A ушла на 10 тиков вперед, предмет из воронки слева попадал бы к соседке «в прошлое»: сбились бы часы на редстоуне, поршни, сортировщики. Поэтому часы общие, а в конце тика все области сходятся на барьере.</p>
+      </div>
+    </div>
+  </figure>
+  <div class="two">
+    <div class="col">
+      <h3>Чем платят они</h3>
+      <ul class="dashes">
+        <li><b>Рядом — значит в один поток.</b> Остров считает один поток. Толпа в центре или большая база целиком уходят в один остров; на расстановке наших «баз» это 35 игроков из 50.</li>
+        <li><b>Моды должны это пережить.</b> Общего времени мира нет, у каждого острова свое. В Folia плагины под это переписывают, в Fabrolia чужие моды вызываются из потоков островов без общего замка.</li>
+        <li><b>Острова меняются на ходу.</b> Игроки сошлись — острова сливаются, разошлись — делятся, и все отложенные события надо переносить из одних часов в другие.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h3>Чем платим мы</h3>
+      <ul class="dashes">
+        <li><b>Тяжелая область тормозит всех.</b> Длину тика задает самая длинная цепочка областей. Ферма, которая лагает, замедляет тик всему миру, а не только себе.</li>
+        <li><b>Зато соседи работают вплотную.</b> Две базы через три области считаются одновременно, даже если между ними стоят постройки и ходят мобы.</li>
+        <li><b>И моды ничего не замечают.</b> Для них по-прежнему один мир, один тик и один хозяин — главный поток.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 7а. Замеры -->
+<section id="zamery" class="sec" aria-labelledby="h-zamery">
+  <h2 id="h-zamery">Сколько игроков держит сервер</h2>
+  <p class="lead">Мы сравнили три мода на одном железе в одном мире: сколько ботов выдерживает сервер, пока медиана тика не превысила 50&nbsp;мс. Рядом с Async и нашим модом поставили Fabrolia: это мод Fabric с похожей идеей, и сравнивать с ней полезно.</p>
+
+  <div class="callout">
+    <h3>Что здесь считается</h3>
+    <ul class="dashes">
+      <li><b>Это боты, а не люди.</b> Боты Carpet ходят по дикой местности и открывают новые чанки, четверо из пяти двигаются. Живые игроки летают, строят, стоят кучно и отходят от экрана, поэтому цифры годятся для сравнения модов между собой, а не как обещание «сервер вытянет столько-то человек».</li>
+      <li><b>Критерий.</b> «Держит» — медиана тика за окно 300&nbsp;с не больше 50&nbsp;мс. «Не держит» — больше. Ступени шли по 25 ботов, после первой неудачи границу делили пополам до шага в 6–7 ботов.</li>
+      <li><b>Одинаковые условия.</b> У всех трех вариантов одни и те же моды сервера, дальность прорисовки 12, динамическую подстройку дальности и лимитов мобов (регулятор ServerCore) мы выключали: иначе она по-разному урезает нагрузку у разных вариантов.</li>
+      <li><b>По одному прогону на ступень.</b> Разброс не оценивался, повтор четырех ступеней сошелся в пределах 1–2&nbsp;мс. Границы точны примерно до шести ботов.</li>
+    </ul>
+  </div>
+
+  <figure class="fig" id="fig-cap" aria-labelledby="cap-cap">
+    <figcaption id="cap-cap" class="fig-head">
+      <span class="fig-title" id="cap-cap-t">Потолок на хостинге <span class="tag-env">Хостинг · Carpet</span></span>
+      <span class="fig-sub">Боты вразброс на «природе»: сплошная часть — число ботов, которое сервер держит, светлая — до первой ступени, где уже не держит.</span>
+    </figcaption>
+<svg class="bars" viewBox="0 0 360 128" role="img" aria-label="Потолок на хостинге, число ботов, при котором медиана тика не больше 50 мс: Fabrolia 50, не держит 56; Async 68, не держит 75; rozb-threads 93, не держит 100.">
+<line class="grid" x1="100" y1="8" x2="100" y2="100"/>
+<text class="ax" x="100" y="118" text-anchor="middle">0</text>
+<line class="grid" x1="150" y1="8" x2="150" y2="100"/>
+<text class="ax" x="150" y="118" text-anchor="middle">25</text>
+<line class="grid" x1="200" y1="8" x2="200" y2="100"/>
+<text class="ax" x="200" y="118" text-anchor="middle">50</text>
+<line class="grid" x1="250" y1="8" x2="250" y2="100"/>
+<text class="ax" x="250" y="118" text-anchor="middle">75</text>
+<line class="grid" x1="300" y1="8" x2="300" y2="100"/>
+<text class="ax" x="300" y="118" text-anchor="middle">100</text>
+<text class="lb" x="0" y="28">Fabrolia</text>
+<rect class="bar-f" x="100" y="14" width="100" height="20" rx="4"/>
+<rect class="bar-t bar-f" x="200" y="14" width="12" height="20" rx="4"/>
+<text class="val" x="218" y="28">50 / 56</text>
+<text class="lb" x="0" y="58">Async</text>
+<rect class="bar-a" x="100" y="44" width="136" height="20" rx="4"/>
+<rect class="bar-t bar-a" x="236" y="44" width="14" height="20" rx="4"/>
+<text class="val" x="256" y="58">68 / 75</text>
+<text class="lb" x="0" y="88">rozb-threads</text>
+<rect class="bar-r" x="100" y="74" width="186" height="20" rx="4"/>
+<rect class="bar-t bar-r" x="286" y="74" width="14" height="20" rx="4"/>
+<text class="val" x="306" y="88">93 / 100</text>
+</svg>
+    <p class="verdict"><b>Fabrolia</b> alpha 3.2.6 — 50 ботов, <b>Async</b> 0.2.6 — 68, <b>rozb-threads</b> — 93. У Fabrolia взят конфиг по умолчанию и одна серия: размер региона и порог слияния островов мы не подбирали, поэтому ее цифру стоит читать как «из коробки», а не как предел мода. Хостинг: Ryzen 9 9950X, 8 потоков.</p>
+  </figure>
+
+  <h3>Тик на каждой ступени</h3>
+  <p>Медиана тика в миллисекундах. У Fabrolia — тик самого медленного острова (команда <code>fabrolia regions</code>, раз в 12&nbsp;с, медиана за окно), потому что общего тика у нее нет. Пустая ячейка — ступень не мерили, <span class="over">оранжевым</span> отмечено, где сервер уже не держит.</p>
+  <div class="tbl-wrap">
+    <table class="cmp nums">
+      <thead>
+        <tr><th scope="col">Ботов</th><th scope="col">Fabrolia</th><th scope="col">Async</th><th scope="col">rozb-threads</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">25 ботов</th><td data-label="Fabrolia">12,5</td><td data-label="Async">23,1</td><td data-label="rozb-threads">16,8</td></tr>
+        <tr><th scope="row">50 ботов</th><td data-label="Fabrolia">48,6</td><td data-label="Async">40,9</td><td data-label="rozb-threads">32,6</td></tr>
+        <tr><th scope="row">56 ботов</th><td data-label="Fabrolia"><span class="over">71,9</span></td><td class="na" data-label="Async">—</td><td class="na" data-label="rozb-threads">—</td></tr>
+        <tr><th scope="row">62 ботов</th><td data-label="Fabrolia"><span class="over">84,8</span></td><td data-label="Async">47,6</td><td class="na" data-label="rozb-threads">—</td></tr>
+        <tr><th scope="row">68 ботов</th><td class="na" data-label="Fabrolia">—</td><td data-label="Async">49,0</td><td class="na" data-label="rozb-threads">—</td></tr>
+        <tr><th scope="row">75 ботов</th><td data-label="Fabrolia"><span class="over">102,5</span></td><td data-label="Async"><span class="over">53,9</span></td><td data-label="rozb-threads">43,9</td></tr>
+        <tr><th scope="row">87 ботов</th><td class="na" data-label="Fabrolia">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads">44,8</td></tr>
+        <tr><th scope="row">93 ботов</th><td class="na" data-label="Fabrolia">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads">47,0</td></tr>
+        <tr><th scope="row">100 ботов</th><td class="na" data-label="Fabrolia">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><span class="over">54,0</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul class="dashes">
+    <li><b>Разбросанные игроки — сильная сторона Fabrolia.</b> На 25 ботах она быстрее всех (12,5&nbsp;мс против 16,8 у нас): каждый остров считает свой поток по своим часам, и главный поток их не ждет.</li>
+    <li><b>С ростом числа игроков острова срастаются.</b> На 25 ботах в этой расстановке было 8 островов, на 50 — 5, на 75 — один: весь мир стал одним островом, который считает один поток (загрузка процессора около 1,5 ядра). Наши области неподвижны и параллелятся и тогда, когда игроки разбросаны по всему миру, но платят за это общим барьером и главным потоком.</li>
+    <li><b>Что значат проценты.</b> 93 против 68 — на 37% больше ботов, чем у Async, и в 1,9 раза больше, чем у Fabrolia при настройках по умолчанию. На конкретных ступенях разница с Async в тике — около 8&nbsp;мс на 50 ботах и 10&nbsp;мс на 75.</li>
+  </ul>
+
+  <h3>Сколько ядер нужно <span class="tag-env">ПК · Carpet</span></h3>
+  <figure class="fig" id="fig-cores" aria-labelledby="cap-cores">
+    <figcaption id="cap-cores" class="fig-head">
+      <span class="fig-title">Число ботов, которое держит сервер, при разном числе потоков процессора</span>
+      <span class="fig-sub">Стенд на ПК, «природа»: вся Java-машина ограничена нужным числом потоков. Сплошная часть — держит, светлая — до первой ступени, где не держит.</span>
+    </figcaption>
+    <div class="legend" aria-hidden="true"><span><i class="sw sw-a"></i>Async</span><span><i class="sw sw-r"></i>rozb-threads</span></div>
+<svg class="bars" viewBox="0 0 360 282" role="img" aria-label="Сколько ботов держит сервер на стенде при разном числе потоков процессора. Async и rozb-threads: 2 потока 40 и 40; 3 потока 70 и 80; 4 потока на двух ядрах 70 и 70; 4 отдельных ядра 80 и 80; 5 потоков 75 и 85; 6 потоков 80 и 90; 8 потоков 90 и 100.">
+<line class="grid" x1="104" y1="4" x2="104" y2="260"/>
+<text class="ax" x="104" y="276" text-anchor="middle">0</text>
+<line class="grid" x1="138" y1="4" x2="138" y2="260"/>
+<text class="ax" x="138" y="276" text-anchor="middle">20</text>
+<line class="grid" x1="172" y1="4" x2="172" y2="260"/>
+<text class="ax" x="172" y="276" text-anchor="middle">40</text>
+<line class="grid" x1="206" y1="4" x2="206" y2="260"/>
+<text class="ax" x="206" y="276" text-anchor="middle">60</text>
+<line class="grid" x1="240" y1="4" x2="240" y2="260"/>
+<text class="ax" x="240" y="276" text-anchor="middle">80</text>
+<line class="grid" x1="274" y1="4" x2="274" y2="260"/>
+<text class="ax" x="274" y="276" text-anchor="middle">100</text>
+<text class="lb" x="0" y="27">2 потока</text>
+<rect class="bar-a" x="104" y="8" width="68" height="12" rx="3"/>
+<rect class="bar-t bar-a" x="172" y="8" width="17" height="12" rx="3"/>
+<text class="val sm" x="194" y="18">40 / 50</text>
+<rect class="bar-r" x="104" y="23" width="68" height="12" rx="3"/>
+<rect class="bar-t bar-r" x="172" y="23" width="17" height="12" rx="3"/>
+<text class="val sm" x="194" y="33">40 / 50</text>
+<text class="lb" x="0" y="63">3 потока</text>
+<rect class="bar-a" x="104" y="44" width="119" height="12" rx="3"/>
+<rect class="bar-t bar-a" x="223" y="44" width="17" height="12" rx="3"/>
+<text class="val sm" x="245" y="54">70 / 80</text>
+<rect class="bar-r" x="104" y="59" width="136" height="12" rx="3"/>
+<rect class="bar-t bar-r" x="240" y="59" width="17" height="12" rx="3"/>
+<text class="val sm" x="262" y="69">80 / 90</text>
+<text class="lb" x="0" y="99">4: 2 ядра + SMT</text>
+<rect class="bar-a" x="104" y="80" width="119" height="12" rx="3"/>
+<rect class="bar-t bar-a" x="223" y="80" width="17" height="12" rx="3"/>
+<text class="val sm" x="245" y="90">70 / 80</text>
+<rect class="bar-r" x="104" y="95" width="119" height="12" rx="3"/>
+<rect class="bar-t bar-r" x="223" y="95" width="17" height="12" rx="3"/>
+<text class="val sm" x="245" y="105">70 / 80</text>
+<text class="lb" x="0" y="135">4 отдельных ядра</text>
+<rect class="bar-a" x="104" y="116" width="136" height="12" rx="3"/>
+<text class="val sm" x="245" y="126">80</text>
+<rect class="bar-r" x="104" y="131" width="136" height="12" rx="3"/>
+<text class="val sm" x="245" y="141">80</text>
+<text class="lb" x="0" y="171">5 потоков</text>
+<rect class="bar-a" x="104" y="152" width="127.5" height="12" rx="3"/>
+<rect class="bar-t bar-a" x="231.5" y="152" width="8.5" height="12" rx="3"/>
+<text class="val sm" x="245" y="162">75 / 80</text>
+<rect class="bar-r" x="104" y="167" width="144.5" height="12" rx="3"/>
+<rect class="bar-t bar-r" x="248.5" y="167" width="8.5" height="12" rx="3"/>
+<text class="val sm" x="262" y="177">85 / 90</text>
+<text class="lb" x="0" y="207">6 потоков</text>
+<rect class="bar-a" x="104" y="188" width="136" height="12" rx="3"/>
+<rect class="bar-t bar-a" x="240" y="188" width="17" height="12" rx="3"/>
+<text class="val sm" x="262" y="198">80 / 90</text>
+<rect class="bar-r" x="104" y="203" width="153" height="12" rx="3"/>
+<rect class="bar-t bar-r" x="257" y="203" width="17" height="12" rx="3"/>
+<text class="val sm" x="279" y="213">90 / 100</text>
+<text class="lb" x="0" y="243">8 потоков</text>
+<rect class="bar-a" x="104" y="224" width="153" height="12" rx="3"/>
+<rect class="bar-t bar-a" x="257" y="224" width="17" height="12" rx="3"/>
+<text class="val sm" x="279" y="234">90 / 100</text>
+<rect class="bar-r" x="104" y="239" width="170" height="12" rx="3"/>
+<rect class="bar-t bar-r" x="274" y="239" width="17" height="12" rx="3"/>
+<text class="val sm" x="296" y="249">100 / 110</text>
+</svg>
+    <p class="verdict">Выигрыш начинается с <b>трех потоков</b>: на трех потоках мы держим на 10 ботов больше Async (80 против 70), на шести — тоже на 10 (90 против 80), на восьми — 100 против 90. На <b>двух потоках</b> оба мода держат 40 и не держат 50: ничья. Там у нас на 50 ботах тик 50,6&nbsp;мс — чуть выше границы.</p>
+  </figure>
+  <ul class="dashes">
+    <li><b>Четыре потока — два разных случая.</b> Четыре потока на двух физических ядрах (каждое ядро показывает два потока, SMT) — Async держит 70 неустойчиво (тик 48–56&nbsp;мс), мы держим 70 и не держим 80 (50,7–50,9&nbsp;мс на 80). На четырех отдельных ядрах оба держат 80: у Async 48,2&nbsp;мс, у нас 46,0&nbsp;мс. Верхнюю границу там не искали.</li>
+    <li><b>Пять потоков:</b> Async 75 / 80, мы 85 / 90.</li>
+    <li><b>Почему на двух потоках нет разницы.</b> Параллелить почти нечего: часть потоков занимают главный поток, сборщик мусора и загрузка чанков, а накладные расходы областей остаются. Нашему моду нужны хотя бы три потока, чтобы они окупились.</li>
+    <li><b>Что это значит для хостинга.</b> У хостинга 8 потоков, и стенд с таким числом даёт ту же картину: 100 ботов против 90. Абсолютные числа на стенде и хостинге разные (другой процессор), но порядок тот же.</li>
+    <li><b>Память — отдельное ограничение.</b> Замеры шли при куче 12&nbsp;ГБ и больше. Когда на стенде кучу урезали до 10&nbsp;ГБ (столько остается на тарифе с 5 vCPU и 12&nbsp;ГБ на весь контейнер), память кончилась раньше процессора у обоих модов: Async на 75 ботах дал 56,8&nbsp;мс (при 12&nbsp;ГБ было 47,1), наш v0.1.0 на 85 ботах — 61,4&nbsp;мс (было 49,9). Разбор гистограммы кучи показал, что ~8&nbsp;ГБ живых данных на 85 ботах занимают более 100&nbsp;тысяч загруженных чанков и их свет (классов самого мода в топе памяти нет), а частые полные сборки провоцировал временный мусор за тик. Правки 6&nbsp;декабря (пулинг буферов, плоские массивы раскладки, кэш скорости мобов без создания лишних <code>AttributeInstance</code>) в парном замере на 10&nbsp;ГБ (85 сетевых ботов) сократили число полных сборок почти вдвое (с&nbsp;13 до&nbsp;7), сумму пауз сборщика — на&nbsp;35% (с&nbsp;40,5 до&nbsp;26,2&nbsp;с), а 99-й процентиль тика — с&nbsp;153,8 до&nbsp;111,2&nbsp;мс (−28%).</li>
+  </ul>
+
+  <h3>Что дали ускорения 1 декабря</h3>
+  <p>На хостинге, 90 ботов, окно 300&nbsp;с, TPS 20 в каждом прогоне; два прогона на строку. До ускорений тик при 90 ботах был 43,1 и 44,2&nbsp;мс, 13–17% тиков длились дольше 50&nbsp;мс. С тремя новыми правками (кэш чанков в потоке области, облегченные раскладки, ранний отсев спавна в областях с полным лимитом мобов) — 39,3 и 38,8&nbsp;мс, дольше 50&nbsp;мс — около 8% тиков, 99-й процентиль 73 и 70&nbsp;мс вместо 77 и 82. Правки включены на живом сервере 1 декабря; игровые правила они не меняют. Увеличение пула до семи потоков отдельно ускоряет тик, но вместе с правками выигрыша не дало (41,7 и 43,5&nbsp;мс), поэтому на живом пул остается шестым.</p>
+  <p class="note">В серии с окном 15 минут на тех же 90 ботах Async показал 59,1 и 60,0&nbsp;мс, наш живой конфиг до правок — 45,4&nbsp;мс в обоих прогонах. Конвейер спавна в той же серии вышел хуже живого конфига (54,3 и 49,5&nbsp;мс), поэтому убран из мода. Это «природа» на хостинге; на плотных фермах, где вся работа в одной области, в замере 29&nbsp;ноября (до трекера в пуле и ускорений) Async был быстрее нас примерно на 2&nbsp;мс, нового сравнения там у нас нет.</p>
+
+  <h3 id="vs-paper">Против ванили, базового Fabric, Paper и Purpur <span class="tag-env">ПК · сетевые клиенты</span></h3>
+  <p>Чтобы сравнить мод не только с Async и Fabrolia, но и с обычными однопоточными ядрами, 5 декабря провели отдельную серию на стенде ПК (8 потоков, Java 25, предгенерированный мир «природы», дальность 12, симуляция 6, окно 180&nbsp;с, замер ванильной командой <code>/tick query</code>). Вместо ботов Carpet подключались настоящие сетевые клиенты — так чистая ваниль, Paper и Purpur шли вообще без модов и плагинов.</p>
+  <ul class="dashes">
+    <li><b>Paper и Purpur (26.3) из коробки</b> ведут себя почти одинаково: на 25 ботах тик уже у границы 50&nbsp;мс (около 42&nbsp;мс), на 50 ботах оба проседают до 8,6–8,8&nbsp;TPS (113–116&nbsp;мс) — Moonrise быстро грузит чанки, но сам тик мира идет на одном ядре, а мобов много (около 8 тыс.). Увеличение кучи с 10 до 16&nbsp;ГБ картину почти не меняет.</li>
+    <li><b>Purpur с тюнингом</b> (интервал спавна монстров 2, <code>ambient: 5</code>, <code>mob-spawn-range: 6</code>, уменьшенные <code>entity-activation-range</code>) заметно легче: на 25 ботах тик падает до 31&nbsp;мс (чуть быстрее базового Fabric), на 50 ботах — до 80&nbsp;мс, но 20&nbsp;TPS на 50 ботах всё равно не держит (12,4&nbsp;TPS).</li>
+    <li><b>Базовый Fabric с C2ME без параллельности тика</b> (Lithium, VMP, FerriteCore, Krypton, ModernFix, ScalableLux, ServerCore без динамики) на 50 ботах быстрее настроенного Purpur (59&nbsp;мс, 16,4&nbsp;TPS), но тоже теряет 20&nbsp;TPS между 25 и 50 ботами и на 75 ботах проседает до 74&nbsp;мс (13,2&nbsp;TPS).</li>
+    <li><b>Чистая ваниль (26.3)</b> без асинхронной загрузки чанков не успевает отдавать мир движущимся ботам — клиенты получают в 3–3,8 раза меньше чанков, боты летят над недогруженной местностью и сущностей вдвое меньше, но главный поток всё равно упирается в 41–46&nbsp;мс.</li>
+    <li><b>rozb-threads 0.1.0</b> поверх того же базового Fabric при том же объеме доставленных чанков и большем числе мобов быстрее базового Fabric в <b>2–2,7 раза</b>, настроенного Purpur на 50 ботах — в <b>3 раза</b> (26,4 против 79,8&nbsp;мс), а Paper и Purpur из коробки — в <b>4,3 раза</b> (26,4 против 113–116&nbsp;мс). При 90 ботах и 12,2 тыс. сущностей на куче 16&nbsp;ГБ мод держит 20&nbsp;TPS (39,8&nbsp;мс) — быстрее, чем дефолтные Paper и Purpur на 25 ботах. Нарушений замка во всех прогонах ноль.</li>
+  </ul>
+  <details class="steps-more">
+    <summary>Подробные результаты серии (25, 50, 75 и 90 ботов)</summary>
+    <div class="tbl-wrap">
+      <table class="cmp nums">
+        <thead>
+          <tr><th scope="col">Вариант</th><th scope="col">Ботов</th><th scope="col">P50, мс</th><th scope="col">P95, мс</th><th scope="col">TPS</th><th scope="col">CPU, яд.</th><th scope="col">Сущностей</th><th scope="col">Чанков</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Ваниль 26.3 (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">41,0</td><td data-label="P95, мс">47,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,26</td><td data-label="Сущностей">3023</td><td data-label="Чанков">29&nbsp;413*</td></tr>
+          <tr><th scope="row">Paper 26.3 (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">42,0</td><td data-label="P95, мс">50,8</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,28</td><td data-label="Сущностей">4625</td><td data-label="Чанков">71&nbsp;154</td></tr>
+          <tr><th scope="row">Purpur 26.3 (16&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">42,4</td><td data-label="P95, мс">50,3</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,28</td><td data-label="Сущностей">4646</td><td data-label="Чанков">71&nbsp;559</td></tr>
+          <tr><th scope="row">Fabric + C2ME (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">34,4</td><td data-label="P95, мс">45,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,38</td><td data-label="Сущностей">3761</td><td data-label="Чанков">87&nbsp;694</td></tr>
+          <tr><th scope="row">Purpur тюнинг (16&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">30,9</td><td data-label="P95, мс">38,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,00</td><td data-label="Сущностей">3716</td><td data-label="Чанков">71&nbsp;338</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">12,8</td><td data-label="P95, мс">22,2</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,68</td><td data-label="Сущностей">4094</td><td data-label="Чанков">88&nbsp;092</td></tr>
+          <tr><th scope="row">Ваниль 26.3 (10&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс">46,0</td><td data-label="P95, мс">53,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,28</td><td data-label="Сущностей">4130</td><td data-label="Чанков">44&nbsp;905*</td></tr>
+          <tr><th scope="row">Purpur 26.3 (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">115,9</span></td><td data-label="P95, мс">131,2</td><td data-label="TPS"><span class="over">8,6</span></td><td data-label="CPU, яд.">1,49</td><td data-label="Сущностей">8261</td><td data-label="Чанков">150&nbsp;872</td></tr>
+          <tr><th scope="row">Paper 26.3 (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">112,7</span></td><td data-label="P95, мс">126,7</td><td data-label="TPS"><span class="over">8,8</span></td><td data-label="CPU, яд.">1,51</td><td data-label="Сущностей">7985</td><td data-label="Чанков">152&nbsp;623</td></tr>
+          <tr><th scope="row">Purpur тюнинг (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">79,8</span></td><td data-label="P95, мс">93,7</td><td data-label="TPS"><span class="over">12,4</span></td><td data-label="CPU, яд.">1,52</td><td data-label="Сущностей">6619</td><td data-label="Чанков">151&nbsp;788</td></tr>
+          <tr><th scope="row">Fabric + C2ME (10&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">59,4</span></td><td data-label="P95, мс">73,5</td><td data-label="TPS"><span class="over">16,4</span></td><td data-label="CPU, яд.">1,88</td><td data-label="Сущностей">6520</td><td data-label="Чанков">170&nbsp;462</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс">26,4</td><td data-label="P95, мс">40,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">3,36</td><td data-label="Сущностей">7922</td><td data-label="Чанков">170&nbsp;778</td></tr>
+          <tr><th scope="row">Fabric + C2ME (10&nbsp;ГБ)</th><td data-label="Ботов">75</td><td data-label="P50, мс"><span class="over">73,8</span></td><td data-label="P95, мс">92,4</td><td data-label="TPS"><span class="over">13,2</span></td><td data-label="CPU, яд.">2,59</td><td data-label="Сущностей">8436</td><td data-label="Чанков">248&nbsp;290</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads (10&nbsp;ГБ)</th><td data-label="Ботов">75</td><td data-label="P50, мс">41,0</td><td data-label="P95, мс">60,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">5,50</td><td data-label="Сущностей">10&nbsp;353</td><td data-label="Чанков">248&nbsp;832</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads (16&nbsp;ГБ)</th><td data-label="Ботов">90</td><td data-label="P50, мс">39,8</td><td data-label="P95, мс">54,8</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,78</td><td data-label="Сущностей">12&nbsp;242</td><td data-label="Чанков">299&nbsp;928</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">* Чистая ваниль без асинхронной загрузки чанков доставила клиентам в 3–3,8 раза меньше чанков, чем Fabric. По одному прогону на строку; Paper на 10&nbsp;ГБ при 50 ботах показал 116,3&nbsp;мс, rozb-threads на 10&nbsp;ГБ — 27,6&nbsp;мс (50 ботов) и 44,7&nbsp;мс (90 ботов).</p>
+  </details>
+</section>
+
+<!-- 8. Этапы -->
+<section id="etapy" class="sec" aria-labelledby="h-etapy">
+  <h2 id="h-etapy">Этапы и где мы сейчас</h2>
+  <p>Мод делался этапами по росту риска. У каждого этапа свой выключатель в конфиге: если что-то пойдет не так, этап выключается и сервер работает как раньше. Перед каждым включением — бэкап мира на хостинге.</p>
+  <ol class="stages">
+    <li class="stage" data-s="live">
+      <div class="stage-head"><span class="pill pill-live">на живом · 25.11–01.12</span><h3>Что работает на сервере сейчас</h3></div>
+      <p>Включены все три рабочих этапа: кэши и пересчет спавна раз в два тика (этап 0), многопоточный трекер поверх VMP в общем пуле (этап 1), параллельные сущности, спавн и случайные тики по областям 8×8 с пулом в 6 потоков (этап 2.2). В областях также работают предметы, транспорт, динамит, шалкеры, сферы опыта, фантомы и пчелы; автосохранение мира растянуто на 30 секунд, свои моды вызываются без общего замка, а Async убран с сервера и из кода.</p>
+    </li>
+    <li class="stage" data-s="next">
+      <div class="stage-head"><span class="pill pill-next">ждет замера</span><h3>Досылка позиций VMP и правки 6 декабря</h3></div>
+      <p>Ключ <code>fixes.vmpFarSync</code> (исправление VMP, из-за которого далекие сущности залипают у клиента) в коде и выключен до проверки. Ключ <code>areaOrderByTime</code> проверили парной серией на «базах» (50 ботов): медиана 8,82&nbsp;мс против 8,53&nbsp;мс без него — выигрыша в пределах шума нет, остается выключенным. В коде 6&nbsp;декабря также добавлены ускорения аллокаций, кэш скорости мобов, перенос неизменных staging-трекеров в пул и опциональный <code>globalMobCap</code> (на 10&nbsp;ГБ: Full&nbsp;GC −46%, P99 −28%; на 16&nbsp;ГБ: трекер −10%, откатов в 4,3 раза меньше).</p>
+    </li>
+  </ol>
+  <details class="steps-more">
+    <summary>Подробная хроника этапов и отмененные идеи (13 пунктов)</summary>
+    <ol class="stages">
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 25.11</span><h3>Этап 0. Дешевые правки в один поток</h3></div>
+        <p>Подсчет мобов для спавна раз в два тика вместо каждого, кэш проверки прав Axiom на секунду, кэш ника. Блок «Потоки» в панели сервера. На стенде: тик короче примерно на 6% на «базах» и на 10–12% на «природе».</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 25.11</span><h3>Этап 1. Трекер в несколько потоков</h3></div>
+        <p>Трекер решает, кто из игроков видит какую сущность. Теперь он считается параллельно по игрокам и по сущностям, а пакеты отправляет главный поток. Приемка: сутки игрового времени на «базах» без нарушений, эталоны и «толпа» из 30 настоящих клиентов. На стенде: еще около 6–7% на «базах».</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 27.11, в составе 2.2</span><h3>Этап 2.1. Каркас областей и точка безопасности</h3></div>
+        <p>Сетка, замки 3×3, пул, барьер, сторож. Проверено пробой: 500&nbsp;726 тиков на двух копиях «баз», 759 тысяч точек безопасности, ноль нарушений. Отдельно на живой этот шаг не выходил: каркас включился вместе с этапом 2.2.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 27.11</span><h3>Этап 2.2. Сущности, спавн и случайные тики по областям</h3></div>
+        <p>Мобы, спавн и случайные тики считаются потоками областей, Async с сервера убран. Приемка на стендах: «базы» — 500 тысяч тиков и «сутки» на 1,8 миллиона, «природа» — 300 тысяч, все в строгом режиме без единого нарушения; эталоны совпали, «толпа» из 30 клиентов — расхождений ноль. Включен ночью 27 ноября при пустом сервере. Если что-то пойдет не так, этап выключается одним ключом в конфиге.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 28.11</span><h3>Ускорения этапа 2.2</h3></div>
+        <p>Лежащие предметы переехали с главного потока в потоки областей (кроме полосы в три блока у границы). Подсчет мобов для спавна переехал с главного потока в пул. Поток области помнит последние чанки, с которыми работал, и не ищет их заново. Пул вырос с четырех потоков до шести. Приемка: 300 тысяч тиков в строгом режиме без нарушений, новый эталон на предметы (вода, лед, слияние стопок на границе областей) совпал с ванилью. Замер на живом при пустом сервере, 50 ботов вразброс по дикой местности (самый тяжелый для нас сценарий): тик в среднем 30&nbsp;мс вместо 44 утром, а тиков дольше 50&nbsp;мс — около 1% вместо 20%.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 30.11</span><h3>Транспорт, динамит и трекер в пуле</h3></div>
+        <p>Вагонетки и лодки, а следом и подожженный динамит переезжают с главного потока в потоки областей. На главном остаются командная вагонетка и вагонетка с динамитом, транспорт с игроком и всё, что у самой границы области. Взрыв считается заранее: сила ограничивает, куда он достает, поэтому взрыв огромной силы из команды или NBT не ограничивается, а целиком уходит главному потоку в конце того же тика. Так же поступают с мгновенной линией энергорельсов, которая уходит дальше замка 3×3, и с мобом, разогнанным за один тик сильнее запаса замка (пушка из динамита, атрибут скорости из команды). Трекер считает видимость в том же пуле потоков, пчелы, жители и фантомы с далекой памятью работают через барьер.</p>
+        <p>Проверка: строгий прогон 8 часов на «природе» с 50 ботами (3,3 миллиона проверок трекера) без единого нарушения, новые эталоны на транспорт, взрывы и рельсовую линию совпали с ванильным порядком. Включено на живом 30 ноября.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 01.12</span><h3>Ускорения 1 декабря и новые сущности в областях</h3></div>
+        <p>Три правки без изменения правил игры: поток области запоминает чанки, с которыми работает, раскладки сущностей по областям не пересобираются каждый тик, а спавн сразу пропускает чанки, где лимит мобов уже выбран. На 90 ботах тик на хостинге 43–44&nbsp;мс стал 39&nbsp;мс, доля тиков дольше 50&nbsp;мс упала с 13–17% до 8%. Фантомы и пчелы снова считаются в областях. Автосохранение мира растянуто на 30 секунд вместо рывка в 0,5–0,8&nbsp;с раз в пять минут.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 01.12</span><h3>Шалкеры, сферы опыта, пределы и свои моды</h3></div>
+        <p>Шалкеры и сферы опыта перешли в потоки областей: сдвиг игрока шалкером уходит на барьер того же тика, эталоны на них совпали, нарушений ноль. Значения из команд и данных ограничены под размер замка: дальность преследования моба — 120 блоков, дальность спавнера — 80 (подробности — на <a href="https://wiki.rozb.pw/otlichiya/">странице вики «Известные отличия»</a>). Все наши моды (лавки, кланы, ядро и остальные) помечены как проверенные: их обработчики событий вызываются из потоков областей напрямую, без общего замка. Строгий режим на стенде дополнен проверкой инвариантов после каждого барьера: на «базах» 2,9 миллиарда сверенных объектов и ноль нарушений. Кроме того, починена памятка списка мобов для спавна: на 26.3 она с 30 ноября молча не срабатывала, теперь цели всех миксинов автоматически сверяются тестом с байткодом игры и VMP в сборках 26.3 и 26.2, а при запуске мод пишет в журнал о каждой вставке, которая не встала.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">на живом с 27.11</span><h3>Этап 2.3. Уборка после Async</h3></div>
+        <p>Async убран с сервера 27 ноября и не вернется. Из нашего мода убрано всё, что нужно было только рядом с ним: обходы его ошибок и особая ветка в трекере (выложено 1 декабря). Если Async все же стоит на чужом сервере, мод не включит этап 2 и трекер, чтобы они не мешали друг другу.</p>
+      </li>
+      <li class="stage" data-s="off">
+        <div class="stage-head"><span class="pill pill-off">удалено</span><h3>Спавн мобов в потоках областей</h3></div>
+        <p>Пробовали перенести выбор места и создание мобов из отдельной фазы чанков в потоки областей, к остальным сущностям. На замерах тик стал медленнее (на хостинге при 90 ботах 49,5–54,3&nbsp;мс против 45,4 у живого конфига), а мобов появлялось примерно вдвое меньше нужного, поэтому 1 декабря этот режим из мода убрали. Попутная правка осталась: медный голем при моде Ledger больше не привязан к главному потоку.</p>
+      </li>
+      <li class="stage" data-s="off">
+        <div class="stage-head"><span class="pill pill-off">отменен</span><h3>Этап 2б. Область поменьше</h3></div>
+        <p>Область 4×4 чанка: параллельности больше (на «фермах» минус 1,6&nbsp;мс), но гарантированная дальность замка падает со 128 до 64 блоков, а границ вчетверо больше. Решили не брать: на живом остается область 8.</p>
+      </li>
+      <li class="stage" data-s="off">
+        <div class="stage-head"><span class="pill pill-off">отменены</span><h3>Четверти горячей области, датчики жителей, помощь главного потока</h3></div>
+        <p>Делить горячую область на четверти 4×4 чанка не стали: четверти стоят вплотную, их замки 3×3 пересекаются, и тикали бы они всё равно по одной. Датчики жителей в пуле тоже не делаем: чтения мозга жителей — около 3,4% тика жителя, выигрыш не больше десятой доли миллисекунды. Не стали и привлекать главный поток к областям с игроками: тик становился медленнее.</p>
+      </li>
+      <li class="stage" data-s="off">
+        <div class="stage-head"><span class="pill pill-off">отменен</span><h3>Этап 3. Блоки, редстоун, блок-сущности</h3></div>
+        <p>Планировали отложенные тики блоков, поршни, наблюдатели, воронки и печи тоже считать по областям. Не делаем: на профиле хостинга с 90 ботами блок-сущности стоят около 2,4&nbsp;мс из 46 (5% тика), случайные тики блоков уже идут в потоках областей, а гонок на границах дробление дало бы много. Блоки остаются на главном потоке, беспроводной редстоун — в ванильном порядке отложенных тиков.</p>
+      </li>
+    </ol>
+  </details>
+</section>
+
+<!-- 9. Как проверяем -->
+<section id="proverka" class="sec" aria-labelledby="h-proverka">
+  <h2 id="h-proverka">Как мы проверяем</h2>
+  <p>Ошибка многопоточности редко роняет сервер. Чаще она тихая: предмет задвоился, тик потерялся, ферма стала работать иначе. Поэтому до живого сервера каждый этап проходит стенды.</p>
+  <div class="cards cards-2">
+    <div class="card"><h4>Стенды</h4><p>Копии сервера на ПК с тем же набором модов, что на живом. «Базы» — копия живого мира, 50 ботов у ферм и толпой в центре. «Природа» — обычный мир радиусом 5000 блоков, 50 ботов ходят и грузят новую местность.</p></div>
+    <div class="card"><h4>Строгий режим</h4><p>На стенде любое обращение потока за свой замок 3×3 — <a class="term" href="#t-narushenie">нарушение</a>, и сервер падает с отчетом. После каждого барьера проверяется, что каждая сущность ровно в одном списке, тикнула не больше раза и так далее. На живом режим мягкий: счетчик нарушений, и он должен быть нулем.</p></div>
+    <div class="card"><h4>Эталоны</h4><p>Четырнадцать построек, у большинства два варианта: целиком внутри области и поперек границы. Сортировщик, вагонетки, поршни, печи, редстоун, ферма мобов, грядка, предметы, транспорт, взрывы, рельсовая линия, шалкеры, ферма на них и беспроводной редстоун на номерах сущностей. Скрипт прогоняет их с этапом и без и сравнивает результат до предмета.</p></div>
+    <div class="card"><h4>«Толпа»</h4><p>30 клиентов настоящего протокола в одном чанке, вокруг мобы, транспорт, поводки, ферма. Сверяют, что пришло по сети: на этапе 2.2 из 11&nbsp;283 обязательных пар расхождений ноль.</p></div>
+    <div class="card"><h4>Ускорение</h4><p>Прогоны меряются в тиках: команда <code>/tick sprint</code> и несколько копий стенда сразу. Приемка — 500 тысяч тиков, перед снятием Async — «сутки», 1,8 миллиона.</p></div>
+    <div class="card"><h4>Встряска</h4><p>Случайные паузы у границ замков и пул больше, чем на хостинге: редкие гонки так проявляются на ПК, а не у игроков.</p></div>
+  </div>
+</section>
+
+<!-- 9а. Свой сервер -->
+<section id="svoy" class="sec" aria-labelledby="h-svoy">
+  <h2 id="h-svoy">Если хотите поставить себе</h2>
+  <p class="lead">Исходники открыты (лицензия GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>. Готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases/tag/v0.1.1">v0.1.1</a> со сборками под 26.3 и 26.2 собирается и проверяется в GitHub Actions. Мод делался под наш сервер и наш набор модов, поэтому честно о границах.</p>
+  <div class="cards cards-2">
+    <div class="card"><h4>Что нужно</h4><p>Fabric, Minecraft 26.3 (<code>rozb-threads-0.1.1.jar</code>) или 26.2 (<code>rozb-threads-0.1.1+26.2.jar</code> — цели миксинов сверены тестом, но на живом стенде 26.2 сборка еще не гонялась), Fabric API, Java 25. Клиентам мод не нужен. Для этапа 1 нужен VMP (проверен на <code>0.2.0+beta.7.238</code> для 26.3 и <code>0.2.0+beta.7.236</code> для 26.2; совместимость проверяется по реальным классам и миксинам VMP с предупреждением при другой версии). Железо — выигрыш с 3 потоков процессора, лучше 4 и больше; на двух выигрыша нет.</p></div>
+    <div class="card"><h4>Память и лимит мобов</h4><p>Куче нужен запас: на 85 ботах свыше 100&nbsp;тысяч загруженных чанков и их свет сами по себе занимают ~8&nbsp;ГБ. Оптимизации в <code>v0.1.1</code> сократили число полных сборок мусора на 10&nbsp;ГБ почти вдвое (13&nbsp;→&nbsp;7) и P99 на 28%. Если нужен строгий ванильный общий лимит мобов на мир поверх лимитов областей и игроков, есть переключатель <code>"globalMobCap": true</code> (по умолчанию выключен).</p></div>
+    <div class="card"><h4>Что несовместимо</h4><p>Async и Fabrolia занимают те же места тика: мод сам проверяет их при запуске и не включает конфликтующее, сервер при этом стартует, причина — строка в журнале и в команде <code>/threads</code>. То же с Moonrise и fabric-per-player-spawns. Ставьте что-то одно.</p></div>
+    <div class="card"><h4>Осторожно</h4><p>Этап 2 запускает чужой код в нескольких потоках, а проверен он только на нашем наборе модов. Перед первым запуском — бэкап мира; любую часть выключает один ключ в конфиге. Растянутое автосохранение (<code>autosave.spread</code>) убирает рывки, но при аварийном падении увеличивает окно потери блоков на <code>spreadSeconds</code> секунд. Умолчания едины: включено то, что дало прирост на замерах.</p></div>
+    <div class="card"><h4>Замер «до»</h4><p>Ключ <code>statsOnly</code>: мод не ставит миксины, ничего не меняет в игре и только считает время тика, сущности и игроков. Так можно неделю собрать картину «до», потом снять ключ и сравнить — имя сервера в <code>.instance-id</code> останется тем же.</p></div>
+    <div class="card"><h4>Отладочная отправка</h4><p>С версии <code>v0.1.1</code> выключена по умолчанию — без явного <code>"debugReport": {"enabled": true}</code> мод не делает ни одного сетевого запроса. При включении раз в пять минут уходит анонимная сводка (тики, фазы, число сущностей и игроков, нарушения, версии, железо, флаги JVM с заменой путей на <code>&lt;path&gt;</code>, конфиг и brand) под случайным ID из отдельного файла <code>.instance-id</code> — ваш <code>config.json</code> мод не перезаписывает. Ников, UUID, IP, MOTD, чата, команд и координат в отчете нет.</p></div>
+  </div>
+</section>
+
+<!-- 10. Словарик -->
+<section id="slovar" class="sec" aria-labelledby="h-slovar">
+  <h2 id="h-slovar">Словарик</h2>
+  <dl class="gloss">
+    <div id="t-tick"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="fc" x="4.0" y="18" width="6" height="12" rx="2"/><rect class="fc" x="12.4" y="18" width="6" height="12" rx="2"/><rect class="f1" x="20.8" y="18" width="6" height="12" rx="2"/><rect class="fc" x="29.200000000000003" y="18" width="6" height="12" rx="2"/><rect class="fc" x="37.6" y="18" width="6" height="12" rx="2"/><path class="sm" d="M4 38H44"/><path class="s1" d="M21 34v8M27 34v8"/></svg>Тик, TPS</dt><dd>Один шаг жизни мира. В секунде 20 тиков, по 50&nbsp;мс на каждый. TPS — сколько тиков сервер успевает за секунду; 20 — норма.</dd></div>
+    <div id="t-potok"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><path class="sm" d="M4 24H44"/><rect class="f1" x="6" y="20" width="12" height="8" rx="3"/><rect class="f1" x="21" y="20" width="8" height="8" rx="3"/><rect class="f1" x="32" y="20" width="10" height="8" rx="3"/></svg>Поток</dt><dd>Отдельная линия работы процессора. Одно ядро ведет один поток в каждый момент. Пул — набор потоков, которым раздают работу; на живом их шесть.</dd></div>
+    <div id="t-main"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="fm" x="4" y="8" width="40" height="9" rx="3"/><rect class="f1" x="12" y="22.0" width="14" height="4" rx="3"/><rect class="f2" x="12" y="28.5" width="21" height="4" rx="3"/><rect class="f3" x="12" y="35.0" width="16" height="4" rx="3"/><rect class="f4" x="12" y="41.5" width="23" height="4" rx="3"/><path class="sm dash" d="M12 17v29"/></svg>Главный поток</dt><dd>Поток, который в ваниле делает весь тик. У нас он хозяин тика: готовит работу, раздает области, ждет барьера, считает игроков и всё общее на мир.</dd></div>
+    <div id="t-oblast"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="c" x="6.0" y="6.0" width="4.5" height="4.5"/><rect class="c" x="6.0" y="10.5" width="4.5" height="4.5"/><rect class="c" x="6.0" y="15.0" width="4.5" height="4.5"/><rect class="c" x="6.0" y="19.5" width="4.5" height="4.5"/><rect class="c" x="6.0" y="24.0" width="4.5" height="4.5"/><rect class="c" x="6.0" y="28.5" width="4.5" height="4.5"/><rect class="c" x="6.0" y="33.0" width="4.5" height="4.5"/><rect class="c" x="6.0" y="37.5" width="4.5" height="4.5"/><rect class="c" x="10.5" y="6.0" width="4.5" height="4.5"/><rect class="c" x="10.5" y="10.5" width="4.5" height="4.5"/><rect class="c" x="10.5" y="15.0" width="4.5" height="4.5"/><rect class="c" x="10.5" y="19.5" width="4.5" height="4.5"/><rect class="c" x="10.5" y="24.0" width="4.5" height="4.5"/><rect class="c" x="10.5" y="28.5" width="4.5" height="4.5"/><rect class="c" x="10.5" y="33.0" width="4.5" height="4.5"/><rect class="c" x="10.5" y="37.5" width="4.5" height="4.5"/><rect class="c" x="15.0" y="6.0" width="4.5" height="4.5"/><rect class="c" x="15.0" y="10.5" width="4.5" height="4.5"/><rect class="c" x="15.0" y="15.0" width="4.5" height="4.5"/><rect class="c" x="15.0" y="19.5" width="4.5" height="4.5"/><rect class="c" x="15.0" y="24.0" width="4.5" height="4.5"/><rect class="c" x="15.0" y="28.5" width="4.5" height="4.5"/><rect class="c" x="15.0" y="33.0" width="4.5" height="4.5"/><rect class="c" x="15.0" y="37.5" width="4.5" height="4.5"/><rect class="c" x="19.5" y="6.0" width="4.5" height="4.5"/><rect class="c" x="19.5" y="10.5" width="4.5" height="4.5"/><rect class="c" x="19.5" y="15.0" width="4.5" height="4.5"/><rect class="c" x="19.5" y="19.5" width="4.5" height="4.5"/><rect class="c" x="19.5" y="24.0" width="4.5" height="4.5"/><rect class="c" x="19.5" y="28.5" width="4.5" height="4.5"/><rect class="c" x="19.5" y="33.0" width="4.5" height="4.5"/><rect class="c" x="19.5" y="37.5" width="4.5" height="4.5"/><rect class="c" x="24.0" y="6.0" width="4.5" height="4.5"/><rect class="c" x="24.0" y="10.5" width="4.5" height="4.5"/><rect class="c" x="24.0" y="15.0" width="4.5" height="4.5"/><rect class="c" x="24.0" y="19.5" width="4.5" height="4.5"/><rect class="c" x="24.0" y="24.0" width="4.5" height="4.5"/><rect class="c" x="24.0" y="28.5" width="4.5" height="4.5"/><rect class="c" x="24.0" y="33.0" width="4.5" height="4.5"/><rect class="c" x="24.0" y="37.5" width="4.5" height="4.5"/><rect class="c" x="28.5" y="6.0" width="4.5" height="4.5"/><rect class="c" x="28.5" y="10.5" width="4.5" height="4.5"/><rect class="c" x="28.5" y="15.0" width="4.5" height="4.5"/><rect class="c" x="28.5" y="19.5" width="4.5" height="4.5"/><rect class="c" x="28.5" y="24.0" width="4.5" height="4.5"/><rect class="c" x="28.5" y="28.5" width="4.5" height="4.5"/><rect class="c" x="28.5" y="33.0" width="4.5" height="4.5"/><rect class="c" x="28.5" y="37.5" width="4.5" height="4.5"/><rect class="c" x="33.0" y="6.0" width="4.5" height="4.5"/><rect class="c" x="33.0" y="10.5" width="4.5" height="4.5"/><rect class="c" x="33.0" y="15.0" width="4.5" height="4.5"/><rect class="c" x="33.0" y="19.5" width="4.5" height="4.5"/><rect class="c" x="33.0" y="24.0" width="4.5" height="4.5"/><rect class="c" x="33.0" y="28.5" width="4.5" height="4.5"/><rect class="c" x="33.0" y="33.0" width="4.5" height="4.5"/><rect class="c" x="33.0" y="37.5" width="4.5" height="4.5"/><rect class="c" x="37.5" y="6.0" width="4.5" height="4.5"/><rect class="c" x="37.5" y="10.5" width="4.5" height="4.5"/><rect class="c" x="37.5" y="15.0" width="4.5" height="4.5"/><rect class="c" x="37.5" y="19.5" width="4.5" height="4.5"/><rect class="c" x="37.5" y="24.0" width="4.5" height="4.5"/><rect class="c" x="37.5" y="28.5" width="4.5" height="4.5"/><rect class="c" x="37.5" y="33.0" width="4.5" height="4.5"/><rect class="c" x="37.5" y="37.5" width="4.5" height="4.5"/><rect class="s1" x="6" y="6" width="36" height="36" rx="4"/></svg>Область</dt><dd>Квадрат неподвижной сетки 8×8 чанков (128×128 блоков). В пределах одного тика область целиком считает один поток. Не путать с регионом — так называются файлы мира и сливающиеся куски Folia.</dd></div>
+    <div id="t-zamok"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="c" x="6" y="6" width="12" height="12"/><rect class="c" x="6" y="18" width="12" height="12"/><rect class="c" x="6" y="30" width="12" height="12"/><rect class="c" x="18" y="6" width="12" height="12"/><rect class="c" x="18" y="18" width="12" height="12"/><rect class="c" x="18" y="30" width="12" height="12"/><rect class="c" x="30" y="6" width="12" height="12"/><rect class="c" x="30" y="18" width="12" height="12"/><rect class="c" x="30" y="30" width="12" height="12"/><rect class="lk1" x="6" y="6" width="36" height="36" rx="5"/><rect class="f1" x="20" y="20" width="8" height="8" rx="2"/></svg>Замок 3×3</dt><dd>Область и восемь ее соседей, которые поток держит, пока считает область. Две области тикают одновременно, только если их замки не пересекаются.</dd></div>
+    <div id="t-barier"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="f1" x="4" y="9" width="22" height="6" rx="3"/><rect class="f2" x="4" y="18" width="30" height="6" rx="3"/><rect class="f3" x="4" y="27" width="16" height="6" rx="3"/><rect class="f4" x="4" y="36" width="26" height="6" rx="3"/><path class="si dash" d="M37 4v40"/></svg>Барьер</dt><dd>Момент тика, когда все области закончили и главный поток снова единственный, кто меняет мир. На нем исполняются очереди.</dd></div>
+    <div id="t-tochka"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="f1" x="4" y="18" width="14" height="6" rx="3"/><rect class="f1" x="30" y="18" width="14" height="6" rx="3"/><rect class="f2" x="4" y="27" width="14" height="6" rx="3"/><rect class="f2" x="30" y="27" width="14" height="6" rx="3"/><rect class="f3" x="4" y="36" width="14" height="6" rx="3"/><rect class="f3" x="30" y="36" width="14" height="6" rx="3"/><rect class="fm" x="19" y="6" width="10" height="7" rx="3"/><path class="sw dash" d="M19 4v40M29 4v40"/></svg>Точка безопасности</dt><dd>Короткая остановка всех потоков областей, чтобы главный поток загрузил нужный чанк. После нее работа продолжается.</dd></div>
+    <div id="t-narushenie"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="c" x="4" y="12" width="9" height="9"/><rect class="c" x="4" y="21" width="9" height="9"/><rect class="c" x="4" y="30" width="9" height="9"/><rect class="c" x="13" y="12" width="9" height="9"/><rect class="c" x="13" y="21" width="9" height="9"/><rect class="c" x="13" y="30" width="9" height="9"/><rect class="c" x="22" y="12" width="9" height="9"/><rect class="c" x="22" y="21" width="9" height="9"/><rect class="c" x="22" y="30" width="9" height="9"/><rect class="lk1" x="4" y="12" width="27" height="27" rx="4"/><path class="sw" d="M18 25H40M35 20l6 5l-6 5"/><path class="sw" d="M36 7l8 8M44 7l-8 8"/></svg>Нарушение</dt><dd>Обращение потока к чанку или сущности за пределами своего замка 3×3. На стенде — падение с отчетом, на живом — запись в счетчик, который должен быть нулем.</dd></div>
+    <div id="t-handlers"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><path class="s1" d="M4 10C16 10 16 24 26 24M4 24H26M4 38C16 38 16 24 26 24"/><rect class="fw" x="27" y="16" width="16" height="16" rx="4"/><path class="sw" d="M31 16v-4a4 4 0 0 1 8 0v4"/></svg>Общий замок обработчиков</dt><dd>Один замок на весь мод, под которым вызываются обработчики событий непроверенных модов — по одному за раз. Проверенные моды вызываются напрямую.</dd></div>
+    <div id="t-etalon"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="f1" x="3" y="14" width="6" height="6" rx="1"/><rect class="fc" x="11" y="14" width="6" height="6" rx="1"/><rect class="fc" x="3" y="22" width="6" height="6" rx="1"/><rect class="f1" x="11" y="22" width="6" height="6" rx="1"/><rect class="f3" x="3" y="30" width="14" height="5" rx="1"/><rect class="f1" x="31" y="14" width="6" height="6" rx="1"/><rect class="fc" x="39" y="14" width="6" height="6" rx="1"/><rect class="fc" x="31" y="22" width="6" height="6" rx="1"/><rect class="f1" x="39" y="22" width="6" height="6" rx="1"/><rect class="f3" x="31" y="30" width="14" height="5" rx="1"/><path class="si" d="M20 21h8M20 28h8"/></svg>Эталон</dt><dd>Постройка на стенде с известным результатом обычного однопоточного прогона. По ней сверяют, что параллельный тик ничего не сломал.</dd></div>
+    <div id="t-limit"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="fc" x="6" y="20" width="36" height="10" rx="5"/><rect class="f1" x="6" y="20" width="25" height="10" rx="5"/><path class="sw" d="M34 14v22"/></svg>Лимит мобов</dt><dd>Сколько мобов каждой категории может быть. На этапе 2 у каждой области свой полный лимит, а ванильный лимит на игрока остается.</dd></div>
+    <div id="t-profiles"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="c" x="2" y="13" width="21" height="21" rx="3"/><rect class="c" x="25" y="13" width="21" height="21" rx="3"/><circle class="fi" cx="11" cy="22" r="1.8"/><circle class="fi" cx="14" cy="24" r="1.8"/><circle class="fi" cx="13" cy="20" r="1.8"/><circle class="fi" cx="16" cy="22" r="1.8"/><circle class="fi" cx="12" cy="26" r="1.8"/><circle class="fi" cx="6" cy="16" r="1.8"/><circle class="fi" cx="29" cy="17" r="1.8"/><circle class="fi" cx="41" cy="16" r="1.8"/><circle class="fi" cx="35" cy="23" r="1.8"/><circle class="fi" cx="30" cy="30" r="1.8"/><circle class="fi" cx="42" cy="29" r="1.8"/><circle class="fi" cx="36" cy="31" r="1.8"/></svg>«Базы» и «природа»</dt><dd>Два стресс-теста на стенде. «Базы» — копия живого мира, боты у ферм и толпой в центре. «Природа» — мир обычной генерации, боты разбросаны и ходят.</dd></div>
+    <div id="t-async"><dt><svg class="gi" viewBox="0 0 48 48" aria-hidden="true"><rect class="sm dash" x="5" y="15" width="16" height="18" rx="3"/><rect class="f1" x="27" y="15" width="16" height="18" rx="3"/><path class="si" d="M14 24h10M20 20l4 4l-4 4"/></svg>Async</dt><dd>Чужой мод параллельных сущностей, который стоял на живом до 27 ноября. С этапа 2.2 его работу делает rozb-threads.</dd></div>
+  </dl>
+</section>
+
+</main>
+
+<footer class="foot">
+  <p>Рубильник · rozb-threads · страница для игроков, состояние на 6 декабря 2026. Цифры — из замеров на стендах; где цифр нет, их нет и здесь.</p>
+  <p><a href="#main">Наверх</a></p>
+</footer>
+</body>
+</html>
