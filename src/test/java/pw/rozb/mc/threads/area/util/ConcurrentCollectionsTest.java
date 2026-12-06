@@ -165,4 +165,45 @@ class ConcurrentCollectionsTest {
 		assertEquals(500, m.size());
 		for (long k = 0; k < 500; k++) assertEquals("fixed-" + k, m.get(k));
 	}
+
+	/**
+	 * {@link SectionColumnMask}: порядок обхода обязан совпадать с ванильной сортировкой {@code SectionPos.asLong}
+	 * (сначала {@code 0..+∞} по возрастанию, затем {@code -∞..-1} по возрастанию), включая границы {@code -33/-32/-1/0/31/32}.
+	 */
+	@Test
+	void sectionColumnMaskMatchesVanillaOrderAndBounds() {
+		SectionColumnMask col = new SectionColumnMask();
+		int[] ys = {-100, -33, -32, -4, -1, 0, 1, 15, 31, 32, 80};
+		for (int y : ys) col.add(y);
+		// повторное добавление идемпотентно
+		col.add(-33);
+		col.add(32);
+		col.add(0);
+
+		java.util.List<Integer> got = new java.util.ArrayList<>();
+		assertTrue(col.forEachInRange(-200, 200, y -> { got.add(y); return true; }));
+		assertEquals(java.util.List.of(0, 1, 15, 31, 32, 80, -100, -33, -32, -4, -1), got);
+
+		// узкий диапазон через 0
+		got.clear();
+		assertTrue(col.forEachInRange(-5, 16, y -> { got.add(y); return true; }));
+		assertEquals(java.util.List.of(0, 1, 15, -4, -1), got);
+
+		// только отрицательные
+		got.clear();
+		assertTrue(col.forEachInRange(-40, -1, y -> { got.add(y); return true; }));
+		assertEquals(java.util.List.of(-33, -32, -4, -1), got);
+
+		// досрочная остановка
+		got.clear();
+		assertFalse(col.forEachInRange(-200, 200, y -> { got.add(y); return got.size() < 3; }));
+		assertEquals(java.util.List.of(0, 1, 15), got);
+
+		// удаление всех элементов возвращает true на последнем
+		for (int i = 0; i < ys.length; i++) {
+			boolean empty = col.remove(ys[i]);
+			assertEquals(i == ys.length - 1, empty, "after removing " + ys[i]);
+		}
+		assertTrue(col.isEmpty());
+	}
 }

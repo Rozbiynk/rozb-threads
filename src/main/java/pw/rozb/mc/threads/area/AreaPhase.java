@@ -84,6 +84,9 @@ public final class AreaPhase implements AutoCloseable {
 		public Object local;
 		/** {@code Level.randValue} на поток (случайные позиции в чанке); читает и пишет только сам поток. */
 		public int rand = (int) (System.nanoTime() * 0x9E3779B97F4A7C15L >>> 32);
+		/** Текущая маска тикающих секций чанка и индекс секции в {@code ServerLevel.tickChunk}; только сам поток. */
+		public long tickMask;
+		public int tickSectionIdx;
 		/**
 		 * Ожидание точек безопасности текущей области: мимо замера {@link #recordOrder}.
 		 * Обнуляется перед областью; читает и пишет только сам поток.

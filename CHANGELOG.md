@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+- **Bitmask & column-index optimizations (100% vanilla behavior preserved):**
+  - **Chunk random-tick section bitmask (`AreaTickMask`):** caches which `LevelChunkSection`s need random ticks in a
+    single `long` bitmask on `LevelChunk` (lazily computed, updated incrementally in `setBlockState`), skipping L3
+    cache misses on 16–20 empty/stone sections per chunk in `ServerLevel.tickChunk` while keeping Lithium's inner
+    section random-ticking intact. Zero allocations inside the loop (mask passed via worker primitives).
+  - **Bitmask flag checks in `GoalSelector` (`AreaGoalFlags`):** caches `Goal.Flag` bitmasks on `Goal`/`WrappedGoal`
+    and `disabledFlags` on `GoalSelector`, replacing `EnumSet` iterator loops in `goalContainsAnyFlags` and
+    `goalCanBeReplacedForAllFlags` with single-instruction bit ops while keeping vanilla `EnumSet`/`EnumMap` in sync.
+  - **Lock-free per-column section index (`SectionColumnMask`) in `EntitySectionStorage`:** replaces
+    `ConcurrentSkipListSet.subSet` scans in `forEachAccessibleNonEmptySection` for boxes up to 16×16 chunks with a
+    zero-allocation `long` bitmask of populated `sectionY` values per chunk column in exact vanilla `SectionPos.asLong`
+    order.
+  - **Measured A/B impact vs `v0.1.2` (90 network bots, 16 GiB heap, 8 threads):** `isRandomlyTicking*` samples
+    805 → 0 (10× cheaper section check), `forEachAccessibleNonEmptySection` −14.5% CPU, remaining `Long` boxing −83%,
+    `SkipList`/`EnumSet` allocations −78%, total G1 pause time −11.6% (21.1 → 18.7 s), 0 lock violations.
+
+<details>
+<summary>По-русски</summary>
+
+- **Оптимизации по мотивам Paper/Moonrise (100% ванильные правила сохранены):**
+  - **Битовая маска тикающих секций на `LevelChunk` (`AreaTickMask`):** хранит в одном `long`, каким секциям чанка нужны случайные тики (вычисляется лениво, поддерживается при `setBlockState`), убирая 16–20 промахов кэша L3 по пустым и каменным секциям в `ServerLevel.tickChunk` без конфликта с Lithium. Ноль аллокаций в цикле.
+  - **Битовая маска флагов в `GoalSelector` (`AreaGoalFlags`, идея Paper 0018):** кэширует флаги `Goal.Flag` в `long` на `Goal`/`WrappedGoal` и `disabledFlags` на `GoalSelector`, заменяя обходы `EnumSet.iterator()` в `goalContainsAnyFlags` и `goalCanBeReplacedForAllFlags` битовыми операциями при полной синхронности с ванильными коллекциями.
+  - **Прямой индекс колонок секций (`SectionColumnMask`) в `EntitySectionStorage`:** заменяет обход `ConcurrentSkipListSet.subSet` в `forEachAccessibleNonEmptySection` (для коробок до 16×16 чанков) на lock-free `long`-маску непустых `sectionY` по колонкам чанков без аллокаций и в точном ванильном порядке `SectionPos.asLong`.
+  - **Парный A/B-замер против `v0.1.2` (90 сетевых ботов, 16 ГБ, 8 потоков):** сэмплы `isRandomlyTicking*` `805 → 0` (проверка секций дешевле в 10×), `forEachAccessibleNonEmptySection` −14,5% CPU, остаточный боксинг `Long` −83%, аллокации `SkipList`/`EnumSet` −78%, сумма пауз G1 −11,6% (`21,1 → 18,7 с`), 0 нарушений замка.
+
+</details>
+
 ## 0.1.2 — 2026-12-06
 
 - **JFR-driven hot-path optimizations (100% vanilla behavior preserved):**
