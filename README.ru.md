@@ -49,8 +49,8 @@ rozb-threads — серверный мод для Fabric под Minecraft 26.3 �
 
 1. Остановите сервер и сделайте резервную копию мира.
 2. Скачайте jar под свою версию игры со страницы [Releases](https://github.com/Rozbiynk/rozb-threads/releases) и
-   положите его в `mods/` рядом с Fabric API: для 26.3 — `rozb-threads-0.1.2.jar`, для 26.2 —
-   `rozb-threads-0.1.2+26.2.jar`. Чужой jar сервер не запустит: в нём указана своя версия Minecraft.
+   положите его в `mods/` рядом с Fabric API: для 26.3 — `rozb-threads-0.1.3.jar`, для 26.2 —
+   `rozb-threads-0.1.3+26.2.jar`. Чужой jar сервер не запустит: в нём указана своя версия Minecraft.
 3. Запустите сервер. Мод создаст `config/rozb_threads/config.json` с умолчаниями (ниже) и сразу включит всё
    проверенное, в том числе этап 2. Если хотите начать осторожнее — до запуска положите туда файл с одной строкой
    `{"stages": {"entities": false}}`, остальное возьмётся по умолчанию. В лог мод напишет строку
@@ -216,8 +216,8 @@ vCPU, `6` для 8 vCPU.
 
 Нужен JDK 25 и новее. Готовые jar:
 
-- `build/libs/rozb-threads-0.1.2.jar` — Minecraft 26.3
-- `mc/26.2/build/libs/rozb-threads-0.1.2+26.2.jar` — Minecraft 26.2
+- `build/libs/rozb-threads-0.1.3.jar` — Minecraft 26.3
+- `mc/26.2/build/libs/rozb-threads-0.1.3+26.2.jar` — Minecraft 26.2
 
 Оба варианта прогоняют все юнит-тесты, включая `MixinTargetsTest`, который сверяет цели каждого миксина с байткодом
 соответствующей версии Minecraft и VMP. Зависимости только для сборки (VMP, LuckPerms API) берутся из Maven Modrinth

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 — 2026-12-06
 
 - **Bitmask & column-index optimizations (100% vanilla behavior preserved):**
   - **Chunk random-tick section bitmask (`AreaTickMask`):** caches which `LevelChunkSection`s need random ticks in a
