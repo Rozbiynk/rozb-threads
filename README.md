@@ -53,7 +53,7 @@ they are. That is exactly what the steps below check.
 
 1. Stop the server and back up the world.
 2. Download the jar for your Minecraft version from [Releases](https://github.com/Rozbiynk/rozb-threads/releases) and
-   put it into `mods/` next to Fabric API: `rozb-threads-0.1.3.jar` for 26.3 or `rozb-threads-0.1.3+26.2.jar` for 26.2.
+   put it into `mods/` next to Fabric API: `rozb-threads-0.1.4.jar` for 26.3 or `rozb-threads-0.1.4+26.2.jar` for 26.2.
    The server will refuse to start with a jar built for the other version.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
@@ -220,8 +220,8 @@ variant runs the sources and access widener through `preprocess.gradle` (`mc.gra
 
 Requires JDK 25 or newer. The jars are written to:
 
-- `build/libs/rozb-threads-0.1.3.jar` — Minecraft 26.3
-- `mc/26.2/build/libs/rozb-threads-0.1.3+26.2.jar` — Minecraft 26.2
+- `build/libs/rozb-threads-0.1.4.jar` — Minecraft 26.3
+- `mc/26.2/build/libs/rozb-threads-0.1.4+26.2.jar` — Minecraft 26.2
 
 Both variants run the full unit test suite, including `MixinTargetsTest`, which verifies every mixin target against the
 bytecode of that Minecraft version and its VMP version. Compile-only dependencies (VMP, LuckPerms API) are fetched from

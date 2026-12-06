@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.1.4 — 2026-12-06
+
+- **Spread autosave POI flushing:** moved `poiManager.flush(pos)` from the initial `startSpread()` scan into each
+  per-tick `spreadStep()` right before `saveChunkIfNeeded`, eliminating the first-tick burst of POI flushes and keeping
+  POI writes aligned with chunk writes on crash.
+- **Richer anonymized diagnostics in `debugReport` (schema v1 compatible):**
+  - **Autosave timing (`autosave` events):** records total `MinecraftServer.autoSave()` duration alongside
+    `startSpread` time, queued chunk/world counts, and `SpreadSave.late` deadline overruns.
+  - **GC pause delta per 30 s summary (`gc: {count, ms}`):** sampled via `GarbageCollectorMXBean` to separate GC pauses
+    from tick/IO stalls.
+  - **Slow-tick stack snapshots (`slowTick`):** captures a single scrubbed main-thread stack trace when a tick exceeds
+    5 s (with a 60 s cooldown and `(autoSave)` context tag, without triggering a crash batch).
+  - **Actual active stages (`static.activeStages`):** reports which stages actually enabled after mixin/VMP/conflict
+    checks (`entities`, `chunks`, `tracker`, `autosaveSpread`, `vmp`).
+  - **Less noise in `mainFallback`:** filters out fallback kinds costing `< 0.2 ms/tick` (e.g. a couple of portal
+    chunk-loader minecarts) and includes average `ms/tick` in the event message.
+
+<details>
+<summary>По-русски</summary>
+
+- **Сброс POI в растянутом автосохранении:** `poiManager.flush(pos)` перенесён из начального прохода `startSpread()` в
+  порции `spreadStep()` прямо перед `saveChunkIfNeeded` — убран залповый сброс POI в первый тик автосохранения, а при
+  аварийном падении POI не опережают блоки.
+- **Улучшенная обезличенная диагностика в `debugReport` (совместима со схемой 1):**
+  - **Замеры автосохранения (события `autosave`):** фиксируется полное время `MinecraftServer.autoSave()`, вклад
+    `startSpread`, число чанков/миров и случаи опоздания `SpreadSave.late`.
+  - **Дельта сборок мусора в сводках (`gc: {count, ms}`):** снимается через `GarbageCollectorMXBean` раз в 30 с, чтобы
+    отличать паузы GC от дисковых/модовых фризов.
+  - **Снимок стека долгого тика (`slowTick`):** при тике дольше 5 с снимает один обезличенный стек главного потока
+    (с перерывом 60 с и пометкой `(autoSave)`, без отправки пачки сбоя).
+  - **Фактически активные этапы (`static.activeStages`):** показывает, что реально включилось после проверки миксинов,
+    VMP и конфликтов (`entities`, `chunks`, `tracker`, `autosaveSpread`, `vmp`).
+  - **Меньше шума в `mainFallback`:** отбрасывает виды откатов дешевле `0,2 мс/тик` (например, пару вагонеток в
+    портальных чанк-лоадерах) и добавляет средние `мс/тик` прямо в текст события.
+
+</details>
+
 ## 0.1.3 — 2026-12-06
 
 - **Bitmask & column-index optimizations (100% vanilla behavior preserved):**
