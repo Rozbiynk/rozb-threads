@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Codebase cleanup & refactoring (−4.7k LoC, jar 746 KiB → 590 KiB):**
+  - Removed legacy `dryrun/` profiler, stage 2.1 `AreaProbe`, `ExperimentNoGlobalMobCapMixin`, and unused experimental
+    `trackerMode: "full"` (legacy configs with `"dryRun"` or `"trackerMode": "full"` remain backwards-compatible).
+  - Centralized early mixin config loading into `EarlyConfig` and JVM system properties into `ThreadsProps`.
+  - Split `TrackerPhase` (1,749 → 1,232 LoC) by extracting `TrackerStaging` and `VmpBridge`.
+  - Added explicit `SERVER_STOPPED` cleanup (`AreaEntities`, `AreaChunks`, `AreaSpawn`, `AreaGate`) so buffers and
+    caches are released cleanly on shutdown.
+- **Area scheduler (`AreaPhase`) micro-optimization:** replaced boxed `ArrayList<Long>` pending/running queues with
+  primitive arrays (`long[]` + `boolean[]` with head cursor), merged finish+pick under a single monitor acquisition, and
+  skipped redundant `notifyAll()` wake-ups of the main thread during busy phases.
+
 ## 0.1.1 — 2026-12-06
 
 ### Configuration & Compatibility

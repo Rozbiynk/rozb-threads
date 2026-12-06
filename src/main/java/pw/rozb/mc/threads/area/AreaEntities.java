@@ -294,6 +294,12 @@ public final class AreaEntities {
 	private static final AreaOrder.ByLevel ORDER = new AreaOrder.ByLevel();
 	private static boolean orderLogged;
 
+	/** Освободить буферы раскладки при остановке сервера (явный lifecycle). */
+	static void reset() {
+		releaseBuckets(false);
+		dead = false;
+	}
+
 	/** Выключен ли этап до перезапуска (фаза сломалась). */
 	public static boolean dead() {
 		return dead;
@@ -690,7 +696,7 @@ public final class AreaEntities {
 	/** Поток области попросил чанк, которого нет. */
 	public static Object load(ServerChunkCache cache, int x, int z, net.minecraft.world.level.chunk.status.ChunkStatus status) {
 		AreaPhase p = AreaRuntime.existing();
-		return p == null ? null : p.safepoint(new AreaProbe.ChunkRequest(cache, x, z, status));
+		return AreaRuntime.loadChunk(cache, x, z, status);
 	}
 
 	private static void report() {

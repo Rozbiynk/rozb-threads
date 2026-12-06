@@ -200,8 +200,11 @@ public final class AreaPhase implements AutoCloseable {
 	private boolean closed;
 	private boolean broken;
 	private Work work;
-	private final ArrayList<Long> pending = new ArrayList<>();
-	private final ArrayList<Long> running = new ArrayList<>();
+	private long[] pending = new long[64];
+	private boolean[] taken = new boolean[64];
+	private int pendingTotal, pendingLeft, pendingHead;
+	private final long[] running;
+	private int runningN;
 	/** Рабочих внутри работы области (исполняют или остановлены). */
 	private int active;
 	/** Рабочих, которые сейчас исполняют работу, то есть не остановлены на мониторе фазы. */
@@ -250,6 +253,7 @@ public final class AreaPhase implements AutoCloseable {
 				}
 			};
 		}
+		running = new long[threads];
 		workers = new Worker[threads];
 		for (int i = 0; i < threads; i++) {
 			workers[i] = new Worker(this::loop, namePrefix + i);
@@ -331,9 +335,18 @@ public final class AreaPhase implements AutoCloseable {
 			if (closed || broken) throw new IllegalStateException("фаза областей " + (closed ? "закрыта" : "сломана"));
 			if (work != null) throw new IllegalStateException("фаза областей уже идёт");
 			work = areaWork;
-			pending.clear();
-			for (long a : areas) pending.add(a);
-			running.clear();
+			int n = areas.length;
+			if (pending.length < n) {
+				int cap = Math.max(n, pending.length * 2);
+				pending = new long[cap];
+				taken = new boolean[cap];
+			}
+			System.arraycopy(areas, 0, pending, 0, n);
+			java.util.Arrays.fill(taken, 0, n, false);
+			pendingTotal = n;
+			pendingLeft = n;
+			pendingHead = 0;
+			runningN = 0;
 			requests.clear();
 			active = executing = maxParallel = 0;
 			stallNanos = 0;
@@ -375,7 +388,7 @@ public final class AreaPhase implements AutoCloseable {
 						mon.notifyAll();
 						continue;
 					}
-					if (active == 0 && (stop || pending.isEmpty())) break;
+					if (active == 0 && (stop || pendingLeft == 0)) break;
 					long left = deadline - System.nanoTime();
 					if (left <= 0) {
 						broken = true;
@@ -467,20 +480,56 @@ public final class AreaPhase implements AutoCloseable {
 
 	private void loop() {
 		Worker me = (Worker) Thread.currentThread();
+		boolean hasPrev = false;
+		long prevArea = 0, prevTook = 0, prevHits = 0, prevMisses = 0;
+		Throwable prevErr = null;
 		while (true) {
 			long area;
 			Work w;
 			synchronized (mon) {
+				if (hasPrev) {
+					cacheHits += prevHits;
+					cacheMisses += prevMisses;
+					workNanos += prevTook;
+					if (prevTook > maxAreaNanos) {
+						maxAreaNanos = prevTook;
+						maxArea = prevArea;
+					}
+					if (orderTimes != null) orderTimes.put(prevArea, Math.max(0, prevTook - me.stalled));
+					boolean releasedLock = handlers.forceRelease(me);
+					for (int j = 0; j < runningN; j++) {
+						if (running[j] == prevArea) {
+							running[j] = running[--runningN];
+							break;
+						}
+					}
+					active--;
+					executing--;
+					if (prevErr != null) fail(prevErr);
+					hasPrev = false;
+					prevErr = null;
+					// будим остальных только если фаза завершена, точка безопасности готова, есть ошибка/снятый замок
+					// или есть свободный рабочий, который мог ждать снятия нашего замка 3×3
+					boolean done = active == 0 && (stop || pendingLeft == 0);
+					boolean safepointReady = !requests.isEmpty() && executing == 0;
+					boolean wakeWorkers = !stop && pendingLeft > 0 && active < workers.length - 1;
+					if (done || safepointReady || wakeWorkers || releasedLock || failure != null) mon.notifyAll();
+				}
 				while (true) {
 					if (closed) return;
 					if (work != null && !stop) {
 						int i = pick();
 						if (i >= 0) {
-							area = pending.remove(i);
-							running.add(area);
+							area = pending[i];
+							taken[i] = true;
+							pendingLeft--;
+							if (i == pendingHead) {
+								while (pendingHead < pendingTotal && taken[pendingHead]) pendingHead++;
+							}
+							running[runningN++] = area;
 							active++;
 							executing++;
-							if (running.size() > maxParallel) maxParallel = running.size();
+							if (runningN > maxParallel) maxParallel = runningN;
 							w = work;
 							break;
 						}
@@ -518,34 +567,28 @@ public final class AreaPhase implements AutoCloseable {
 				hits = cache.takeHits();
 				misses = cache.takeMisses();
 			}
-			synchronized (mon) {
-				cacheHits += hits;
-				cacheMisses += misses;
-				workNanos += took;
-				if (took > maxAreaNanos) {
-					maxAreaNanos = took;
-					maxArea = area;
-				}
-				if (orderTimes != null) orderTimes.put(area, Math.max(0, took - me.stalled));
-				handlers.forceRelease(me);
-				running.remove((Long) area);
-				active--;
-				executing--;
-				if (err != null) fail(err);
-				mon.notifyAll();
-			}
+			hasPrev = true;
+			prevArea = area;
+			prevTook = took;
+			prevHits = hits;
+			prevMisses = misses;
+			prevErr = err;
 		}
 	}
 
 	/** Номер первой области списка, которую можно начать: идёт раздача и её замок 3×3 свободен. Под монитором. */
 	private int pick() {
-		if (pumping || !requests.isEmpty()) return -1;
-		if (serial && !running.isEmpty()) return -1;
-		for (int i = 0; i < pending.size(); i++) {
-			long a = pending.get(i);
+		if (pumping || !requests.isEmpty() || pendingLeft == 0) return -1;
+		if (serial && runningN > 0) return -1;
+		long[] p = pending, r = running;
+		boolean[] t = taken;
+		int rn = runningN;
+		for (int i = pendingHead, total = pendingTotal; i < total; i++) {
+			if (t[i]) continue;
+			long a = p[i];
 			boolean free = true;
-			for (int j = 0; j < running.size(); j++) {
-				if (AreaGrid.conflict(a, running.get(j))) {
+			for (int j = 0; j < rn; j++) {
+				if (AreaGrid.conflict(a, r[j])) {
 					free = false;
 					break;
 				}
@@ -557,7 +600,7 @@ public final class AreaPhase implements AutoCloseable {
 
 	private String stacks() {
 		StringBuilder sb = new StringBuilder();
-		sb.append("в работе областей: ").append(running.size()).append(", в очереди: ").append(pending.size())
+		sb.append("в работе областей: ").append(runningN).append(", в очереди: ").append(pendingLeft)
 			.append(", запросов точки безопасности: ").append(requests.size()).append(", общий замок: ")
 			.append(handlers.ownerName()).append('\n');
 		for (Worker w : workers) {

@@ -24,7 +24,7 @@ class StatsOnlyTest {
 		{"statsOnly": true,
 		 "stages": {"cheap": {"createStateCache": true, "axiomPermCache": true}, "tracker": true, "entities": true, "blocks": true},
 		 "areaSizeChunks": 16, "poolThreads": 3, "violationMode": "strict", "createStateCachePeriodTicks": 5,
-		 "mainThreadEntities": ["minecraft:villager"], "markedMods": ["lithium"], "trackerMode": "full",
+		 "mainThreadEntities": ["minecraft:villager"], "markedMods": ["lithium"], "trackerMode": "sequential",
 		 "trackerPool": true, "areaChunkCache": true, "fastLayouts": true, "spawnCapSkip": true,
 		 "areaOrderByTime": true, "fixes": {"vmpGhostViewers": true, "vmpFarSync": true},
 		 "autosave": {"spread": true, "spreadSeconds": 60}, "dryRun": true,

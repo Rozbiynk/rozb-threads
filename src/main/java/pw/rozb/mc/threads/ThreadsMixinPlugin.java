@@ -9,9 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import net.fabricmc.loader.api.FabricLoader;
-import pw.rozb.mc.threads.dryrun.DryRun;
-import pw.rozb.mc.threads.dryrun.DryRunGate;
-import pw.rozb.mc.threads.dryrun.DryRunPoint;
 import pw.rozb.mc.threads.tracker.TrackerGate;
 import pw.rozb.mc.threads.area.AreaGate;
 import pw.rozb.mc.threads.vmpfix.VmpFixes;
@@ -52,14 +49,6 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String TRACKER_MIXIN = "pw.rozb.mc.threads.mixin.tracker.TrackerNearbyMixin";
 	static final String TRACKER_TICK = "tick";
 	static final String TRACKER_TICK_DESC = "(Lnet/minecraft/server/level/ChunkMap$DistanceManager;)V";
-	static final String FLUSH_MIXIN = "pw.rozb.mc.threads.mixin.tracker.TrackerFlushMixin";
-	static final String SEND = "send";
-	static final String SEND_DESC = "(Lnet/minecraft/network/protocol/Packet;Lio/netty/channel/ChannelFutureListener;)V";
-	static final String IS_SAME_THREAD = "Lnet/minecraft/server/MinecraftServer;isSameThread()Z";
-	static final String PAIRING_MIXIN = "pw.rozb.mc.threads.mixin.tracker.TrackerPairingMixin";
-	static final String ADD_PAIRING = "addPairing";
-	static final String REMOVE_PAIRING = "removePairing";
-	static final String PAIRING_DESC = "(Lnet/minecraft/server/level/ServerPlayer;)V";
 	static final String GHOST_MIXIN = "pw.rozb.mc.threads.mixin.vmpfix.VmpGhostViewersMixin";
 	static final String REMOVE_ENTITY = "removeEntity";
 	static final String REMOVE_ENTITY_DESC = "(Lnet/minecraft/world/entity/Entity;)V";
@@ -93,62 +82,10 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	/** Часть имени обработчика начала проверки: Mixin переименовывает его в цели, но исходное имя оставляет в конце. */
 	static final String AXIOM_HANDLER = "rozbThreads$axiomPermHead";
 
-	static final String LEVEL_TICKS_TICK = "Lnet/minecraft/world/ticks/LevelTicks;tick(JILjava/util/function/BiConsumer;)V";
-
-	/**
-	 * Цели точек сухого прогона (п. 0.5): миксин → (точка, метод, дескриптор[, полная цель вызова внутри — как в
-	 * {@code @At}]).
-	 * {@code @WrapMethod}/{@code @WrapOperation} применяются позже {@link #postApply}, поэтому здесь видно только, есть
-	 * ли метод (и вызов внутри — его мог забрать чужой {@code @Redirect}); нет — точка «не применилась» в сводке.
-	 * Применилась ли на деле, видно по числу её вызовов за прогон.
-	 */
-	static final Map<String, List<String[]>> DRY_RUN = Map.of(
-		"pw.rozb.mc.threads.mixin.DryRunServerLevelMixin", List.of(
-			new String[]{"ENTITY", "tickNonPassenger", "(Lnet/minecraft/world/entity/Entity;)V"},
-			new String[]{"CHUNK", "tickChunk", "(Lnet/minecraft/world/level/chunk/LevelChunk;I)V"},
-			new String[]{"BLOCK_TICK", "tickBlock", "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;)V",
-				"Lnet/minecraft/world/level/block/state/BlockState;tick(Lnet/minecraft/server/level/ServerLevel;"
-					+ "Lnet/minecraft/core/BlockPos;Lnet/minecraft/util/RandomSource;)V"},
-			new String[]{"FLUID_TICK", "tickFluid", "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/material/Fluid;)V",
-				"Lnet/minecraft/world/level/material/FluidState;tick(Lnet/minecraft/server/level/ServerLevel;"
-					+ "Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)V"},
-			new String[]{"BLOCK_EVENT", "doBlockEvent", "(Lnet/minecraft/world/level/BlockEventData;)Z"},
-			new String[]{"WORLD_TICK", "tick", "(Ljava/util/function/BooleanSupplier;)V"},
-			new String[]{"BLOCK_TICKS", "tick", "(Ljava/util/function/BooleanSupplier;)V", LEVEL_TICKS_TICK},
-			new String[]{"FLUID_TICKS", "tick", "(Ljava/util/function/BooleanSupplier;)V", LEVEL_TICKS_TICK},
-			new String[]{"BLOCK_EVENTS", "runBlockEvents", "()V"}),
-		"pw.rozb.mc.threads.mixin.DryRunLevelMixin", List.<String[]>of(
-			new String[]{"BLOCK_ENTITIES", "tickBlockEntities", "()V"}),
-		"pw.rozb.mc.threads.mixin.DryRunBlockEntityMixin", List.<String[]>of(
-			new String[]{"BLOCK_ENTITY", "tick", "()V"}),
-		"pw.rozb.mc.threads.mixin.DryRunServerChunkCacheMixin", List.of(
-			new String[]{"SPAWN", "tickSpawningChunk", McTargets.TICK_SPAWNING_CHUNK_DESC},
-			new String[]{"TICK_CHUNKS", "tickChunks", McTargets.TICK_CHUNKS_DESC},
-			new String[]{"CHUNK_SOURCE", "tick", "(Ljava/util/function/BooleanSupplier;Z)V"}),
-		"pw.rozb.mc.threads.mixin.DryRunChunkMapMixin", List.<String[]>of(
-			new String[]{"TRACKER", "tick", "()V"}),
-		"pw.rozb.mc.threads.mixin.DryRunMinecraftServerMixin", List.of(
-			new String[]{"SERVER_TICK", "tickServer", "(Ljava/util/function/BooleanSupplier;)V"},
-			new String[]{"CONNECTION", "tickChildren", "(Ljava/util/function/BooleanSupplier;)V",
-				"Lnet/minecraft/server/MinecraftServer;tickConnection()V"},
-			new String[]{"SEND_CHUNKS", "tickChildren", "(Ljava/util/function/BooleanSupplier;)V",
-				"Lnet/minecraft/server/network/PlayerChunkSender;sendNextChunks(Lnet/minecraft/server/level/ServerPlayer;)V"}));
-
 	/** Есть ли в классе метод {@code name}/{@code desc}. */
 	static boolean has(ClassNode cls, String name, String desc) {
 		for (MethodNode m : cls.methods) if (m.name.equals(name) && m.desc.equals(desc)) return true;
 		return false;
-	}
-
-	private static void checkDryRun(ClassNode target, List<String[]> points) {
-		for (String[] p : points) {
-			boolean ok = p.length == 3 ? has(target, p[1], p[2]) : calls(target, p[1], p[2], p[3]);
-			if (ok) continue;
-			DryRunPoint point = DryRunPoint.valueOf(p[0]);
-			DryRun.notApplied(point);
-			LOG.warn("Сухой прогон: точка {} не применится — в {} нет {} (метод переписан другим модом?); её работа не "
-				+ "попадёт в замер", point.id(), target.name.replace('/', '.'), p.length == 3 ? p[1] + p[2] : "вызова " + p[3]);
-		}
 	}
 
 	static final String LEDGER_GOLEM_MIXIN = "pw.rozb.mc.threads.mixin.area.AreaLedgerGolemMixin";
@@ -224,11 +161,6 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 				+ "потоке (mainThreadEntities)", rw.missed().size(), String.join(", ", rw.missed()));
 			return;
 		}
-		List<String[]> dry = DRY_RUN.get(mixinClassName);
-		if (dry != null) {
-			checkDryRun(targetClass, dry);
-			return;
-		}
 		if (AXIOM_MIXIN.equals(mixinClassName)) {
 			boolean ok = callsContaining(targetClass, AXIOM_CALC, AXIOM_CALC_DESC, targetClass.name, AXIOM_HANDLER);
 			ThreadsState.axiomPerm().mark(ok ? AxiomPermStats.Mark.APPLIED : AxiomPermStats.Mark.NOT_APPLIED);
@@ -262,21 +194,6 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 				LOG.warn("Фаза трекера: миксин не применится — в NearbyEntityTracking VMP нет метода tick(DistanceManager) "
 					+ "(другая версия VMP?); этап 1 не включается");
 			}
-			return;
-		}
-		if (FLUSH_MIXIN.equals(mixinClassName)) {
-			// @WrapOperation встаёт позже: здесь — есть ли send(Packet, ChannelFutureListener) и вызов isSameThread в нём
-			boolean ok = calls(targetClass, SEND, SEND_DESC, IS_SAME_THREAD);
-			TrackerGate.flushMixinOk(ok);
-			if (!ok) LOG.warn("Фаза трекера: миксин flush не применится — в ServerCommonPacketListenerImpl.send нет вызова "
-				+ "isSameThread; режим full не пускается");
-			return;
-		}
-		if (PAIRING_MIXIN.equals(mixinClassName)) {
-			boolean ok = has(targetClass, ADD_PAIRING, PAIRING_DESC) && has(targetClass, REMOVE_PAIRING, PAIRING_DESC);
-			TrackerGate.pairingMixinOk(ok);
-			if (!ok) LOG.warn("Фаза трекера: миксин замка пар не применится — в ServerEntity нет addPairing/removePairing; "
-				+ "режим full не пускается");
 			return;
 		}
 		if (SPAWN_MIXIN.equals(mixinClassName)) {
@@ -383,8 +300,8 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	private static ThreadsConfig effective() {
 		ThreadsConfig c = effective;
 		if (c == null) {
-			c = ThreadsConflicts.apply(TrackerGate.load(configFile()), FabricLoader.getInstance()::isModLoaded).config();
-			TrackerGate.conflictsApplied(c);
+			c = ThreadsConflicts.apply(EarlyConfig.load(configFile()), FabricLoader.getInstance()::isModLoaded).config();
+			EarlyConfig.conflictsApplied(c);
 			effective = c;
 		}
 		return c;
@@ -440,32 +357,20 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	@Override
 	public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
 		// "statsOnly": true — ни одного миксина, раньше всех остальных решений
-		if (blockedByStatsOnly(effective())) return false;
-		// миксины сухого прогона стоят в самых горячих методах тика: без "dryRun": true в конфиге их нет вовсе
-		if (mixinClassName.contains(".mixin.DryRun")) {
-			boolean dry = DryRunGate.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads").resolve("config.json"));
-			// счётчик загрузок из тика (getChunk) — ещё и только со свойством JVM rozb.threads.dryrun.syncLoads=true
-			if (mixinClassName.contains(".mixin.DryRunSyncLoad")) return dry && DryRunGate.syncLoads();
-			return dry;
-		}
+		ThreadsConfig config = effective();
+		if (blockedByStatsOnly(config)) return false;
 		// исправления VMP: каждое — своим выключателем fixes.*, без VMP не ставится
 		if (mixinClassName.contains(".mixin.vmpfix.")) {
-			return VmpFixes.apply(VmpFixes.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads")
-				.resolve("config.json")), mixinClassName, FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID));
+			return VmpFixes.apply(config.fixes(), mixinClassName, FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID));
 		}
-		// проба фазы областей (этап 2.1): только со свойством JVM
 		if (mixinClassName.contains(".mixin.area.")) {
-			ThreadsConfig config = TrackerGate.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads")
-				.resolve("config.json"));
 			// при загруженном Async этап 2 не включается — с ним и все миксины пакета, кэш чанков тоже
 			boolean entities = AreaAsyncGuard.entities(config.stages().entities());
 			AreaGate.entities(entities);
-			// кэш чанков потоков на входе Level.getChunk — только с опытным ключом areaChunkCache
+			// кэш чанков потоков на входе Level.getChunk — только с ключом areaChunkCache
 			if (mixinClassName.endsWith("AreaLevelChunkMixin")) return entities && config.areaChunkCache();
 			if (notForThisVersion(mixinClassName)) return false;
-			// пути чтения потока области нужны и пробе, и этапу; всё остальное — только с этапом
-			if (mixinClassName.endsWith("AreaChunkCacheMixin") || mixinClassName.endsWith("AreaLevelMixin")) return entities || AreaGate.probe();
-			// миксины в классы Lithium — только при самом Lithium
+			// миксины в чужие моды — только если соответствующий мод загружен
 			if (mixinClassName.contains("AreaLithium")) return entities && FabricLoader.getInstance().isModLoaded("lithium");
 			if (mixinClassName.contains("AreaAlternateCurrent")) return entities && FabricLoader.getInstance().isModLoaded("alternate-current");
 			if (mixinClassName.contains("AreaCarpet")) return entities && FabricLoader.getInstance().isModLoaded("carpet");
@@ -473,19 +378,13 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 				&& lazyAiCacheNeedsWrap();
 			return entities;
 		}
-		// опыты стенда: только со своим свойством JVM, на живом их нет
-		if (mixinClassName.contains(".mixin.experiment.")) {
-			boolean on = Boolean.getBoolean("rozb.threads.experiment.noGlobalMobCap");
-			if (on) LOG.warn("ОПЫТ СТЕНДА: общий лимит мобов мира выключен (rozb.threads.experiment.noGlobalMobCap) — не для живого сервера");
-			return on;
-		}
 		// автосохранение со сроком : без autosave.spread — ни одного миксина, сохранение ванильное
 		if (mixinClassName.contains(".mixin.autosave.")) {
-			return effective().autosave().spread();
+			return config.autosave().spread();
 		}
 		// этап 1: без stages.tracker — ни одного миксина фазы трекера (откат этапа = мода в трекере нет)
 		if (mixinClassName.contains(".mixin.tracker.")) {
-			return TrackerGate.apply(effective(), mixinClassName);
+			return TrackerGate.apply(config, mixinClassName);
 		}
 		return true;
 	}

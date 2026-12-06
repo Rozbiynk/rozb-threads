@@ -1,6 +1,5 @@
 package pw.rozb.mc.threads;
 
-import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.fabricmc.api.ModInitializer;
@@ -16,18 +15,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.permissions.Permissions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import pw.rozb.mc.threads.dryrun.DryRun;
-import pw.rozb.mc.threads.dryrun.DryRunGate;
-import pw.rozb.mc.threads.dryrun.DryRunMc;
-import pw.rozb.mc.threads.dryrun.DryRunPoint;
-import pw.rozb.mc.threads.dryrun.DryRunRecorder;
-import pw.rozb.mc.threads.dryrun.DryRunReport;
-import pw.rozb.mc.threads.dryrun.DryRunSession;
 import pw.rozb.mc.threads.tracker.TrackerDump;
 import pw.rozb.mc.threads.tracker.TrackerRuntime;
 import pw.rozb.mc.threads.area.AreaEntities;
 import pw.rozb.mc.threads.area.AreaGate;
-import pw.rozb.mc.threads.area.AreaProbe;
 import pw.rozb.mc.threads.area.AreaRuntime;
 import pw.rozb.mc.threads.save.SpreadSave;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
@@ -40,6 +31,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * rozb-threads — параллельный тик мира по областям (план — документации). Этап 0: конфиг, сводка
@@ -70,7 +62,7 @@ public final class RozbThreads implements ModInitializer {
 		ThreadsConfig c = conflicts.config();
 		// режим «только статистика» — как решил загрузчик миксинов: файл могли поправить между загрузкой миксинов и
 		// инициализацией мода, а без миксинов этапы (или с миксинами без этапов) работать не должны
-		ThreadsConfig atMixins = pw.rozb.mc.threads.tracker.TrackerGate.loaded();
+		ThreadsConfig atMixins = EarlyConfig.loaded();
 		if (atMixins != null && atMixins.statsOnly() != c.statsOnly()) {
 			LOG.warn("Конфиг: statsOnly изменился после загрузки миксинов — берётся конфиг загрузки (statsOnly {})",
 				atMixins.statsOnly());
@@ -132,7 +124,6 @@ public final class RozbThreads implements ModInitializer {
 		pw.rozb.mc.threads.area.AreaInvariants.strict(c.violationMode() == ThreadsConfig.ViolationMode.STRICT);
 		String shake = AreaRuntime.shakeLine();
 		if (shake != null && c.stages().entities()) LOG.warn("Фаза областей, отладка стенда: {}", shake);
-		if (AreaGate.probe() && !c.statsOnly()) AreaProbe.register(c.areaSizeChunks(), c.effectivePoolThreads());
 		if (c.stages().entities() && AreaGate.blocked() == null) {
 			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}{}",
 				c.areaSizeChunks(), AreaRuntime.poolThreads(), c.globalMobCap() ? ", общий лимит мобов мира включён (globalMobCap)" : "");
@@ -167,16 +158,13 @@ public final class RozbThreads implements ModInitializer {
 			ServerLifecycleEvents.SERVER_STOPPED.register(s -> AreaRuntime.close());
 		}
 
-		DryRunMc.configure(c.mainThreadEntities());
 		CommandRegistrationCallback.EVENT.register((d, registry, env) -> d.register(Commands.literal("threads")
 			.requires(src -> src.permissions().hasPermission(Permissions.COMMANDS_ADMIN))
 			.executes(ctx -> {
 				ThreadsStatus s = ThreadsState.status();
-				String dry = DryRunReport.status(DryRun.last()).get(0);
-				ctx.getSource().sendSuccess(() -> Component.literal(ThreadsReport.text(s) + "\n" + dry), false);
+				ctx.getSource().sendSuccess(() -> Component.literal(ThreadsReport.text(s)), false);
 				return 1;
 			})
-			.then(dryRunCommand(version))
 			.then(trackerCommand())));
 
 		if (c.statsOnly()) {
@@ -389,35 +377,7 @@ public final class RozbThreads implements ModInitializer {
 		});
 	}
 
-	/**
-	 * {@code /threads dryrun start <тиков> [метка]}, {@code status}, {@code stop} — сухой прогон (п. 0.5): сбор начинается
-	 * со следующего тика сервера, расчёт и файлы {@code config/rozb_threads/dryrun-*} — в фоновом потоке после сбора.
-	 */
-	private static LiteralArgumentBuilder<CommandSourceStack> dryRunCommand(String version) {
-		return Commands.literal("dryrun")
-			.then(Commands.literal("start")
-				.then(Commands.argument("ticks", IntegerArgumentType.integer(1, DryRunRecorder.MAX_TICKS))
-					.executes(ctx -> dryRunStart(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "ticks"), "", version))
-					.then(Commands.argument("label", StringArgumentType.word())
-						.executes(ctx -> dryRunStart(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "ticks"),
-							StringArgumentType.getString(ctx, "label"), version)))))
-			.then(Commands.literal("status").executes(ctx -> {
-				List<String> lines = new ArrayList<>(DryRunReport.status(DryRun.last()));
-				if (!DryRunGate.enabled()) lines.add(0, "Сухой прогон выключен в конфиге (\"dryRun\": true и перезапуск).");
-				if (!DryRun.notApplied().isEmpty()) {
-					lines.add("Не применились (цели нет в классе, см. лог при старте): "
-						+ String.join(", ", DryRun.notApplied().stream().map(DryRunPoint::id).toList()));
-				}
-				String text = String.join("\n", lines);
-				ctx.getSource().sendSuccess(() -> Component.literal(text), false);
-				return 1;
-			}))
-			.then(Commands.literal("stop").executes(ctx -> {
-				String r = DryRun.stop();
-				ctx.getSource().sendSuccess(() -> Component.literal(r == null ? "Сухой прогон не идёт" : "Сухой прогон: " + r), false);
-				return r == null ? 0 : 1;
-			}));
-	}
+	private static final Pattern DUMP_LABEL = Pattern.compile("[a-zA-Z0-9_-]{1,32}");
 
 	/**
 	 * {@code /threads tracker check} — проверка инвариантов фазы трекера прямо сейчас; {@code /threads tracker dump
@@ -433,7 +393,7 @@ public final class RozbThreads implements ModInitializer {
 			}))
 			.then(Commands.literal("dump").then(Commands.argument("label", StringArgumentType.word()).executes(ctx -> {
 				String label = StringArgumentType.getString(ctx, "label");
-				if (!DryRunSession.LABEL.matcher(label).matches()) {
+				if (!DUMP_LABEL.matcher(label).matches()) {
 					ctx.getSource().sendFailure(Component.literal("Метка — латиница, цифры, «_» и «-», до 32 знаков"));
 					return 0;
 				}
@@ -448,28 +408,6 @@ public final class RozbThreads implements ModInitializer {
 					return 0;
 				}
 			})));
-	}
-
-	private static int dryRunStart(CommandSourceStack src, int ticks, String label, String version) {
-		if (!label.isEmpty() && !DryRunSession.LABEL.matcher(label).matches()) {
-			src.sendFailure(Component.literal("Метка — латиница, цифры, «_» и «-», до 32 знаков"));
-			return 0;
-		}
-		if (!DryRunGate.enabled()) {
-			src.sendFailure(Component.literal("Сухой прогон выключен: его точки замера не поставлены. "
-				+ "В config/rozb_threads/config.json добавь \"dryRun\": true и перезапусти сервер"));
-			return 0;
-		}
-		String err = DryRun.start(label, ticks, DryRunMc.meta(src.getServer(), version, label), DryRunMc.outDir());
-		if (err != null) {
-			src.sendFailure(Component.literal("Сухой прогон не запущен: " + err));
-			return 0;
-		}
-		LOG.info("Сухой прогон{}: запуск на {} тиков (предел данных {} МБ)", label.isEmpty() ? "" : " «" + label + "»",
-			ticks, DryRun.byteBudget() / (1 << 20));
-		src.sendSuccess(() -> Component.literal("Сухой прогон" + (label.isEmpty() ? "" : " «" + label + "»")
-			+ ": сбор " + ticks + " тиков начнётся со следующего тика; ход — /threads dryrun status"), true);
-		return 1;
 	}
 
 	/** Исключение в плановой задаче молча остановило бы все следующие запуски — глотаем и пишем в лог. */

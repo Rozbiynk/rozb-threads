@@ -99,11 +99,13 @@ public final class HandlersLock {
 	}
 
 	/** Работа области вышла, не отпустив замок (исключение): отнять, иначе остальные встанут навсегда. Под монитором. */
-	void forceRelease(Thread t) {
+	boolean forceRelease(Thread t) {
 		if (owner == t) {
 			owner = null;
 			depth = 0;
+			return true;
 		}
+		return false;
 	}
 
 	/** Имя владельца для отчёта сторожа. Под монитором. */

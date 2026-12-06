@@ -114,7 +114,7 @@ class ThreadsConfigTest {
 		ThreadsConfig.Result r = ThreadsConfig.parse("""
 			{"stages":{"cheap":{"createStateCache":true,"axiomPermCache":false},"tracker":true,"entities":false,"blocks":true},
 			 "areaSizeChunks":16,"poolThreads":2,"violationMode":"STRICT","createStateCachePeriodTicks":4,
-			 "mainThreadEntities":["minecraft:tnt","item"],"markedMods":["rozb_core","lithium"],"trackerMode":"full",
+			 "mainThreadEntities":["minecraft:tnt","item"],"markedMods":["rozb_core","lithium"],"trackerMode":"sequential",
 			 "fixes":{"vmpGhostViewers":true}}
 			""");
 		assertTrue(r.warnings().isEmpty(), r.warnings().toString());
@@ -130,7 +130,7 @@ class ThreadsConfigTest {
 		assertEquals(4, c.createStateCachePeriodTicks());
 		assertEquals(List.of("minecraft:tnt", "minecraft:item"), c.mainThreadEntities());
 		assertEquals(List.of("rozb_core", "lithium"), c.markedMods());
-		assertEquals(ThreadsConfig.TrackerMode.FULL, c.trackerMode());
+		assertEquals(ThreadsConfig.TrackerMode.SEQUENTIAL, c.trackerMode());
 		assertTrue(c.fixes().vmpGhostViewers());
 	}
 
@@ -280,7 +280,9 @@ class ThreadsConfigTest {
 	@Test
 	void trackerModeIsReadAndChecked() {
 		assertEquals(ThreadsConfig.TrackerMode.COMPUTE, ThreadsConfig.defaults().trackerMode());
-		assertEquals(ThreadsConfig.TrackerMode.FULL, ThreadsConfig.parse("{\"trackerMode\":\" Full \"}").config().trackerMode());
+		ThreadsConfig.Result legacyFull = ThreadsConfig.parse("{\"trackerMode\":\" Full \"}");
+		assertEquals(ThreadsConfig.TrackerMode.COMPUTE, legacyFull.config().trackerMode());
+		assertTrue(legacyFull.warnings().stream().anyMatch(w -> w.contains("full")));
 		assertEquals(ThreadsConfig.TrackerMode.SEQUENTIAL,
 			ThreadsConfig.parse("{\"trackerMode\":\"sequential\"}").config().trackerMode());
 		for (String bad : new String[] {"\"fast\"", "1", "true", "null", "[\"full\"]", "{}"}) {
@@ -295,8 +297,8 @@ class ThreadsConfigTest {
 		// значение не попадает в предупреждение
 		assertTrue(ThreadsConfig.parse("{\"trackerMode\":\"секрет-1\"}").warnings().stream().noneMatch(w -> w.contains("секрет")));
 		// круг через текст файла
-		ThreadsConfig full = ThreadsConfig.parse("{\"trackerMode\":\"full\"}").config();
-		assertEquals(full, ThreadsConfig.parse(full.toJsonString()).config());
+		ThreadsConfig seq = ThreadsConfig.parse("{\"trackerMode\":\"sequential\"}").config();
+		assertEquals(seq, ThreadsConfig.parse(seq.toJsonString()).config());
 	}
 
 	@Test

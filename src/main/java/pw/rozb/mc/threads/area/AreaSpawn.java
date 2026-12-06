@@ -149,6 +149,14 @@ public final class AreaSpawn {
 		EPOCH.incrementAndGet();
 	}
 
+	/** Очистить кэши и per-worker локальные ячейки при остановке сервера (явный lifecycle). */
+	static void reset() {
+		end();
+		LAST.clear();
+		LOCALS.clear();
+		java.util.Arrays.fill(skipRowsBuf, null);
+	}
+
 	/** После фазы: снимки больше не годятся. Главный поток. */
 	public static void end() {
 		phaseLevel = null;

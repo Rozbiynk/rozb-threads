@@ -241,7 +241,7 @@ public record ThreadsConfig(
 	 * инвариантов (для сравнения на стенде).
 	 */
 	public enum TrackerMode {
-		COMPUTE, FULL, SEQUENTIAL;
+		COMPUTE, SEQUENTIAL;
 
 		public String id() {
 			return name().toLowerCase(Locale.ROOT);
@@ -610,9 +610,13 @@ public record ThreadsConfig(
 		JsonElement e = o.get("trackerMode");
 		if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isString()) {
 			String v = e.getAsString().strip().toLowerCase(Locale.ROOT);
+			if ("full".equals(v)) {
+				w.add("режим trackerMode \"full\" удалён, взято " + TrackerMode.COMPUTE.id());
+				return TrackerMode.COMPUTE;
+			}
 			for (TrackerMode m : TrackerMode.values()) if (m.id().equals(v)) return m;
 		}
-		w.add("поле trackerMode должно быть \"compute\", \"full\" или \"sequential\", взято " + def.id());
+		w.add("поле trackerMode должно быть \"compute\" или \"sequential\", взято " + def.id());
 		return def;
 	}
 

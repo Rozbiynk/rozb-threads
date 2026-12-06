@@ -15,7 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pw.rozb.mc.threads.area.AreaChunkSource;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaProbe;
 import pw.rozb.mc.threads.area.AreaRuntime;
 import pw.rozb.mc.threads.area.AreaViolations;
 
@@ -54,7 +53,7 @@ public abstract class AreaChunkCacheMixin implements AreaChunkSource {
 		if (status != ChunkStatus.STRUCTURE_STARTS && !owned) AreaViolations.chunk(w, x, z, "чтение чанка");
 		ChunkHolder h = getVisibleChunkIfPresent(key);
 		ChunkAccess c = h == null ? null : h.getChunkIfPresent(status);
-		if (c == null && load) c = AreaProbe.load((ServerChunkCache) (Object) this, x, z, status);
+		if (c == null && load) c = AreaRuntime.loadChunk((ServerChunkCache) (Object) this, x, z, status);
 		// чужой чанк не запоминается: каждое обращение за замок должно попасть в учёт нарушений
 		if (c != null && full && owned) w.chunkMemo(this, key, c);
 		return c;

@@ -40,7 +40,7 @@ class TrackerStatusTest {
 	@Test
 	void liveTrackerNumbersGoToJsonAndReport() {
 		TrackerStats st = new TrackerStats();
-		st.configure(true, ThreadsConfig.TrackerMode.FULL, 4);
+		st.configure(true, ThreadsConfig.TrackerMode.COMPUTE, 4);
 		st.state(TrackerStats.State.ACTIVE, "");
 		st.types("it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap", "java.util.concurrent.ConcurrentHashMap$KeySetView");
 		for (int i = 0; i < 10; i++) {
@@ -51,11 +51,11 @@ class TrackerStatusTest {
 		st.tick();
 		st.small();
 		st.checked(9900, 0, 7, 3);
-		ThreadsStatus s = ThreadsStatus.initial("v", on("full"), 0, 1L).withLive(Map.of(), 0, List.of(),
+		ThreadsStatus s = ThreadsStatus.initial("v", on("compute"), 0, 1L).withLive(Map.of(), 0, List.of(),
 			CreateStateStats.Snapshot.NONE, AxiomPermStats.Snapshot.NONE, st.snapshot(), 5L);
 		JsonObject t = JsonParser.parseString(s.toJsonString()).getAsJsonObject().getAsJsonObject("tracker");
 		assertEquals("active", t.get("state").getAsString());
-		assertEquals("full", t.get("mode").getAsString());
+		assertEquals("compute", t.get("mode").getAsString());
 		assertEquals(11, t.get("ticks").getAsLong());
 		assertEquals(10, t.get("parallelTicks").getAsLong());
 		assertEquals(1, t.get("smallTicks").getAsLong());
@@ -66,7 +66,7 @@ class TrackerStatusTest {
 		assertEquals(7, t.getAsJsonObject("invariants").get("vmpLag").getAsLong());
 		assertEquals(3, t.getAsJsonObject("invariants").get("vmpGhosts").getAsLong());
 		String text = ThreadsReport.text(s);
-		assertTrue(text.contains("Фаза трекера (этап 1): работает, режим full, пул 4"), text);
+		assertTrue(text.contains("Фаза трекера (этап 1): работает, режим compute, пул 4"), text);
 		assertTrue(text.contains("пар 9900,0"), text);
 		assertTrue(text.contains("seenBy — ConcurrentHashMap$KeySetView"), text);
 		assertTrue(text.contains("нарушений 0"), text);
@@ -114,41 +114,15 @@ class TrackerStatusTest {
 	}
 
 	@Test
-	void fullIsOnlyForTheStand() {
-		var full = ThreadsConfig.TrackerMode.FULL;
-		var compute = ThreadsConfig.TrackerMode.COMPUTE;
-		assertEquals(compute, TrackerGate.resolve(full, false, true, true).mode());
-		assertTrue(TrackerGate.resolve(full, false, true, true).note().contains("allowFull"));
-		assertEquals(compute, TrackerGate.resolve(full, true, false, true).mode());
-		assertEquals(compute, TrackerGate.resolve(full, true, true, false).mode());
-		assertEquals(full, TrackerGate.resolve(full, true, true, true).mode());
-		assertTrue(TrackerGate.resolve(full, true, true, true).note().isEmpty());
-		// compute и sequential не трогаются
-		assertEquals(compute, TrackerGate.resolve(compute, false, false, false).mode());
-		assertEquals(ThreadsConfig.TrackerMode.SEQUENTIAL,
-			TrackerGate.resolve(ThreadsConfig.TrackerMode.SEQUENTIAL, false, false, false).mode());
-		// миксины full без свойства JVM не ставятся вовсе
-		String base = "pw.rozb.mc.threads.mixin.tracker.";
-		assertFalse(TrackerGate.apply(on("full"), base + "TrackerFlushMixin", false));
-		assertFalse(TrackerGate.apply(on("full"), base + "TrackerPairingMixin", false));
-		assertTrue(TrackerGate.apply(on("full"), base + "TrackerNearbyMixin", false));
-	}
-
-	@Test
 	void gateAppliesOnlyWhatIsSwitchedOn() {
 		ThreadsConfig off = pw.rozb.mc.threads.TestConfigs.allOff();
 		ThreadsConfig compute = on("compute");
-		ThreadsConfig full = on("full");
 		String base = "pw.rozb.mc.threads.mixin.tracker.";
-		for (String m : new String[] {"TrackerNearbyMixin", "TrackerEntityMixin", "TrackerNearbyAccess", "TrackerFlushMixin",
-				"TrackerPairingMixin"}) {
-			assertFalse(TrackerGate.apply(off, base + m, true), m);
-			assertTrue(TrackerGate.apply(full, base + m, true), m);
+		for (String m : new String[] {"TrackerNearbyMixin", "TrackerEntityMixin", "TrackerNearbyAccess",
+				"TrackerSendMixin", "TrackerChunkMapAccess"}) {
+			assertFalse(TrackerGate.apply(off, base + m), m);
+			assertTrue(TrackerGate.apply(compute, base + m), m);
 		}
-		assertTrue(TrackerGate.apply(compute, base + "TrackerNearbyMixin", true));
-		assertFalse(TrackerGate.apply(compute, base + "TrackerFlushMixin", true));
-		assertFalse(TrackerGate.apply(compute, base + "TrackerPairingMixin", true));
-		assertFalse(TrackerGate.apply(on("sequential"), base + "TrackerFlushMixin", true));
 	}
 
 	@Test
@@ -156,16 +130,15 @@ class TrackerStatusTest {
 		// первый запуск: ThreadsMixinPlugin.onLoad пишет файл до решений о миксинах; загрузчик миксинов (TrackerGate, VmpFixes)
 		// и мод читают одно и то же. Файл не создался — у обоих умолчания
 		java.nio.file.Path f = dir.resolve("rozb_threads").resolve("config.json");
-		assertEquals(ThreadsConfig.defaults(), TrackerGate.read(f));
+		assertEquals(ThreadsConfig.defaults(), pw.rozb.mc.threads.EarlyConfig.read(f));
 		ThreadsConfig mod = ThreadsConfig.load(f).config();
-		assertEquals(mod, TrackerGate.read(f));
+		assertEquals(mod, pw.rozb.mc.threads.EarlyConfig.read(f));
 		assertEquals(ThreadsConfig.defaults(), mod);
 		assertEquals(ThreadsConfig.DebugReport.OFF, mod.debugReport());
 		String base = "pw.rozb.mc.threads.mixin.tracker.";
-		assertTrue(TrackerGate.apply(mod, base + "TrackerNearbyMixin", false));
-		assertFalse(TrackerGate.apply(mod, base + "TrackerFlushMixin", false));
+		assertTrue(TrackerGate.apply(mod, base + "TrackerNearbyMixin"));
 		java.nio.file.Files.writeString(f, "{ сломано");
-		assertEquals(ThreadsConfig.defaults(), TrackerGate.read(f));
+		assertEquals(ThreadsConfig.defaults(), pw.rozb.mc.threads.EarlyConfig.read(f));
 	}
 
 	@Test
@@ -179,17 +152,17 @@ class TrackerStatusTest {
 		java.nio.file.Path f = dir.resolve("config.json");
 		java.nio.file.Files.writeString(f, """
 			{"statsOnly": true, "stages": {"cheap": {"createStateCache": true, "axiomPermCache": true}, "tracker": true,
-			 "entities": true, "blocks": true}, "trackerMode": "full", "trackerPool": true,
+			 "entities": true, "blocks": true}, "trackerMode": "compute", "trackerPool": true,
 			 "debugReport": {"enabled": true, "serverName": "friend"}}""");
 		ThreadsConfig mod = ThreadsConfig.load(f).config();
-		ThreadsConfig loader = TrackerGate.read(f);
+		ThreadsConfig loader = pw.rozb.mc.threads.EarlyConfig.read(f);
 		assertEquals(mod, loader);
 		assertTrue(loader.statsOnly());
 		assertTrue(loader.debugReport().enabled());
 		String base = "pw.rozb.mc.threads.mixin.tracker.";
-		for (String m : new String[] {"TrackerNearbyMixin", "TrackerEntityMixin", "TrackerNearbyAccess", "TrackerFlushMixin",
-				"TrackerPairingMixin", "TrackerSendMixin", "TrackerChunkMapAccess", "TrackerDebugSyncAccess"}) {
-			assertFalse(TrackerGate.apply(loader, base + m, true), m);
+		for (String m : new String[] {"TrackerNearbyMixin", "TrackerEntityMixin", "TrackerNearbyAccess",
+				"TrackerSendMixin", "TrackerChunkMapAccess"}) {
+			assertFalse(TrackerGate.apply(loader, base + m), m);
 		}
 	}
 }

@@ -110,7 +110,7 @@ final class TrackerCheck {
 
 	/** Прямо перед исходным путём VMP в этой фазе: там выпуск делает VMP, выпущенных покажет сравнение снимков staging. */
 	void beforeOriginal() {
-		staging.beforeOriginal(acc.rozbThreads$stagingTrackers(), TrackerPhase::stagedTracker);
+		staging.beforeOriginal(acc.rozbThreads$stagingTrackers(), VmpBridge::stagedTracker);
 	}
 
 	/**
@@ -127,7 +127,7 @@ final class TrackerCheck {
 	 */
 	void afterPhase() {
 		Reference2LongOpenHashMap<ChunkMap.TrackedEntity> t2c = acc.rozbThreads$tracker2ChunkPos();
-		staging.afterPhase(acc.rozbThreads$stagingTrackers(), TrackerPhase::stagedTracker, t2c::containsKey, this::noteGhosts);
+		staging.afterPhase(acc.rozbThreads$stagingTrackers(), VmpBridge::stagedTracker, t2c::containsKey, this::noteGhosts);
 	}
 
 	/** Трекер только что выпущен в зону: его зрители, у которых его нет в наборе VMP, — призраки VMP. */
@@ -149,7 +149,7 @@ final class TrackerCheck {
 			acc.rozbThreads$playerTrackers();
 		Reference2LongOpenHashMap<ChunkMap.TrackedEntity> t2c = acc.rozbThreads$tracker2ChunkPos();
 		Set<ChunkMap.TrackedEntity> staged = new ReferenceOpenHashSet<>();
-		for (Object o : acc.rozbThreads$stagingTrackers()) staged.add(TrackerPhase.stagedTracker(o));
+		for (Object o : acc.rozbThreads$stagingTrackers()) staged.add(VmpBridge.stagedTracker(o));
 
 		// 1. набор VMP игрока = его зона
 		for (var e : pt.reference2ReferenceEntrySet()) {

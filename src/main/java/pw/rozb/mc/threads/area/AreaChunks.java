@@ -110,9 +110,9 @@ public final class AreaChunks {
 
 	static boolean configKey(java.util.function.Predicate<pw.rozb.mc.threads.ThreadsConfig> key) {
 		try {
-			pw.rozb.mc.threads.ThreadsConfig c = pw.rozb.mc.threads.tracker.TrackerGate.loaded();
+			pw.rozb.mc.threads.ThreadsConfig c = pw.rozb.mc.threads.EarlyConfig.loaded();
 			if (c == null) {
-				c = pw.rozb.mc.threads.tracker.TrackerGate.load(
+				c = pw.rozb.mc.threads.EarlyConfig.load(
 					net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("rozb_threads/config.json"));
 			}
 			return key.test(c);
@@ -145,6 +145,20 @@ public final class AreaChunks {
 	private static long ticks, areasSum, parallelSum, spawnSum, tickSum, phaseNanos, maxPhaseNanos, safepoints, barrierSum;
 	// замер фазы только по тикам, где области были (остальные миры пустые и среднее размывают)
 	private static long workTicks, workNanosSum, maxAreaNanosSum;
+
+	/** Освободить кэши и буферы фазы чанков при остановке сервера (явный lifecycle). */
+	static void reset() {
+		SPAWN.clear();
+		LAYOUTS.clear();
+		PASSES.clear();
+		spawnChunks.clear();
+		tickChunks.clear();
+		java.util.Arrays.fill(areaStates, null);
+		java.util.Arrays.fill(areaCats, null);
+		passed = null;
+		collecting = false;
+		collector = null;
+	}
 
 	/** Начало {@code tickChunks} мира: дальше вызовы тика чанков записываются. */
 	public static void begin() {

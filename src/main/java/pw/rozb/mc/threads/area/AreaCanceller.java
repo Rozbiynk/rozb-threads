@@ -19,7 +19,7 @@ public final class AreaCanceller implements MixinCanceller {
 	private static boolean enabled() {
 		Boolean e = enabled;
 		if (e == null) {
-			e = AreaAsyncGuard.entities(TrackerGate.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads")
+			e = AreaAsyncGuard.entities(pw.rozb.mc.threads.EarlyConfig.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads")
 				.resolve("config.json")).stages().entities());
 			enabled = e;
 		}

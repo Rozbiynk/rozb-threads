@@ -5,7 +5,6 @@ import com.ishland.vmp.common.playerwatching.EntityTrackerExtension;
 import com.ishland.vmp.common.playerwatching.ServerPlayerEntityExtension;
 import com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorage;
 import com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorageEntityTracker;
-import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectListIterator;
 import it.unimi.dsi.fastutil.objects.Reference2LongMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
@@ -27,20 +26,12 @@ import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsConfig;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.mixin.tracker.TrackerChunkMapAccess;
-import pw.rozb.mc.threads.mixin.tracker.TrackerDebugSyncAccess;
 import pw.rozb.mc.threads.mixin.tracker.TrackerNearbyAccess;
 import pw.rozb.mc.threads.vmpfix.FarSyncCheck;
 import pw.rozb.mc.threads.vmpfix.VmpFixes;
 
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
-import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
-import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.Predicate;
@@ -84,9 +75,6 @@ import java.util.function.Predicate;
  * {@code needsSync} — поток, который трекер тикает; у трекеров staging всё — на месте тика, после правки зрителей.
  */
 public final class TrackerPhase {
-	private static final long STAGING_LIFETIME = 200L;
-	private static volatile MethodHandle stagedTracker, stagedTickAdded;
-
 	private final TrackerNearbyAccess acc;
 	private final ServerLevel level;
 	private final ChunkMap chunkMap;
@@ -125,7 +113,7 @@ public final class TrackerPhase {
 	private ChunkMap.DistanceManager dm;
 	private AreaMap<ChunkMap.TrackedEntity> areaMap;
 	/** Данные staging текущей фазы; после отказа заменяются новыми (зависший рабочий мог остаться со старыми). */
-	private Staging st = new Staging();
+	private TrackerStaging st;
 	/** Режим full в этом тике: рабочие шага 1 сами отмечают трекеры зоны, встреченные хоть одним игроком. */
 	private boolean markSeen;
 	/**
@@ -140,14 +128,6 @@ public final class TrackerPhase {
 	/** Пар в прошлом тике (сумма размеров наборов игроков) — для порога «мало работы». */
 	private int prevPairs = Integer.MAX_VALUE;
 	private int[] tickList = new int[256];
-	// режим full: пары по трекерам
-	private int[] pairSlot = new int[256], pairPlayer = new int[256];
-	private byte[] pairKind = new byte[256];
-	private int pairCount;
-	private int[] bucketStart = new int[257];
-	private int[] bucketSlots = new int[256];
-	private int[] sortedPlayer = new int[256];
-	private byte[] sortedKind = new byte[256];
 	/**
 	 * Таймеры параллельного тика (в {@link PhaseTimer} — {@code трекер.*}). {@code трекер.staging} вложен в два других:
 	 * выпуск из staging идёт внутри {@code трекер.шаг0}, циклы staging режима compute — внутри
@@ -208,6 +188,7 @@ public final class TrackerPhase {
 		phMap = "трекер.шаг0.карта " + dim;
 		phReplay = "трекер.проигрывание " + dim;
 		check = new TrackerCheck(acc, level, chunkMap);
+		st = new TrackerStaging(level, chunkMap, acc);
 	}
 
 	/** Один тик фазы мира: главный поток. */
@@ -343,7 +324,7 @@ public final class TrackerPhase {
 		TrackerRuntime.fail("ошибка на главном потоке в фазе (" + (at == Progress.NONE ? "шаг 0" : "проигрывание или слияние")
 			+ ")", e, Thread.currentThread().getName());
 		if (at == Progress.NONE) {
-			st = new Staging();
+			st = new TrackerStaging(level, chunkMap, acc);
 			original.run();
 			return;
 		}
@@ -357,9 +338,9 @@ public final class TrackerPhase {
 			}
 		}
 		// ошибка между шагом 0 и барьером шага 1 — секции staging не досчитаны, считает главный поток
-		Staging sg = st.positioned ? st : st.recounted();
-		st = new Staging();
-		sg.sequential(skip);
+		TrackerStaging sg = st.positioned ? st : st.recounted(dm);
+		st = new TrackerStaging(level, chunkMap, acc);
+		sg.sequential(skip, farSync);
 		sequentialLoop(dm, skip, true);
 		ghostSweep(skip);
 	}
@@ -409,307 +390,6 @@ public final class TrackerPhase {
 			+ "ServerLevel.players: {}", emType, seenBy, level.players().getClass().getName());
 	}
 
-	// ---------------------------------------------------------------- staging (порт tickStaging VMP)
-
-	static ChunkMap.TrackedEntity stagedTracker(Object rec) {
-		try {
-			if (stagedTracker == null) initHandles(rec);
-			return (ChunkMap.TrackedEntity) (Object) stagedTracker.invokeExact(rec);
-		} catch (Throwable e) {
-			throw new IllegalStateException("не прочитать запись staging VMP", e);
-		}
-	}
-
-	private static long stagedTickAdded(Object rec) {
-		try {
-			if (stagedTickAdded == null) initHandles(rec);
-			return (long) stagedTickAdded.invokeExact(rec);
-		} catch (Throwable e) {
-			throw new IllegalStateException("не прочитать запись staging VMP", e);
-		}
-	}
-
-	/** Закрытая запись VMP {@code StagedTracker}: её методы {@code tracker()} и {@code tickAdded()} — через отражение, один раз. */
-	private static synchronized void initHandles(Object rec) throws ReflectiveOperationException {
-		if (stagedTracker != null && stagedTickAdded != null) return;
-		Method mt = rec.getClass().getDeclaredMethod("tracker");
-		Method ma = rec.getClass().getDeclaredMethod("tickAdded");
-		mt.setAccessible(true);
-		ma.setAccessible(true);
-		MethodHandles.Lookup l = MethodHandles.lookup();
-		stagedTickAdded = l.unreflect(ma).asType(MethodType.methodType(long.class, Object.class));
-		stagedTracker = l.unreflect(mt).asType(MethodType.methodType(Object.class, Object.class));
-	}
-
-	/** Staging одной фазы: трекеры в порядке VMP и всё, что про них посчитано (порт {@code tickStaging}). */
-	private final class Staging {
-		// staging: трекеры в порядке VMP, смена секции, новая секция, зона тика; игроки мира; расхождения по игрокам
-		private ChunkMap.TrackedEntity[] staged = new ChunkMap.TrackedEntity[64];
-		private boolean[] stChanged = new boolean[64], stInRange = new boolean[64], stMainOnly = new boolean[64], stTicked = new boolean[64];
-		private byte[] stPooled = new byte[64];
-		private SectionPos[] stSection = new SectionPos[64];
-		private int[][] stFlips = new int[64][];
-		private int[] stFlipN = new int[64];
-		private int stagedN, prevStagedN;
-		private List<ServerPlayer> worldPlayers = List.of();
-		private ServerPlayer[] stPlayers = new ServerPlayer[16];
-		private double[] stPlayerX = new double[16], stPlayerZ = new double[16];
-		private int[] stPlayerView = new int[16];
-		private ServerGamePacketListenerImpl[] stPlayerConn = new ServerGamePacketListenerImpl[16];
-		private int stPlayerN;
-		/** Секции всех трекеров посчитаны ({@link #position}): шаг 1 дошёл до барьера или считал главный поток. */
-		private boolean positioned;
-
-		/**
-		 * Начало {@code tickStaging} (главный): счётчик тиков VMP, выпуск отработавших 200 тиков в {@code areaMap};
-		 * оставшиеся — в массив по порядку VMP. Трекеров не трогает; их секции считает {@link #position}.
-		 */
-		private void release(boolean full) {
-			long now = acc.rozbThreads$ticks().incrementAndGet();
-			ObjectLinkedOpenHashSet<?> st = acc.rozbThreads$stagingTrackers();
-			for (ObjectListIterator<?> it = st.iterator(); it.hasNext(); ) {
-				Object rec = it.next();
-				if (now - stagedTickAdded(rec) < STAGING_LIFETIME) break;
-				it.remove();
-				ChunkMap.TrackedEntity t = stagedTracker(rec);
-				acc.rozbThreads$addEntityTrackerAreaMap(t);
-				if (!checkBroken) check.released(t);
-			}
-			worldPlayers = level.players();
-			int np = worldPlayers.size();
-			if (stPlayers.length < np) {
-				int nc = Math.max(np, stPlayers.length * 2);
-				stPlayers = new ServerPlayer[nc];
-				stPlayerX = new double[nc];
-				stPlayerZ = new double[nc];
-				stPlayerView = new int[nc];
-				stPlayerConn = new ServerGamePacketListenerImpl[nc];
-			}
-			stPlayerN = 0;
-			IThreadedAnvilChunkStorage tacs = (IThreadedAnvilChunkStorage) chunkMap;
-			for (ServerPlayer p : worldPlayers) {
-				stPlayers[stPlayerN] = p;
-				Vec3 pos = p.position();
-				stPlayerX[stPlayerN] = pos.x;
-				stPlayerZ[stPlayerN] = pos.z;
-				stPlayerView[stPlayerN] = tacs.invokeGetViewDistance(p) * 16;
-				stPlayerConn[stPlayerN] = p.connection;
-				stPlayerN++;
-			}
-			int n = st.size();
-			if (staged.length < n) {
-				int c = Math.max(n, staged.length * 2);
-				staged = Arrays.copyOf(staged, c);
-				stChanged = Arrays.copyOf(stChanged, c);
-				stInRange = Arrays.copyOf(stInRange, c);
-				stMainOnly = Arrays.copyOf(stMainOnly, c);
-				stTicked = Arrays.copyOf(stTicked, c);
-				stPooled = Arrays.copyOf(stPooled, c);
-				stSection = Arrays.copyOf(stSection, c);
-				stFlips = Arrays.copyOf(stFlips, c);
-				stFlipN = Arrays.copyOf(stFlipN, c);
-			}
-			int i = 0;
-			for (Object rec : st) {
-				ChunkMap.TrackedEntity t = stagedTracker(rec);
-				staged[i] = t;
-				stMainOnly[i] = full && TrackerRuntime.mainOnly(((TrackerSlot) t).rozbThreads$entity());
-				stPooled[i] = 0;
-				stTicked[i] = false;
-				stFlipN[i] = 0;
-				i++;
-			}
-			if (i < prevStagedN) {
-				Arrays.fill(staged, i, prevStagedN, null);
-				Arrays.fill(stSection, i, prevStagedN, null);
-			}
-			stagedN = i;
-			prevStagedN = i;
-			positioned = false;
-		}
-
-		/**
-		 * Новая секция трекера staging, сменилась ли она и в зоне ли тика сущностей её чанк — то, что {@code tickStaging}
-		 * VMP считает в начале своего цикла. Только чтение: рабочий шага 1 или главный поток. Секцию трекера staging
-		 * ({@code lastSectionPos}) до проигрывания никто не меняет, позицию сущности — тоже (фаза идёт после тика
-		 * сущностей), уровни чанков — см. {@link TrackerPhase#inTickingRange(int)}.
-		 */
-		private void position(int i) {
-			ChunkMap.TrackedEntity t = staged[i];
-			SectionPos was = ((IThreadedAnvilChunkStorageEntityTracker) t).getTrackedSection();
-			SectionPos now = SectionPos.of(((TrackerSlot) t).rozbThreads$entity());
-			stSection[i] = now;
-			stChanged[i] = !Objects.equals(was, now);
-			stInRange[i] = dm.inEntityTickingRange(ChunkPos.pack(now.x(), now.z()));
-		}
-
-		/**
-		 * Тикать ли трекер staging — условие {@code tickStaging} VMP: секция сменилась или чанк в зоне тика; с
-		 * {@link #farSync} — ещё «вне зоны, есть зрители и позиция у клиентов отстала» (тогда {@code needsSync}), в том
-		 * числе при смене секции. Зовёт поток, который тикает трекер, после правки его зрителей ({@code updatePlayers}),
-		 * как миксин VMP: зрители и отправленная позиция берутся те, что будут у {@code tryTick}.
-		 */
-		private boolean tickDue(int i) {
-			if (stInRange[i]) return true;
-			boolean far = farSync && FarSyncCheck.markIfDue(staged[i]);
-			return far || stChanged[i];
-		}
-
-		/** Секции всех трекеров staging — на главном потоке (исходный путь без пула). */
-		private void positionAll() {
-			for (int i = 0; i < stagedN; i++) position(i);
-			positioned = true;
-		}
-
-		/**
-		 * Копия для исходного пути после отказа: те же трекеры, секции пересчитаны главным потоком в свои массивы. В
-		 * массивы этого staging ещё может писать не дошедший до барьера рабочий шага 1 — после того как исходный путь
-		 * сменит трекеру секцию, он записал бы «секция не менялась» посреди цикла.
-		 */
-		private Staging recounted() {
-			Staging r = new Staging();
-			int c = Math.max(stagedN, 1);
-			r.staged = Arrays.copyOf(staged, c);
-			r.stChanged = new boolean[c];
-			r.stInRange = new boolean[c];
-			r.stMainOnly = new boolean[c];
-			r.stSection = new SectionPos[c];
-			r.stFlips = new int[c][];
-			r.stFlipN = new int[c];
-			r.stagedN = stagedN;
-			r.worldPlayers = worldPlayers;
-			r.positionAll();
-			return r;
-		}
-
-		private void forgetPlayers() {
-			int n = Math.min(stPlayerN, stPlayers.length);
-			Arrays.fill(stPlayers, 0, n, null);
-			Arrays.fill(stPlayerConn, 0, n, null);
-			stPlayerN = 0;
-			worldPlayers = List.of();
-		}
-
-		/** Шаг 1, compute (рабочий, только чтение): у каких игроков мира видимость трекера staging разошлась с {@code seenBy}. */
-		private void compute(int i) {
-			ChunkMap.TrackedEntity t = staged[i];
-			TrackerSlot ts = (TrackerSlot) t;
-			Entity e = ts.rozbThreads$entity();
-			if (lazyMainOnly) stMainOnly[i] = TrackerRuntime.mainOnly(e);
-			Set<?> seenBy = ts.rozbThreads$seenBy();
-			boolean emptySeen = seenBy.isEmpty();
-			int range = ((IThreadedAnvilChunkStorageEntityTracker) t).invokeGetMaxTrackDistance();
-			Vec3 ep = e.position();
-			double ex = ep.x, ez = ep.z;
-			int[] out = stFlips[i];
-			int n = 0;
-			ServerPlayer[] ps = stPlayers;
-			double[] pxArr = stPlayerX, pzArr = stPlayerZ;
-			int[] pvArr = stPlayerView;
-			ServerGamePacketListenerImpl[] pcArr = stPlayerConn;
-			for (int p = 0, np = stPlayerN; p < np; p++) {
-				ServerPlayer player = ps[p];
-				if (player == e) continue;
-				double dx = pxArr[p] - ex, dz = pzArr[p] - ez;
-				double d = Math.min(range, pvArr[p]);
-				boolean inDist = dx * dx + dz * dz <= d * d;
-				if (!inDist) {
-					if (emptySeen || !seenBy.contains(pcArr[p])) continue;
-				} else {
-					boolean vis = e.broadcastToPlayer(player);
-					boolean have = !emptySeen && seenBy.contains(pcArr[p]);
-					if (vis == have) continue;
-				}
-				if (out == null || n == out.length) out = out == null ? new int[4] : Arrays.copyOf(out, n * 2);
-				out[n++] = p;
-			}
-			stFlips[i] = out;
-			stFlipN[i] = n;
-		}
-
-		/** Расхождения трекера staging — {@code updatePlayer} по порядку игроков мира (остальные вызовы VMP пустые). */
-		private void applyStagedFlips(int i) {
-			ChunkMap.TrackedEntity t = staged[i];
-			int[] f = stFlips[i];
-			for (int k = 0, n = stFlipN[i]; k < n; k++) t.updatePlayer(stPlayers[f[k]]);
-			stFlipN[i] = 0;
-		}
-
-		/** Режим compute (главный): циклы {@code tickStaging} в порядке VMP по расхождениям из шага 1. */
-		private int replay() {
-			int ticked = 0;
-			for (int i = 0; i < stagedN; i++) {
-				ChunkMap.TrackedEntity t = staged[i];
-				if (stChanged[i]) {
-					applyStagedFlips(i);
-					((IThreadedAnvilChunkStorageEntityTracker) t).setTrackedSection(stSection[i]);
-				}
-				if (tickDue(i)) {
-					((EntityTrackerExtension) t).tryTick();
-					ticked++;
-				}
-			}
-			for (int i = 0; i < stagedN; i++) applyStagedFlips(i);
-			return ticked;
-		}
-
-		/** Режим compute с тиком в пуле: трекеры staging, оттикавшие в пуле, отправляют буфер в том же порядке VMP. */
-		private int replayPooled(boolean anyQuarantined) {
-			int ticked = 0;
-			int base = slotCount;
-			for (int i = 0; i < stagedN; i++) {
-				ChunkMap.TrackedEntity t = staged[i];
-				if (anyQuarantined && TrackerRuntime.quarantined(t)) continue;
-				if (stPooled[i] != 0) {
-					int s = base + i;
-					if (!sendBuf.empty(s)) sendBuf.flush(s, t, TrackerPhase::sendBuffered);
-					if (stTicked[i]) ticked++;
-					continue;
-				}
-				if (stChanged[i]) {
-					applyStagedFlips(i);
-					((IThreadedAnvilChunkStorageEntityTracker) t).setTrackedSection(stSection[i]);
-				}
-				if (tickDue(i)) {
-					((EntityTrackerExtension) t).tryTick();
-					ticked++;
-				}
-			}
-			for (int i = 0; i < stagedN; i++) {
-				if (anyQuarantined && TrackerRuntime.quarantined(staged[i])) continue;
-				applyStagedFlips(i);
-			}
-			return ticked;
-		}
-
-		/** Один трекер staging целиком, как в VMP (полный {@code updatePlayers}): режим full и исходный путь. */
-		private void task(int i) {
-			ChunkMap.TrackedEntity t = staged[i];
-			if (stChanged[i]) {
-				t.updatePlayers(worldPlayers);
-				((IThreadedAnvilChunkStorageEntityTracker) t).setTrackedSection(stSection[i]);
-			}
-			if (tickDue(i)) ((EntityTrackerExtension) t).tryTick();
-			t.updatePlayers(worldPlayers);
-		}
-
-		/** Исходный путь staging после {@link #release}: оба цикла VMP с полным {@code updatePlayers}; {@code skip} — карантин. */
-		private void sequential(Predicate<ChunkMap.TrackedEntity> skip) {
-			for (int i = 0; i < stagedN; i++) {
-				ChunkMap.TrackedEntity t = staged[i];
-				if (skip != null && skip.test(t)) continue;
-				if (stChanged[i]) {
-					t.updatePlayers(worldPlayers);
-					((IThreadedAnvilChunkStorageEntityTracker) t).setTrackedSection(stSection[i]);
-				}
-				if (tickDue(i)) ((EntityTrackerExtension) t).tryTick();
-			}
-			for (int i = 0; i < stagedN; i++) {
-				if (skip == null || !skip.test(staged[i])) staged[i].updatePlayers(worldPlayers);
-			}
-		}
-	}
-
 	// ---------------------------------------------------------------- шаг 0
 
 	/**
@@ -732,11 +412,11 @@ public final class TrackerPhase {
 	 * идёт по спискам игроков, тик в пуле — с буфером); карта VMP и {@code AreaMap} обновляются в порядке итератора карты,
 	 * как у VMP.
 	 */
-	private boolean step0(ChunkMap.DistanceManager dm, boolean full, boolean poolTick, TrackerPool pool, long timeout) {
+	private boolean step0(ChunkMap.DistanceManager dm, TrackerPool pool, long timeout) {
 		this.dm = dm;
 		acc.rozbThreads$ticketManager(dm);
 		long s0 = System.nanoTime();
-		st.release(full);
+		st.release(check, checkBroken);
 		stagingNanos += System.nanoTime() - s0;
 		areaMap = acc.rozbThreads$areaMap();
 		epoch = TrackerRuntime.nextEpoch();
@@ -748,8 +428,6 @@ public final class TrackerPhase {
 			// меняет, каждый номер пишет один поток; карту VMP и AreaMap после барьера меняет главный, только у сменивших чанк
 			step0Pooled = true;
 			final int ep = epoch;
-			// «только главный» шаг 0 считает лишь для full; при тике в пуле — шаг 1 у встреченных трекеров (slotOf)
-			final boolean keepMain = full;
 			long c0 = System.nanoTime();
 			final boolean raw = RawTable.usable(t2c);
 			final Object[] keys;
@@ -796,7 +474,7 @@ public final class TrackerPhase {
 					t = slots[i];
 					was = oldPos[i];
 				}
-				long now = step0One(t, i, ep, keepMain);
+				long now = step0One(t, i, ep);
 				newPos[i] = now;
 				if (now != was) moved.mark(i);
 			}, timeout);
@@ -856,7 +534,7 @@ public final class TrackerPhase {
 				trackerMoved[n] = ((EntityTrackerExtension) t).isPositionUpdated();
 				effRange[n] = 0;
 				tickRange[n] = 0;
-				mainOnly[n] = full && TrackerRuntime.mainOnly(entity);
+				mainOnly[n] = false;
 				pooled[n] = 0;
 				n++;
 			}
@@ -880,14 +558,14 @@ public final class TrackerPhase {
 	 * Обход шага 0 для одного трекера (поток пула): номер в фазе, «сдвинулся» VMP, сброс признаков; возвращает чанк по
 	 * текущей позиции сущности. Общего не меняет, кроме номера фазы в самом трекере (его пишет только этот поток).
 	 */
-	private long step0One(ChunkMap.TrackedEntity t, int i, int ep, boolean keepMain) {
+	private long step0One(ChunkMap.TrackedEntity t, int i, int ep) {
 		Entity entity = ((TrackerSlot) t).rozbThreads$entity();
 		long pos = TrackerNearbyAccess.rozbThreads$getEntityChunkPos(entity).pack();
 		((TrackerSlot) t).rozbThreads$slot(ep, i);
 		trackerMoved[i] = ((EntityTrackerExtension) t).isPositionUpdated();
 		effRange[i] = 0;
 		tickRange[i] = 0;
-		mainOnly[i] = keepMain && TrackerRuntime.mainOnly(entity);
+		mainOnly[i] = false;
 		pooled[i] = 0;
 		return pos;
 	}
@@ -920,8 +598,6 @@ public final class TrackerPhase {
 		seen = Arrays.copyOf(seen, c);
 		order = Arrays.copyOf(order, c);
 		tickList = Arrays.copyOf(tickList, c);
-		bucketStart = Arrays.copyOf(bucketStart, c + 1);
-		bucketSlots = Arrays.copyOf(bucketSlots, c);
 	}
 
 	private void ensurePlayers(int n) {
@@ -1038,30 +714,27 @@ public final class TrackerPhase {
 		TrackerPool pool = TrackerRuntime.pool();
 		// рабочие просыпаются, пока главный выпускает staging и готовит шаг 0 (только при ожидании между шагами)
 		pool.prewake();
-		boolean full = TrackerRuntime.mode() == ThreadsConfig.TrackerMode.FULL
-			&& ((TrackerDebugSyncAccess) level.debugSynchronizers()).rozbThreads$sleeping();
 		// тик трекеров в пуле: только compute и только если сущности polymer узнаются (они остаются главному потоку)
-		boolean poolTick = TrackerRuntime.poolTick() && !full && TrackerRuntime.mode() == ThreadsConfig.TrackerMode.COMPUTE
+		boolean poolTick = TrackerRuntime.poolTick() && TrackerRuntime.mode() == ThreadsConfig.TrackerMode.COMPUTE
 			&& TrackerRuntime.polymerOk();
 		long timeout = TrackerRuntime.TIMEOUT_MS * 1_000_000L;
 		long z0 = System.nanoTime(), par0 = parNanos;
-		boolean step0ok = step0(dm, full, poolTick, pool, timeout);
+		boolean step0ok = step0(dm, pool, timeout);
 		step0Nanos += System.nanoTime() - z0 - (parNanos - par0);
 		if (!step0ok) {
 			// позиции и карта VMP уже обновлены: доделать тик исходным путём VMP (staging, цикл по игрокам)
 			abort = true;
 			abandoned = true;
-			Staging sg0 = st.positioned ? st : st.recounted();
-			st = new Staging();
-			sg0.sequential(null);
+			TrackerStaging sg0 = st.positioned ? st : st.recounted(dm);
+			st = new TrackerStaging(level, chunkMap, acc);
+			sg0.sequential(null, farSync);
 			sequentialLoop(dm, null, false);
 			return;
 		}
-		markSeen = full || poolTick;
+		markSeen = poolTick;
 		lazyMainOnly = poolTick;
 		TrackerRuntime.debug().phase(TrackerRuntime.stats().parallelTicks());
-		// трекеры staging: секции — в обоих режимах, расхождения видимости — только в compute (в full их считает шаг 2)
-		final Staging sg = st;
+		final TrackerStaging sg = st;
 		final int np = playerCount;
 		// игроки — тяжёлые первыми (вес — набор VMP игрока с прошлого тика): хвост шага короче; computePlayer пишет только
 		// список своего игрока, отметки трекеров — одинаковые значения, так что порядок задач на итог не влияет
@@ -1073,8 +746,8 @@ public final class TrackerPhase {
 				if (i < np) {
 					computePlayer(ord[i]);
 				} else {
-					sg.position(i - np);
-					if (!full) sg.compute(i - np);
+					sg.position(i - np, dm);
+					sg.compute(i - np, lazyMainOnly);
 				}
 			}, timeout);
 		if (r.outcome() != TrackerPool.Outcome.DONE) {
@@ -1088,21 +761,17 @@ public final class TrackerPhase {
 				TrackerRuntime.fail("ошибка в шаге 1 (по игрокам)", r.error(), r.errorThread());
 			}
 			// шаг 1 ничего общего не менял: доделать тик исходным путём VMP с этого места (staging, цикл по игрокам)
-			sg.recounted().sequential(null);
-			st = new Staging();
+			sg.recounted(dm).sequential(null, farSync);
+			st = new TrackerStaging(level, chunkMap, acc);
 			sequentialLoop(dm, null, false);
 			return;
 		}
 		sg.positioned = true;
-		if (full) {
-			fullTick(pool, timeout);
-		} else {
-			if (poolTick) poolTickStep(pool, timeout);
-			long y0 = System.nanoTime();
-			computeReplay(poolTick);
-			replayNanos += System.nanoTime() - y0;
-			replayed = true;
-		}
+		if (poolTick) poolTickStep(pool, timeout);
+		long y0 = System.nanoTime();
+		computeReplay(poolTick);
+		replayNanos += System.nanoTime() - y0;
+		replayed = true;
 	}
 
 	private TrackerPool.StepResult runStep(TrackerPool pool, PoolSteps.Kind kind, String name, int items, int chunk,
@@ -1127,7 +796,7 @@ public final class TrackerPhase {
 			return;
 		}
 		long s0 = System.nanoTime();
-		int ticked = st.replay();
+		int ticked = st.replay(farSync);
 		stagingNanos += System.nanoTime() - s0;
 		replay.plain(acts, playerCount, seen, epoch, order, replayOps);
 		TrackerRuntime.stats().parallel(playerCount, replay.pairs, ticked + replay.ticked, replay.flips, replay.removes,
@@ -1267,7 +936,7 @@ public final class TrackerPhase {
 		for (int s = 0; s < slotCount; s++) {
 			if (seen[s] == epoch && !mainOnly[s]) tickList[n++] = s;
 		}
-		Staging sg = st;
+		TrackerStaging sg = st;
 		if (stagedTickList.length < sg.stagedN) stagedTickList = new int[Math.max(sg.stagedN, stagedTickList.length * 2)];
 		int stN = 0;
 		for (int i = 0; i < sg.stagedN; i++) {
@@ -1383,7 +1052,7 @@ public final class TrackerPhase {
 		}
 	}
 
-	private void poolTickStaged(Staging sg, int si) {
+	private void poolTickStaged(TrackerStaging sg, int si) {
 		Thread th = Thread.currentThread();
 		TrackerPool.Worker w = th instanceof TrackerPool.Worker x ? x : null;
 		int s = slotCount + si;
@@ -1397,7 +1066,7 @@ public final class TrackerPhase {
 			mainSendOwner = owner;
 		}
 		try {
-			if (sg.tickDue(si)) {
+			if (sg.tickDue(si, farSync)) {
 				((EntityTrackerExtension) owner).tryTick();
 				sg.stTicked[si] = true;
 			} else {
@@ -1473,7 +1142,7 @@ public final class TrackerPhase {
 	private void replayPooled() {
 		boolean anyQ = TrackerRuntime.anyQuarantined();
 		long s0 = System.nanoTime();
-		int ticked = st.replayPooled(anyQ);
+		int ticked = st.replayPooled(anyQ, farSync, slotCount, sendBuf, TrackerPhase::sendBuffered);
 		stagingNanos += System.nanoTime() - s0;
 		replay.pooled(acts, playerCount, met, epoch, order, pooled, tickRange, anyQ, replayOps);
 		// буферы, до которых проигрывание не дошло (карантин), следующему тику остаться не должны: номера раздаются заново
@@ -1486,192 +1155,6 @@ public final class TrackerPhase {
 			st.stagedN);
 	}
 
-	// ---------------------------------------------------------------- режим full
-
-	private void fullTick(TrackerPool pool, long timeout) {
-		int n = 0, pairs = 0, tickN = 0, flips = 0, removes = 0;
-		int[] mainTick = new int[0];
-		int mainTickN = 0;
-		pairCount = 0;
-		List<Object> stale = null;
-		// слияние (главный): наборы игроков и позиции VMP игроков, пары по трекерам — только по действиям, которые что-то
-		// меняют (их немного); трекеры к тику — по отметкам шага 1, без обхода всех пар
-		for (int p = 0; p < playerCount; p++) {
-			ServerPlayer player = players[p];
-			ReferenceLinkedOpenHashSet<ChunkMap.TrackedEntity> set = sets[p];
-			PlayerActions a = acts[p];
-			((ServerPlayerEntityExtension) player).vmpTracking$updatePosition();
-			if (p == playerCount / 2) TrackerRuntime.debug().mainFault("слияние");
-			pairs += a.size() - a.removes();
-			for (int c = 0, cn = a.changeCount(); c < cn; c++) {
-				int act = a.act(a.changeAt(c));
-				if (PlayerActions.isRemove(act)) {
-					ChunkMap.TrackedEntity t = (ChunkMap.TrackedEntity) a.removed(act);
-					set.remove(t);
-					removes++;
-					int s = ((TrackerSlot) t).rozbThreads$slot(epoch);
-					if (s < 0) {
-						// трекер уже снят из VMP (removeEntityTracker) — в шаги не попадает, пару снимет главный
-						if (stale == null) stale = new ArrayList<>();
-						stale.add(t);
-						stale.add(player);
-					} else {
-						addPair(s, p, (byte) 0);
-					}
-					continue;
-				}
-				int s = PlayerActions.slot(act);
-				if (PlayerActions.isFlip(act)) {
-					addPair(s, p, (byte) 1);
-					flips++;
-				}
-				if (PlayerActions.isNew(act)) set.add(slots[s]);
-			}
-		}
-		for (int s = 0; s < slotCount; s++) {
-			if (seen[s] != epoch) continue;
-			order[n++] = s;
-			// решение и needsSync — на главном до шага 2; тикает рабочий после барьера раздачи
-			if (!tickDue(s)) continue;
-			if (mainOnly[s]) {
-				if (mainTickN == mainTick.length) mainTick = Arrays.copyOf(mainTick, Math.max(8, mainTickN * 2));
-				mainTick[mainTickN++] = s;
-			} else {
-				tickList[tickN++] = s;
-			}
-		}
-		int buckets = bucketPairs();
-		// трекеры staging, которые идут в пул (остальные — на главном после шага 2)
-		Staging sg = st;
-		int[] stWork = new int[sg.stagedN];
-		int stN = 0;
-		for (int i = 0; i < sg.stagedN; i++) if (!sg.stMainOnly[i]) stWork[stN++] = i;
-		final int stagedWork = stN;
-		boolean broken = false;
-
-		// шаг 2: staging целиком и tryTick трекеров зоны
-		int items2 = stagedWork + tickN;
-		int chunk2 = Math.max(1, items2 / (pool.size() * 8 + 8));
-		SlotOf of2 = i -> i < stagedWork ? sg.staged[stWork[i]] : slots[tickList[i - stagedWork]];
-		TrackerPool.Task task2 = i -> {
-			if (i < stagedWork) sg.task(stWork[i]);
-			else ((EntityTrackerExtension) slots[tickList[i - stagedWork]]).tryTick();
-		};
-		TrackerPool.StepResult r2 = runStep(pool, PoolSteps.Kind.TICK, "s2 тик трекеров", items2, chunk2, task2, timeout);
-		if (r2.outcome() != TrackerPool.Outcome.DONE) {
-			broken = true;
-			recover("шаг 2 (staging и тик трекеров)", pool, r2, of2, task2);
-		}
-		for (int i = 0; i < sg.stagedN; i++) if (sg.stMainOnly[i]) sg.task(i);
-		for (int k = 0; k < mainTickN; k++) ((EntityTrackerExtension) slots[mainTick[k]]).tryTick();
-
-		// шаг 3: пары по трекерам
-		if (!broken) {
-			int chunk3 = Math.max(1, buckets / (pool.size() * 8 + 8));
-			TrackerPool.Task task3 = i -> applyBucket(bucketSlots[i]);
-			TrackerPool.StepResult r3 = runStep(pool, PoolSteps.Kind.PAIRS, "s3 пары", buckets, chunk3, task3, timeout);
-			if (r3.outcome() != TrackerPool.Outcome.DONE) {
-				broken = true;
-				recover("шаг 3 (пары по трекерам)", pool, r3, i -> slots[bucketSlots[i]], task3);
-			}
-		} else {
-			for (int i = 0; i < buckets; i++) {
-				if (!TrackerRuntime.quarantined(slots[bucketSlots[i]])) applyBucket(bucketSlots[i]);
-			}
-		}
-		// пары трекеров «только на главном»
-		for (int s = 0; s < slotCount; s++) {
-			if (mainOnly[s] && bucketStart[s + 1] > bucketStart[s]) applyBucket(s);
-		}
-		if (stale != null) {
-			for (int i = 0; i < stale.size(); i += 2) {
-				((ChunkMap.TrackedEntity) stale.get(i)).removePlayer((ServerPlayer) stale.get(i + 1));
-			}
-		}
-		// шаг 4: позиции VMP трекеров
-		for (int k = 0; k < n; k++) {
-			ChunkMap.TrackedEntity t = slots[order[k]];
-			if (!broken || !TrackerRuntime.quarantined(t)) ((EntityTrackerExtension) t).updatePosition();
-		}
-		if (broken) {
-			abandoned = true;
-			st = new Staging();
-		}
-		TrackerRuntime.stats().parallel(playerCount, pairs, tickN + mainTickN, flips, removes, sg.stagedN);
-	}
-
-	private void addPair(int s, int p, byte kind) {
-		if (pairCount == pairSlot.length) {
-			int c = pairCount * 2;
-			pairSlot = Arrays.copyOf(pairSlot, c);
-			pairPlayer = Arrays.copyOf(pairPlayer, c);
-			pairKind = Arrays.copyOf(pairKind, c);
-			sortedPlayer = Arrays.copyOf(sortedPlayer, c);
-			sortedKind = Arrays.copyOf(sortedKind, c);
-		}
-		pairSlot[pairCount] = s;
-		pairPlayer[pairCount] = p;
-		pairKind[pairCount] = kind;
-		pairCount++;
-	}
-
-	/** Пары — по трекерам (сортировка подсчётом, порядок игроков внутри трекера сохраняется); список трекеров для шага 3. */
-	private int bucketPairs() {
-		Arrays.fill(bucketStart, 0, slotCount + 1, 0);
-		for (int i = 0; i < pairCount; i++) bucketStart[pairSlot[i] + 1]++;
-		for (int s = 0; s < slotCount; s++) bucketStart[s + 1] += bucketStart[s];
-		int[] fill = Arrays.copyOf(bucketStart, slotCount);
-		for (int i = 0; i < pairCount; i++) {
-			int pos = fill[pairSlot[i]]++;
-			sortedPlayer[pos] = pairPlayer[i];
-			sortedKind[pos] = pairKind[i];
-		}
-		int b = 0;
-		for (int s = 0; s < slotCount; s++) {
-			if (bucketStart[s + 1] > bucketStart[s] && !mainOnly[s]) bucketSlots[b++] = s;
-		}
-		return b;
-	}
-
-	private void applyBucket(int s) {
-		ChunkMap.TrackedEntity t = slots[s];
-		for (int j = bucketStart[s], end = bucketStart[s + 1]; j < end; j++) {
-			ServerPlayer player = players[sortedPlayer[j]];
-			if (sortedKind[j] == 0) t.removePlayer(player);
-			else t.updatePlayer(player);
-		}
-	}
-
-	@FunctionalInterface
-	private interface SlotOf {
-		ChunkMap.TrackedEntity tracker(int index);
-	}
-
-	/**
-	 * Шаг 2 или 3 не дошёл до барьера (ошибка или таймаут): то, что рабочий взял и не отпустил, — в карантин (данные
-	 * трекера заняты), невыполненное — на главном потоке; упавшая задача повторяется один раз, вторая ошибка — в лог,
-	 * задача пропускается.
-	 */
-	private void recover(String what, TrackerPool pool, TrackerPool.StepResult r, SlotOf trackerOf, TrackerPool.Task task) {
-		if (r.outcome() == TrackerPool.Outcome.TIMEOUT) {
-			RozbThreads.LOG.error("Фаза трекера: рабочий поток не дошёл до барьера ({}) за {} мс, стеки пула:\n{}", what,
-				TrackerRuntime.TIMEOUT_MS, pool.stacks());
-			for (int i : r.inFlight()) TrackerRuntime.quarantine(trackerOf.tracker(i), r.settled(), i);
-			TrackerRuntime.fail("таймаут барьера: " + what + ", в карантине трекеров " + r.inFlight().length, null, null);
-		} else {
-			TrackerRuntime.fail("ошибка: " + what, r.error(), r.errorThread());
-		}
-		for (int i : r.leftover()) {
-			if (TrackerRuntime.quarantined(trackerOf.tracker(i))) continue;
-			try {
-				task.run(i);
-			} catch (Throwable e) {
-				RozbThreads.LOG.error("Фаза трекера: повтор задачи на главном потоке тоже упал ({}), трекер пропущен в этом "
-					+ "тике", what, e);
-			}
-		}
-	}
-
 	// ---------------------------------------------------------------- исходный путь (порт VMP) для отказа и карантина
 
 	/**
@@ -1681,9 +1164,9 @@ public final class TrackerPhase {
 	private void sequentialTick(ChunkMap.DistanceManager dm, Predicate<ChunkMap.TrackedEntity> skip) {
 		this.dm = dm;
 		acc.rozbThreads$ticketManager(dm);
-		st.release(false);
-		st.positionAll();
-		st.sequential(skip);
+		st.release(check, checkBroken);
+		st.positionAll(dm);
+		st.sequential(skip, farSync);
 		AreaMap<ChunkMap.TrackedEntity> area = acc.rozbThreads$areaMap();
 		for (var it = acc.rozbThreads$tracker2ChunkPos().reference2LongEntrySet().iterator(); it.hasNext(); ) {
 			Reference2LongMap.Entry<ChunkMap.TrackedEntity> e = it.next();

@@ -87,18 +87,15 @@ public final class TrackerRuntime {
 	public static void configure(ThreadsConfig c) {
 		// выключатель и режим — те, по которым ставились миксины (файл могли поправить между загрузкой миксинов и
 		// инициализацией мода): иначе режим full пошёл бы без своих миксинов flush и замка
-		ThreadsConfig g = TrackerGate.loaded();
+		ThreadsConfig g = pw.rozb.mc.threads.EarlyConfig.loaded();
 		boolean on = c.stages().tracker() && (g == null || g.stages().tracker());
 		ThreadsConfig.TrackerMode m = g != null && g.stages().tracker() ? g.trackerMode() : c.trackerMode();
 		if (g != null && (g.stages().tracker() != c.stages().tracker() || g.trackerMode() != c.trackerMode())) {
 			RozbThreads.LOG.warn("Фаза трекера: конфиг изменился после загрузки миксинов — берутся значения загрузки "
 				+ "(этап {}, режим {})", on ? "включён" : "выключен", m.id());
 		}
-		// full — режим стенда: без свойства JVM он сразу превращается в compute (миксины full тогда и не ставились)
-		TrackerGate.Mode r = TrackerGate.resolve(m, TrackerGate.allowFullProperty(), true, true);
-		if (on && !r.note().isEmpty()) RozbThreads.LOG.warn("Фаза трекера: {}", r.note());
-		modeNote = r.note();
-		mode = r.mode();
+		modeNote = "";
+		mode = m;
 		poolSize = c.effectivePoolThreads();
 		strict = c.violationMode() == ThreadsConfig.ViolationMode.STRICT;
 		// "trackerPool": true включает обе части сразу (по отдельности они главный поток не разгружают: каждая
@@ -211,25 +208,6 @@ public final class TrackerRuntime {
 		// структуры трекера посреди фазы менять некому: сущности тикает главный поток или области этапа 2, а те начало и
 		// конец отслеживания отдают главному потоку на барьер — монитор ChunkMap фазе не нужен
 		initPolymer(fl);
-		if (mode == ThreadsConfig.TrackerMode.FULL) {
-			// цели миксинов full грузятся лениво (первое соединение, первая сущность): загрузить сейчас, тогда загрузчик
-			// миксинов уже отметил, на месте ли их точки (ThreadsMixinPlugin.postApply)
-			for (String c : new String[] {"net.minecraft.server.network.ServerCommonPacketListenerImpl",
-					"net.minecraft.server.level.ServerEntity"}) {
-				try {
-					Class.forName(c);
-				} catch (ClassNotFoundException | LinkageError e) {
-					RozbThreads.LOG.warn("Фаза трекера: класс {} не загрузился ({})", c, e.toString());
-				}
-			}
-		}
-		TrackerGate.Mode r = TrackerGate.resolve(mode, TrackerGate.allowFullProperty(), TrackerGate.fullMixinsOk(), polymerOk);
-		if (!r.note().isEmpty() && r.mode() != mode) RozbThreads.LOG.warn("Фаза трекера: {}", r.note());
-		if (r.mode() != mode) {
-			mode = r.mode();
-			modeNote = r.note();
-			STATS.configure(true, mode, poolSize);
-		}
 		if (mode != ThreadsConfig.TrackerMode.SEQUENTIAL) {
 			pool = new TrackerPool(poolSize, "rozb-threads-tracker-", DEBUG.any() ? DEBUG : null, SPIN_MICROS * 1000L);
 		}
@@ -260,38 +238,8 @@ public final class TrackerRuntime {
 		}
 	}
 
-	/**
-	 * Проверка всех классов и методов VMP, которые вызывает порт цикла {@link TrackerPhase}: если VMP обновился и
-	 * переименовал/сменил сигнатуру любого из них, этап 1 не включается до первого тика вместо падения на ходу.
-	 */
 	static String checkVmpSignatures() {
-		try {
-			Class<?> staged = Class.forName("com.ishland.vmp.common.playerwatching.NearbyEntityTracking$StagedTracker");
-			staged.getDeclaredMethod("tracker");
-			staged.getDeclaredMethod("tickAdded");
-			Class<?> areaMap = Class.forName("com.ishland.vmp.common.maps.AreaMap");
-			areaMap.getMethod("getObjectsInRange", long.class);
-			areaMap.getMethod("update", Object.class, int.class, int.class, int.class);
-			Class<?> trackerExt = Class.forName("com.ishland.vmp.common.playerwatching.EntityTrackerExtension");
-			trackerExt.getMethod("isPositionUpdated");
-			trackerExt.getMethod("tryTick");
-			trackerExt.getMethod("updatePosition");
-			Class<?> playerExt = Class.forName("com.ishland.vmp.common.playerwatching.ServerPlayerEntityExtension");
-			playerExt.getMethod("vmpTracking$isPositionUpdated");
-			playerExt.getMethod("vmpTracking$updatePosition");
-			Class<?> tacs = Class.forName("com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorage");
-			tacs.getMethod("getWorld");
-			tacs.getMethod("invokeGetViewDistance", net.minecraft.server.level.ServerPlayer.class);
-			Class<?> tacsTracker = Class.forName("com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorageEntityTracker");
-			tacsTracker.getMethod("getTrackedSection");
-			tacsTracker.getMethod("setTrackedSection", net.minecraft.core.SectionPos.class);
-			tacsTracker.getMethod("invokeGetMaxTrackDistance");
-			Class<?> tacsLm = Class.forName("com.ishland.vmp.mixins.access.IThreadedAnvilChunkStorageLevelManager");
-			tacsLm.getMethod("getField_17443");
-			return "";
-		} catch (ReflectiveOperationException | LinkageError e) {
-			return "сигнатуры VMP не совпали: " + e;
-		}
+		return VmpBridge.checkSignatures();
 	}
 
 	/** polymer: сущности с виртуальными «держателями» и {@code PolymerEntity} в режиме {@code full} — на главном потоке. */

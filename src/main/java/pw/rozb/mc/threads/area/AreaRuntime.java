@@ -1,11 +1,18 @@
 package pw.rozb.mc.threads.area;
 
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+
 /**
- * Единственная фаза областей мода: на общем замке {@link HandlersLock#GLOBAL}, создаётся при первом обращении. Ею
- * пользуются проба (этап 2.1) и тик сущностей по областям (этап 2.2); миры тикают по очереди, поэтому фаза одна.
- * Чистая Java.
+ * Единственная фаза областей мода: на общем замке {@link HandlersLock#GLOBAL}, создаётся при первом обращении.
+ * Миры тикают по очереди, поэтому фаза одна.
  */
 public final class AreaRuntime {
+	/** Запрос точки безопасности: чанк, который должен загрузить главный поток. */
+	public record ChunkRequest(ServerChunkCache cache, int x, int z, ChunkStatus status) {
+	}
+
 	private static volatile AreaPhase phase;
 	private static volatile int areaSize = 8;
 	private static volatile int poolThreads = 4;
@@ -106,10 +113,17 @@ public final class AreaRuntime {
 		throw (E) t;
 	}
 
+	/** Поток области попросил чанк, которого нет: точка безопасности. Зовётся из миксина в потоке области. */
+	public static ChunkAccess loadChunk(ServerChunkCache cache, int x, int z, ChunkStatus status) {
+		AreaPhase p = phase;
+		if (p == null) return null;
+		return (ChunkAccess) p.safepoint(new ChunkRequest(cache, x, z, status));
+	}
+
 	/** Исполнение запросов точки безопасности: главный поток, все потоки областей стоят. */
 	public static void pump(java.util.List<AreaPhase.Request> reqs) {
 		for (AreaPhase.Request q : reqs) {
-			if (q.what instanceof AreaProbe.ChunkRequest c) q.result = c.cache().getChunk(c.x(), c.z(), c.status(), true);
+			if (q.what instanceof ChunkRequest c) q.result = c.cache().getChunk(c.x(), c.z(), c.status(), true);
 			else if (q.what instanceof Runnable r) r.run();
 		}
 		// загрузка чанка прокачивает задачи главного потока, среди них команды: счётчик Carpet могли включить только что
@@ -141,5 +155,9 @@ public final class AreaRuntime {
 			phase = null;
 			if (p != null) p.close();
 		}
+		AreaEntities.reset();
+		AreaChunks.reset();
+		AreaSpawn.reset();
+		AreaGate.resetLines();
 	}
 }

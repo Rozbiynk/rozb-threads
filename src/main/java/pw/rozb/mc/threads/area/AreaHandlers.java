@@ -56,7 +56,7 @@ public final class AreaHandlers {
 	private static List<String> marked() {
 		List<String> m = marked;
 		if (m == null) {
-			m = List.copyOf(TrackerGate.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads").resolve("config.json"))
+			m = List.copyOf(pw.rozb.mc.threads.EarlyConfig.load(FabricLoader.getInstance().getConfigDir().resolve("rozb_threads").resolve("config.json"))
 				.markedMods());
 			marked = m;
 		}
