@@ -24,13 +24,23 @@ public final class DebugBuffer {
 	public record HotArea(String dim, int ax, int az, double ms) {
 	}
 
+	/** Сборки мусора за промежуток сводки: число сборок и суммарное время (мс) по {@code GarbageCollectorMXBean}. */
+	public record Gc(long count, long ms) {
+	}
+
 	/**
 	 * Сводка тика за промежуток: {@code t} — конец промежутка (epoch ms), {@code ticks} — тиков сервера, время тика
 	 * (медиана, p95, p99, максимум, мс), медианы фаз (мс на тик сервера), медианы числа областей ({@code null} — фазы
-	 * областей в промежутке не было: этап выключен или режим «только статистика»), сущностей и игроков на тик.
+	 * областей в промежутке не было: этап выключен или режим «только статистика»), сущностей и игроков на тик,
+	 * опциональная статистика сборок мусора за промежуток ({@code gc}).
 	 */
 	public record Summary(long t, int ticks, double med, double p95, double p99, double max, Map<String, Double> phases,
-			Integer areas, int entities, int players, HotArea hotArea) {
+			Integer areas, int entities, int players, HotArea hotArea, Gc gc) {
+		/** Без статистики GC (для тестов). */
+		public Summary(long t, int ticks, double med, double p95, double p99, double max, Map<String, Double> phases,
+				Integer areas, int entities, int players, HotArea hotArea) {
+			this(t, ticks, med, p95, p99, max, phases, areas, entities, players, hotArea, null);
+		}
 	}
 
 	/** Событие; {@code entity}, {@code dim}, {@code ax}, {@code az} — {@code null}, если неизвестно. */

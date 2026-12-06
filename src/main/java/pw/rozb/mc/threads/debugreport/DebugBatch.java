@@ -86,6 +86,12 @@ public final class DebugBatch {
 			h.addProperty("ms", s.hotArea().ms());
 			o.add("hotArea", h);
 		}
+		if (s.gc() != null) {
+			JsonObject g = new JsonObject();
+			g.addProperty("count", s.gc().count());
+			g.addProperty("ms", s.gc().ms());
+			o.add("gc", g);
+		}
 		return o;
 	}
 

@@ -647,4 +647,96 @@ class DebugReportTest {
 		assertEquals(5, e.az());
 		assertTrue(e.msg().startsWith("soft: чтение чанка"));
 	}
+
+	@Test
+	void gcStatsInSummaryAndBatch() {
+		TickStats st = new TickStats(() -> new DebugBuffer.Gc(4, 37));
+		st.tick(10_000_000L);
+		DebugBuffer.Summary s = st.close(1000);
+		assertEquals(new DebugBuffer.Gc(4, 37), s.gc());
+		JsonObject j = DebugBatch.summary(s);
+		assertTrue(j.has("gc"));
+		assertEquals(4, j.getAsJsonObject("gc").get("count").getAsLong());
+		assertEquals(37, j.getAsJsonObject("gc").get("ms").getAsLong());
+	}
+
+	@Test
+	void staticCarriesActiveStagesAcrossBrandChanges() throws Exception {
+		try (Receiver rx = new Receiver()) {
+			AtomicLong now = new AtomicLong(1_000_000);
+			DebugReporter r = DebugReporter.install(new DebugReporter(cfg(rx.url(), 60), "soft", base(), "v", now::get, null));
+			Map<String, Boolean> stages = new java.util.LinkedHashMap<>();
+			stages.put("entities", true);
+			stages.put("tracker", false);
+			stages.put("vmp", false);
+			DebugReporter.serverInfo("fabric", stages);
+			assertTrue(r.sender.sendOnce("batch", false));
+			JsonObject st1 = rx.got.get(0).body().getAsJsonObject("static");
+			assertTrue(st1.getAsJsonObject("activeStages").get("entities").getAsBoolean());
+			assertFalse(st1.getAsJsonObject("activeStages").get("tracker").getAsBoolean());
+			assertFalse(st1.getAsJsonObject("activeStages").get("vmp").getAsBoolean());
+			// смена brand сохраняет activeStages
+			DebugReporter.serverInfo("Paper");
+			assertTrue(r.sender.sendOnce("batch", false));
+			JsonObject st2 = rx.got.get(1).body().getAsJsonObject("static");
+			assertEquals("Paper", st2.get("brand").getAsString());
+			assertTrue(st2.getAsJsonObject("activeStages").get("entities").getAsBoolean());
+		}
+	}
+
+	@Test
+	void slowTickCapturesStackWithContextAndCooldown() {
+		AtomicLong nowMs = new AtomicLong(1_000_000L);
+		AtomicLong nowNs = new AtomicLong(10_000_000_000L);
+		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v",
+			nowMs::get, nowNs::get, null));
+		DebugReporter.stallContext(() -> "autoSave");
+		DebugReporter.tickStart();
+		// меньше порога 5 с — события нет
+		nowNs.addAndGet(4_000_000_000L);
+		r.checkStall();
+		assertEquals(0, r.buffer.eventCount());
+		// превысили 5 с — снимок стека с контекстом
+		nowNs.addAndGet(2_000_000_000L);
+		r.checkStall();
+		assertEquals(1, r.buffer.eventCount());
+		// повторная проверка на том же тике не дублирует
+		nowNs.addAndGet(1_000_000_000L);
+		r.checkStall();
+		assertEquals(1, r.buffer.eventCount());
+		DebugReporter.tickEnd();
+		// новый долгий тик раньше cooldown 60 с не шлёт ещё снимок
+		nowMs.addAndGet(30_000L);
+		DebugReporter.tickStart();
+		nowNs.addAndGet(6_000_000_000L);
+		r.checkStall();
+		assertEquals(1, r.buffer.eventCount());
+		DebugReporter.tickEnd();
+		// после cooldown 60 с — снова снимает
+		nowMs.addAndGet(40_000L);
+		DebugReporter.stallContext(() -> null);
+		DebugReporter.tickStart();
+		nowNs.addAndGet(6_000_000_000L);
+		r.checkStall();
+		DebugBuffer.Snapshot snap = r.buffer.take(true, nowMs.get());
+		assertEquals(2, snap.events().size());
+		DebugBuffer.Event e1 = snap.events().get(0);
+		assertEquals("slowTick", e1.type());
+		assertTrue(e1.msg().contains("(autoSave)"), e1.msg());
+		assertFalse(e1.stack().isEmpty());
+		DebugBuffer.Event e2 = snap.events().get(1);
+		assertEquals("slowTick", e2.type());
+		assertFalse(e2.msg().contains("autoSave"), e2.msg());
+	}
+
+	@Test
+	void autosaveEventRecorded() {
+		AtomicLong now = new AtomicLong(1_000_000L);
+		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v", now::get, null));
+		DebugReporter.autosave("плановое: всего 420 мс (startSpread 3 мс, чанков 500, миров 2)");
+		DebugBuffer.Snapshot snap = r.buffer.take(true, now.get());
+		assertEquals(1, snap.events().size());
+		assertEquals("autosave", snap.events().get(0).type());
+		assertTrue(snap.events().get(0).msg().contains("420 мс"));
+	}
 }

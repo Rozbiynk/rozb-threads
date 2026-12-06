@@ -16,6 +16,7 @@ import net.minecraft.server.permissions.Permissions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pw.rozb.mc.threads.tracker.TrackerDump;
+import pw.rozb.mc.threads.tracker.TrackerGate;
 import pw.rozb.mc.threads.tracker.TrackerRuntime;
 import pw.rozb.mc.threads.area.AreaEntities;
 import pw.rozb.mc.threads.area.AreaGate;
@@ -27,7 +28,9 @@ import pw.rozb.mc.threads.vmpfix.VmpFixes;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -284,6 +287,7 @@ public final class RozbThreads implements ModInitializer {
 		DebugStatic.Base base = DebugStatic.base(version, ver.apply("minecraft"), ver.apply("fabricloader"),
 			ver.apply("fabric-api"), mods, c.toJson(), c.statsOnly());
 		DebugReporter.start(cfg, c.violationMode().id(), base, version, LOG);
+		DebugReporter.stallContext(() -> SpreadSave.inAutoSave() ? "autoSave" : null);
 		ServerTickEvents.START_SERVER_TICK.register(s -> DebugReporter.tickStart());
 		ServerTickEvents.END_SERVER_TICK.register(s -> {
 			DebugReporter.counts(tickedEntities(s), s.getPlayerCount());
@@ -292,13 +296,31 @@ public final class RozbThreads implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
 			DebugReporter.entityNames(t -> t instanceof net.minecraft.world.entity.EntityType<?> type
 				? net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).toString() : String.valueOf(t));
-			DebugReporter.serverInfo(s.getServerModName());
+			DebugReporter.serverInfo(s.getServerModName(), activeStages(c));
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> DebugReporter.stop());
 		LOG.info("Отладочная отправка включена (debugReport): сервер «{}», пачка раз в {} с на {}; "
 			+ "без ников, UUID, IP и MOTD; выключить — \"debugReport\": "
 			+ "{\"enabled\": false} в config/rozb_threads/config.json{}", cfg.serverName(), cfg.periodSeconds(),
 			cfg.endpoint(), cfg.includeProfile() ? "; includeProfile зарезервирован — профиль spark не отправляется" : "");
+	}
+
+	/** Фактическое состояние этапов после старта сервера (с учётом statsOnly, VMP, конфликтов и применившихся миксинов). */
+	private static Map<String, Boolean> activeStages(ThreadsConfig c) {
+		Map<String, Boolean> m = new LinkedHashMap<>();
+		boolean vmp = FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID);
+		boolean active = !c.statsOnly();
+		boolean entities = active && AreaGate.entities();
+		boolean tracker = active && c.stages().tracker() && vmp && TrackerGate.mixinProblem().isEmpty();
+		boolean spread = active && c.autosave().spread()
+			&& SpreadSave.Host.class.isAssignableFrom(net.minecraft.server.level.ChunkMap.class)
+			&& SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
+		m.put("entities", entities);
+		m.put("chunks", entities);
+		m.put("tracker", tracker);
+		m.put("autosaveSpread", spread);
+		m.put("vmp", vmp);
+		return m;
 	}
 
 	/** Ванильный порог {@code ServerLevel.EMPTY_TIME_NO_TICK}: столько тиков без игроков и тикетов — и сущности мира не тикаются. */
@@ -366,9 +388,9 @@ public final class RozbThreads implements ModInitializer {
 			boolean chunkMap = SpreadSave.Host.class.isAssignableFrom(net.minecraft.server.level.ChunkMap.class);
 			boolean server = SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
 			if (chunkMap && server) {
-				LOG.info("Автосохранение со сроком: включено — изменённые чанки пишутся за {} с после планового автосохранения "
-					+ "(увеличивает окно возможной потери блоков при аварийном падении на {} с); "
-					+ "сущности, POI, /save-all и остановка — по ванили", c.autosave().spreadSeconds(), c.autosave().spreadSeconds());
+				LOG.info("Автосохранение со сроком: включено — изменённые чанки и их POI пишутся за {} с после планового "
+					+ "автосохранения (увеличивает окно возможной потери блоков при аварийном падении на {} с); "
+					+ "сущности, /save-all и остановка — по ванили", c.autosave().spreadSeconds(), c.autosave().spreadSeconds());
 			} else {
 				LOG.warn("Автосохранение со сроком: включено в конфиге, но не встал миксин {} (ошибка выше в логе?); "
 					+ "автосохранение ванильное", chunkMap ? "MinecraftServer.autoSave"

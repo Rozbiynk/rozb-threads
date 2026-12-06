@@ -1,8 +1,11 @@
 package pw.rozb.mc.threads.debugreport;
 
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Замер тиков для сводки отладочной отправки: время каждого тика сервера, время фаз за тик (сумма по мирам), число
@@ -33,6 +36,7 @@ public final class TickStats {
 
 	private static final int PHASES = Phase.values().length;
 
+	private final Supplier<DebugBuffer.Gc> gcSource;
 	private long[] mspt = new long[1024];
 	private long[][] phase = new long[PHASES][1024];
 	private int[] areas = new int[1024];
@@ -51,6 +55,70 @@ public final class TickStats {
 	private String hotDim;
 	private long hotArea;
 	private long hotNanos = -1;
+
+	/** Без замера сборок мусора (для тестов). */
+	public TickStats() {
+		this(null);
+	}
+
+	/** С источником дельты сборок мусора (вызывается раз в промежуток сводки, при {@link #close}). */
+	public TickStats(Supplier<DebugBuffer.Gc> gcSource) {
+		this.gcSource = gcSource;
+	}
+
+	/** Дельта числа и времени сборок мусора JVM по {@code GarbageCollectorMXBean}; вызывается только главным потоком. */
+	public static Supplier<DebugBuffer.Gc> jvmGc() {
+		return new Supplier<>() {
+			private long prevCount = -1;
+			private long prevMs = -1;
+
+			{
+				long[] init = read();
+				if (init != null) {
+					prevCount = init[0];
+					prevMs = init[1];
+				}
+			}
+
+			@Override
+			public DebugBuffer.Gc get() {
+				long[] cur = read();
+				if (cur == null) return null;
+				if (prevCount < 0) {
+					prevCount = cur[0];
+					prevMs = cur[1];
+					return new DebugBuffer.Gc(0, 0);
+				}
+				long dc = Math.max(0L, cur[0] - prevCount);
+				long dm = Math.max(0L, cur[1] - prevMs);
+				prevCount = cur[0];
+				prevMs = cur[1];
+				return new DebugBuffer.Gc(dc, dm);
+			}
+
+			private long[] read() {
+				try {
+					long count = 0, ms = 0;
+					boolean any = false;
+					for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) {
+						long c = b.getCollectionCount();
+						long t = b.getCollectionTime();
+						if (c >= 0) {
+							count += c;
+							any = true;
+						}
+						if (t >= 0) {
+							ms += t;
+							any = true;
+						}
+					}
+					return any ? new long[] {count, ms} : null;
+				} catch (RuntimeException | LinkageError e) {
+					return null;
+				}
+			}
+		};
+	}
 
 	/** Время фазы в текущем тике (миры складываются). */
 	public void phase(Phase p, long nanos) {
@@ -119,8 +187,9 @@ public final class TickStats {
 		Arrays.sort(pl);
 		DebugBuffer.HotArea hot = hotNanos < 0 ? null
 			: new DebugBuffer.HotArea(hotDim, (int) (hotArea >> 32), (int) hotArea, ms(hotNanos));
+		DebugBuffer.Gc gc = gcSource == null ? null : gcSource.get();
 		DebugBuffer.Summary out = new DebugBuffer.Summary(t, n, ms(rank(s, 0.5)), ms(rank(s, 0.95)), ms(rank(s, 0.99)),
-			ms(s[n - 1]), ph, areasSeen ? a[(n - 1) / 2] : null, e[(n - 1) / 2], pl[(n - 1) / 2], hot);
+			ms(s[n - 1]), ph, areasSeen ? a[(n - 1) / 2] : null, e[(n - 1) / 2], pl[(n - 1) / 2], hot, gc);
 		resetInterval();
 		return out;
 	}

@@ -739,24 +739,34 @@ public final class AreaEntities {
 	/** Виды отказа на главный поток, которые идут в отладочную отправку: сущность могла бы тикать в области. */
 	private static final java.util.EnumSet<MainReasons.Kind> FALLBACKS = java.util.EnumSet.of(MainReasons.Kind.MOVED,
 		MainReasons.Kind.DEFERRED, MainReasons.Kind.FAST, MainReasons.Kind.PORTAL);
+	/** Порог шума для отладочной отправки: вид отказа дешевле 0,2 мс/тик не забивает ленту событий. */
+	static final long DEBUG_FALLBACK_MIN_NANOS_PER_TICK = 200_000L;
 
 	/**
-	 * Отказы на главный поток за отчётный период — по событию на вид: сколько сущность-тиков и до трёх самых дорогих
+	 * Отказы на главный поток за отчётный период — по событию на вид, стоящий не меньше
+	 * {@link #DEBUG_FALLBACK_MIN_NANOS_PER_TICK}: средние мс/тик, сколько сущность-тиков и до трёх самых дорогих
 	 * причин (классы сущностей). Главный поток, перед {@code REASONS.reset()}.
 	 */
 	private static void debugFallbacks() {
+		collectDebugFallbacks(REASONS, ticks, DebugReporter::mainFallback);
+	}
+
+	static void collectDebugFallbacks(MainReasons reasons, long periodTicks, java.util.function.BiConsumer<String, Long> sink) {
 		java.util.Map<MainReasons.Kind, long[]> byKind = new java.util.EnumMap<>(MainReasons.Kind.class);
 		java.util.Map<MainReasons.Kind, List<String>> top = new java.util.EnumMap<>(MainReasons.Kind.class);
-		for (MainReasons.Slot s : REASONS.sorted()) {
+		for (MainReasons.Slot s : reasons.sorted()) {
 			if (!FALLBACKS.contains(s.kind)) continue;
 			byKind.computeIfAbsent(s.kind, k -> new long[2])[0] += s.count();
 			byKind.get(s.kind)[1] += s.nanos();
 			List<String> l = top.computeIfAbsent(s.kind, k -> new ArrayList<>());
 			if (l.size() < 3) l.add(s.label());
 		}
+		long denom = Math.max(1L, periodTicks);
 		for (var e : byKind.entrySet()) {
-			DebugReporter.mainFallback(e.getKey().title + ": " + String.join("; ", top.get(e.getKey())),
-				e.getValue()[0]);
+			long nanosPerTick = e.getValue()[1] / denom;
+			if (nanosPerTick < DEBUG_FALLBACK_MIN_NANOS_PER_TICK) continue;
+			String ms = String.format(java.util.Locale.ROOT, "%.1f мс/тик", nanosPerTick / 1e6);
+			sink.accept(e.getKey().title + " (" + ms + "): " + String.join("; ", top.get(e.getKey())), e.getValue()[0]);
 		}
 	}
 

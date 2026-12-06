@@ -91,6 +91,14 @@ public final class DebugStatic {
 	 * бывают название и адрес сервера.
 	 */
 	public static JsonObject json(Base b, String brand) {
+		return json(b, brand, null);
+	}
+
+	/**
+	 * JSON static с фактическим состоянием этапов ({@code activeStages}: что реально включилось после загрузки миксинов
+	 * и проверки VMP/конфликтов; {@code null} — ещё не известно или не передано).
+	 */
+	public static JsonObject json(Base b, String brand, Map<String, Boolean> activeStages) {
 		JsonObject o = new JsonObject();
 		o.addProperty("modVersion", b.modVersion());
 		// признак режима: true — мод в тик не вмешивался (замер «до»), сводки этого запуска сравнивают с включённым модом
@@ -116,6 +124,11 @@ public final class DebugStatic {
 		}
 		o.add("mods", mods);
 		o.add("config", b.config() == null ? new JsonObject() : b.config().deepCopy());
+		if (activeStages != null && !activeStages.isEmpty()) {
+			JsonObject act = new JsonObject();
+			activeStages.forEach(act::addProperty);
+			o.add("activeStages", act);
+		}
 		o.addProperty("brand", DebugText.clip(brand == null ? "" : brand, DebugText.MAX_STATIC));
 		return o;
 	}

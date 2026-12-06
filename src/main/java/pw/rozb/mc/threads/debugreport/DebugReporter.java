@@ -5,8 +5,10 @@ import org.slf4j.Logger;
 import pw.rozb.mc.threads.ThreadsConfig;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Отладочный режим с отправкой на наш сервер (документацию проекта): точки сбора для кода мода и
@@ -23,6 +25,10 @@ import java.util.function.LongSupplier;
 public final class DebugReporter {
 	/** Промежуток сводки тика. */
 	public static final long SUMMARY_MILLIS = 30_000L;
+	/** Тик главного потока идёт дольше — обезличенный снимок стека главного потока в обычный буфер (без пачки сбоя). */
+	public static final long SLOW_TICK_NANOS = 5_000_000_000L;
+	/** Минимальный перерыв между снимками {@code slowTick}, чтобы не забивать буфер при серии длинных тиков. */
+	public static final long SLOW_TICK_COOLDOWN_MILLIS = 60_000L;
 	/** Тик главного потока идёт дольше — событие со стеком главного потока и пачка сбоя (ванильный сторож ждёт 60 с). */
 	public static final long STALL_NANOS = 30_000_000_000L;
 	/** Сколько ждать финальную пачку при остановке сервера. */
@@ -31,15 +37,18 @@ public final class DebugReporter {
 	private static volatile DebugReporter on;
 
 	final DebugBuffer buffer;
-	final TickStats ticks = new TickStats();
+	final TickStats ticks = new TickStats(TickStats.jvmGc());
 	final DebugSender sender;
 	private final LongSupplier clock;
+	private final LongSupplier nanoClock;
 	private final String mode;
 	private final DebugStatic.Base base;
 	private volatile JsonObject statics;
 	private String brand;
+	private Map<String, Boolean> activeStages;
 	private final String target;
 	private volatile Function<Object, String> entityNames;
+	private volatile Supplier<String> stallContext;
 	/** Мир идущей фазы областей: его читают события потоков областей. Пишет главный поток перед фазой. */
 	private volatile String phaseDim;
 
@@ -48,11 +57,19 @@ public final class DebugReporter {
 	private volatile long tickStart;
 	private volatile boolean inTick;
 	private long stallReported = Long.MIN_VALUE;
+	private long slowTickReported = Long.MIN_VALUE;
+	private long lastSlowTickMs = Long.MIN_VALUE / 2;
 	private long intervalStart;
 
 	DebugReporter(ThreadsConfig.DebugReport cfg, String violationMode, DebugStatic.Base base, String version,
 			LongSupplier clock, Logger log) {
+		this(cfg, violationMode, base, version, clock, System::nanoTime, log);
+	}
+
+	DebugReporter(ThreadsConfig.DebugReport cfg, String violationMode, DebugStatic.Base base, String version,
+			LongSupplier clock, LongSupplier nanoClock, Logger log) {
 		this.clock = clock;
+		this.nanoClock = nanoClock;
 		this.mode = violationMode;
 		this.base = base;
 		this.statics = base == null ? null : DebugStatic.json(base, null);
@@ -119,7 +136,19 @@ public final class DebugReporter {
 		if (r == null || r.base == null) return;
 		if (java.util.Objects.equals(brand, r.brand)) return;
 		r.brand = brand;
-		r.statics = DebugStatic.json(r.base, brand);
+		r.statics = DebugStatic.json(r.base, brand, r.activeStages);
+	}
+
+	/** Brand сервера и фактическое состояние этапов после старта; изменилось — static отправится заново. */
+	public static void serverInfo(String brand, Map<String, Boolean> activeStages) {
+		DebugReporter r = on;
+		if (r == null || r.base == null) return;
+		Map<String, Boolean> copy = activeStages == null ? null
+			: java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(activeStages));
+		if (java.util.Objects.equals(brand, r.brand) && java.util.Objects.equals(copy, r.activeStages)) return;
+		r.brand = brand;
+		r.activeStages = copy;
+		r.statics = DebugStatic.json(r.base, brand, r.activeStages);
 	}
 
 	/** Куда идёт отправка для {@code /threads}: адрес и имя сервера; выключена — {@code null}. */
@@ -132,7 +161,7 @@ public final class DebugReporter {
 		DebugReporter r = on;
 		if (r == null) return;
 		r.serverThread = Thread.currentThread();
-		r.tickStart = System.nanoTime();
+		r.tickStart = r.nanoClock.getAsLong();
 		r.inTick = true;
 	}
 
@@ -141,7 +170,7 @@ public final class DebugReporter {
 		DebugReporter r = on;
 		if (r == null || !r.inTick) return false;
 		r.inTick = false;
-		r.ticks.tick(System.nanoTime() - r.tickStart);
+		r.ticks.tick(r.nanoClock.getAsLong() - r.tickStart);
 		long now = r.clock.getAsLong();
 		if (now - r.intervalStart < SUMMARY_MILLIS) return false;
 		r.closeInterval(now);
@@ -189,6 +218,12 @@ public final class DebugReporter {
 	public static void entityNames(Function<Object, String> f) {
 		DebugReporter r = on;
 		if (r != null) r.entityNames = f;
+	}
+
+	/** Короткий контекст долгого тика для {@link #checkStall} (например, {@code "autoSave"}), или {@code null}. */
+	public static void stallContext(Supplier<String> ctx) {
+		DebugReporter r = on;
+		if (r != null) r.stallContext = ctx;
 	}
 
 	// ---- любой поток ----
@@ -239,6 +274,14 @@ public final class DebugReporter {
 			null, null, null);
 	}
 
+	/** Событие автосохранения: длительность {@code autoSave} / {@code startSpread} или опоздание прохода со сроком. */
+	public static void autosave(String msg) {
+		DebugReporter r = on;
+		if (r == null || msg == null || msg.isEmpty()) return;
+		r.buffer.addEvent(r.clock.getAsLong(), "autosave", 1, DebugText.clip(msg, DebugText.MAX_MSG), List.of(), null,
+			null, null, null);
+	}
+
 	/** Прочее событие без стека. */
 	public static void other(String msg, long count) {
 		DebugReporter r = on;
@@ -256,14 +299,38 @@ public final class DebugReporter {
 		}
 	}
 
-	/** Поток отправки, раз в секунду: тик главного потока идёт дольше {@link #STALL_NANOS} — стек и пачка сбоя, раз на тик. */
+	/**
+	 * Поток отправки, раз в секунду: тик главного потока идёт дольше {@link #STALL_NANOS} — стек и пачка сбоя; дольше
+	 * {@link #SLOW_TICK_NANOS} (не чаще раза в {@link #SLOW_TICK_COOLDOWN_MILLIS}) — обезличенный стек в обычный буфер.
+	 */
 	void checkStall() {
 		Thread main = serverThread;
 		long start = tickStart;
-		if (main == null || !inTick || start == stallReported || System.nanoTime() - start < STALL_NANOS) return;
-		stallReported = start;
-		buffer.addEvent(clock.getAsLong(), "timeout", 1, "тик главного потока идёт дольше " + STALL_NANOS / 1_000_000_000L
-			+ " с (ванильный сторож остановит сервер на своём сроке)", DebugText.stack(main.getStackTrace()), null, null, null, null);
-		sender.requestCrash();
+		if (main == null || !inTick) return;
+		long elapsed = nanoClock.getAsLong() - start;
+		if (elapsed >= STALL_NANOS && start != stallReported) {
+			stallReported = start;
+			buffer.addEvent(clock.getAsLong(), "timeout", 1, "тик главного потока идёт дольше " + STALL_NANOS / 1_000_000_000L
+				+ " с (ванильный сторож остановит сервер на своём сроке)", DebugText.stack(main.getStackTrace()), null, null, null, null);
+			sender.requestCrash();
+			return;
+		}
+		if (elapsed >= SLOW_TICK_NANOS && start != slowTickReported) {
+			long nowMs = clock.getAsLong();
+			if (nowMs - lastSlowTickMs < SLOW_TICK_COOLDOWN_MILLIS) return;
+			slowTickReported = start;
+			lastSlowTickMs = nowMs;
+			Supplier<String> ctxFn = stallContext;
+			String ctx = null;
+			if (ctxFn != null) {
+				try {
+					ctx = ctxFn.get();
+				} catch (RuntimeException | LinkageError ignored) {
+				}
+			}
+			String msg = "тик главного потока идёт дольше " + SLOW_TICK_NANOS / 1_000_000_000L + " с"
+				+ (ctx != null && !ctx.isEmpty() ? " (" + ctx + ")" : "");
+			buffer.addEvent(nowMs, "slowTick", 1, msg, DebugText.stack(main.getStackTrace()), null, null, null, null);
+		}
 	}
 }

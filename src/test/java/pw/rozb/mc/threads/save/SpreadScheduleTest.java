@@ -253,4 +253,12 @@ class SpreadScheduleTest {
 		SpreadSchedule one = filled(3, T0, 1);
 		assertEquals(3, one.due(T0 + 1));
 	}
+
+	@Test
+	void formatAutoSavePlannedAndUnplanned() {
+		assertEquals("плановое: всего 6120 мс (startSpread 4 мс, чанков 1840, миров 2)",
+			SpreadSave.formatAutoSave(true, 6_120_000_000L, 4_200_000L, 1840, 2));
+		assertEquals("неплановое: всего 850 мс",
+			SpreadSave.formatAutoSave(false, 850_000_000L, 0L, 0, 0));
+	}
 }

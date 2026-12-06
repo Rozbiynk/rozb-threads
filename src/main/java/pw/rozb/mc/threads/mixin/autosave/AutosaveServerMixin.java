@@ -27,11 +27,11 @@ public abstract class AutosaveServerMixin implements SpreadSave.ServerHook {
 	@WrapMethod(method = "autoSave", require = 1)
 	private void rozbThreads$markPlanned(Operation<Void> original) {
 		int threshold = pauseWhenEmptySeconds() * 20;
-		SpreadSave.planned(!(threshold > 0 && emptyTicks >= threshold));
+		SpreadSave.beginAutoSave(!(threshold > 0 && emptyTicks >= threshold));
 		try {
 			original.call();
 		} finally {
-			SpreadSave.planned(false);
+			SpreadSave.endAutoSave();
 		}
 	}
 }

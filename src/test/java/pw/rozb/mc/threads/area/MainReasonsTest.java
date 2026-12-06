@@ -116,4 +116,23 @@ class MainReasonsTest {
 		r.slot(MainReasons.Kind.FAST, "Creeper").add(MS);
 		assertTrue(r.line(0, 5).startsWith("Сущности главного потока по причинам за 0 тиков миров"));
 	}
+
+	@Test
+	void debugFallbacksFilterCheapAndIncludeMsPerTick() {
+		MainReasons r = new MainReasons();
+		// дешёвый портал: 1000 сущность-тиков за 600 тиков, но суммарно всего 10 мс (0.017 мс/тик < 0.2) — отсеивается
+		MainReasons.Slot portal = r.slot(MainReasons.Kind.PORTAL, "MinecartFurnace");
+		for (int i = 0; i < 1000; i++) portal.add(10_000L);
+		// дорогой fast: 600 тиков, 300 мс (0.5 мс/тик >= 0.2) — проходит с мс/тик в сообщении
+		MainReasons.Slot fast = r.slot(MainReasons.Kind.FAST, "Creeper");
+		for (int i = 0; i < 120; i++) fast.add(2_500_000L);
+		java.util.List<String> msgs = new java.util.ArrayList<>();
+		java.util.List<Long> counts = new java.util.ArrayList<>();
+		AreaEntities.collectDebugFallbacks(r, 600, (m, c) -> {
+			msgs.add(m);
+			counts.add(c);
+		});
+		assertEquals(List.of("быстрая (0.5 мс/тик): быстрая Creeper"), msgs);
+		assertEquals(List.of(120L), counts);
+	}
 }

@@ -80,8 +80,8 @@ public abstract class AutosaveChunkMapMixin implements SpreadSave.Host {
 
 	/**
 	 * Снимок: изменённые чанки, которые ванильный проход без {@code flush} довёл бы до {@code saveChunkIfNeeded} с
-	 * записью ({@code LevelChunk} или {@code ImposterProtoChunk}, {@code isUnsaved}); их POI пишутся сразу — ванильный
-	 * {@code save} пишет POI чанка перед ним.
+	 * записью ({@code LevelChunk} или {@code ImposterProtoChunk}, {@code isUnsaved}). POI каждого чанка сбрасываются
+	 * в {@link #rozbThreads$spreadStep} прямо перед записью этого чанка, как в ванильном {@code save}.
 	 */
 	@Unique
 	private void rozbThreads$startSpread() {
@@ -100,7 +100,6 @@ public abstract class AutosaveChunkMapMixin implements SpreadSave.Host {
 			ChunkAccess chunk = holder.getLatestChunk();
 			if (!(chunk instanceof LevelChunk) && !(chunk instanceof ImposterProtoChunk) || !chunk.isUnsaved()) continue;
 			chunks++;
-			poiManager.flush(holder.getPos());
 			if (s.add(holder.getPos().pack())) added++;
 		}
 		if (s.isEmpty()) {
@@ -108,7 +107,7 @@ public abstract class AutosaveChunkMapMixin implements SpreadSave.Host {
 			return;
 		}
 		rozbThreads$spread = s;
-		SpreadSave.started(level, chunks, added, s.remaining());
+		SpreadSave.started(level, chunks, added, s.remaining(), Util.getNanos() - now);
 	}
 
 	@Override
@@ -142,8 +141,11 @@ public abstract class AutosaveChunkMapMixin implements SpreadSave.Host {
 			// бюджет тика — до срока и не раньше первого чанка: проход не стоит, даже если бюджет съели другие миры
 			if (!overdue && i > 0 && Util.getNanos() - budgetEndNanos >= 0) break;
 			ChunkHolder holder = getVisibleChunkIfPresent(s.poll());
-			// нет в карте — выгружен, а выгрузка пишет чанк сама
-			if (holder != null && saveChunkIfNeeded(holder, nowMillis)) rozbThreads$spreadSaved++;
+			// нет в карте — выгружен, а выгрузка пишет чанк и его POI сама
+			if (holder != null) {
+				poiManager.flush(holder.getPos());
+				if (saveChunkIfNeeded(holder, nowMillis)) rozbThreads$spreadSaved++;
+			}
 		}
 		if (s.isEmpty()) {
 			rozbThreads$spread = null;

@@ -6,6 +6,7 @@ import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.debugreport.DebugReporter;
 
 import java.util.concurrent.TimeUnit;
 
@@ -17,9 +18,10 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Растягивается только плановое автосохранение ({@code MinecraftServer.autoSave} при идущих тиках). Засыпание пустого
  * сервера (тоже {@code autoSave}, но после него тиков нет), {@code /save-all} (с {@code flush} и без), остановка,
- * сохранение при выгрузке чанка, сущности ({@code entityManager.autoSave} в {@code ServerLevel.save}), POI (пишутся
- * сразу для всего набора, как ванильный проход пишет их перед каждым чанком), {@code level.dat} и данные мира — по
- * ванили. Любое нерастянутое сохранение чанков мира покрывает и его недописанный проход — проход снимается.
+ * сохранение при выгрузке чанка, сущности ({@code entityManager.autoSave} в {@code ServerLevel.save}), {@code level.dat}
+ * и данные мира — по ванили. POI каждого чанка сбрасываются прямо перед записью этого чанка в порции прохода, как в
+ * ванильном {@code save}. Любое нерастянутое сохранение чанков мира покрывает и его недописанный проход — проход
+ * снимается.
  *
  * <p>Всё — на главном потоке: набор снимается внутри {@code autoSave} (после {@code tickChildren}), порции — в
  * {@code END_SERVER_TICK}; фаза областей к этому моменту закончена ({@code AreaPhase.run} ждёт барьера внутри тика
@@ -46,9 +48,17 @@ public final class SpreadSave {
 	}
 
 	private static volatile boolean enabled;
+	/** Идёт {@code MinecraftServer.autoSave}; читает и фоновый поток {@code DebugReporter.checkStall}. */
+	private static volatile boolean inAutoSave;
 	private static long durationNanos = TimeUnit.SECONDS.toNanos(ThreadsConfig.Autosave.SECONDS_DEFAULT);
 	/** Идёт плановое автосохранение; только главный поток. */
 	private static boolean planned;
+	/** Замер текущего {@code autoSave} на главном потоке: старт, вид и вклад {@code startSpread}. */
+	private static long autoSaveStartNanos;
+	private static boolean autoSavePlanned;
+	private static long spreadStartNanos;
+	private static int spreadStartChunks;
+	private static int spreadStartWorlds;
 	private static long lastWarn;
 	private static boolean warned;
 	private static int suppressed;
@@ -74,6 +84,37 @@ public final class SpreadSave {
 		planned = on;
 	}
 
+	/** Сейчас главный поток внутри {@code MinecraftServer.autoSave}. */
+	public static boolean inAutoSave() {
+		return inAutoSave;
+	}
+
+	/** Начало {@code MinecraftServer.autoSave}: помечает плановое сохранение и запускает замер для отладочной отправки. */
+	public static void beginAutoSave(boolean plannedSave) {
+		planned = plannedSave;
+		autoSavePlanned = plannedSave;
+		autoSaveStartNanos = Util.getNanos();
+		spreadStartNanos = 0;
+		spreadStartChunks = 0;
+		spreadStartWorlds = 0;
+		inAutoSave = true;
+	}
+
+	/** Конец {@code MinecraftServer.autoSave}: снимает флаги и передаёт расклад времени в {@code DebugReporter}. */
+	public static void endAutoSave() {
+		planned = false;
+		inAutoSave = false;
+		long totalNanos = Math.max(0L, Util.getNanos() - autoSaveStartNanos);
+		DebugReporter.autosave(formatAutoSave(autoSavePlanned, totalNanos, spreadStartNanos, spreadStartChunks, spreadStartWorlds));
+	}
+
+	static String formatAutoSave(boolean plannedSave, long totalNanos, long startNanos, int chunks, int worlds) {
+		long totalMs = Math.round(totalNanos / 1_000_000.0);
+		if (!plannedSave) return "неплановое: всего " + totalMs + " мс";
+		long startMs = Math.round(startNanos / 1_000_000.0);
+		return "плановое: всего " + totalMs + " мс (startSpread " + startMs + " мс, чанков " + chunks + ", миров " + worlds + ")";
+	}
+
 	/** Сейчас идёт плановое автосохранение и проход со сроком включён (зовёт главный поток). */
 	public static boolean plannedNow() {
 		return enabled && planned;
@@ -90,7 +131,10 @@ public final class SpreadSave {
 	}
 
 	/** Проход мира начат (или к недописанному добавлены чанки нового автосохранения). */
-	public static void started(ServerLevel level, int chunks, int added, int pending) {
+	public static void started(ServerLevel level, int chunks, int added, int pending, long startNanos) {
+		spreadStartNanos += Math.max(0L, startNanos);
+		spreadStartChunks += chunks;
+		spreadStartWorlds++;
 		LOG.debug("Автосохранение со сроком: мир {} — {} изменённых чанков{}, срок {} с", level.dimension().identifier(),
 			chunks, added == chunks ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
 			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
@@ -127,6 +171,8 @@ public final class SpreadSave {
 
 	/** Срок вышел, а сверх последней порции осталось {@code late} чанков: пишутся разом. Не чаще раза в полчаса. */
 	public static void late(ServerLevel level, int late, int left) {
+		DebugReporter.autosave("опоздание прохода: " + level.dimension().identifier() + " — осталось " + left
+			+ " чанков (сверх расписания " + late + ")");
 		long now = Util.getNanos();
 		if (warned && now - lastWarn < WARN_PERIOD_NANOS) {
 			suppressed++;
