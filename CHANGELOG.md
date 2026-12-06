@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 — 2026-12-06
 
 - **JFR-driven hot-path optimizations (100% vanilla behavior preserved):**
   - **Per-phase worker caches for `ServerLevel.canSpawnEntitiesInChunk` and `ServerLevel.getWorldBorder()`:** avoids
@@ -17,7 +17,7 @@
   - **Measured A/B impact (90 real network bots, 16 GiB heap, 8 threads):** tick P50 41.15 → 39.55 ms (−3.9%), avg
     43.51 → 42.59 ms (−2.1%), P95 55.5 → 53.0 ms (−4.5%), `ChunkPos` allocations −58% (−4.3 GB / 90 s), `Long`
     boxing −88% (−2.1 GB / 90 s), G1 reclaimed garbage −23.7 GB (−7.3%), 0 lock violations.
-- **Codebase cleanup & refactoring (−4.7k LoC, jar 746 KiB → 590 KiB):**
+- **Codebase cleanup & refactoring (−4.7k LoC, jar 746 KiB → 593 KiB):**
   - Removed legacy `dryrun/` profiler, stage 2.1 `AreaProbe`, `ExperimentNoGlobalMobCapMixin`, and unused experimental
     `trackerMode: "full"` (legacy configs with `"dryRun"` or `"trackerMode": "full"` remain backwards-compatible).
   - Centralized early mixin config loading into `EarlyConfig` and JVM system properties into `ThreadsProps`.
@@ -27,6 +27,25 @@
 - **Area scheduler (`AreaPhase`) micro-optimization:** replaced boxed `ArrayList<Long>` pending/running queues with
   primitive arrays (`long[]` + `boolean[]` with head cursor), merged finish+pick under a single monitor acquisition, and
   skipped redundant `notifyAll()` wake-ups of the main thread during busy phases.
+
+<details>
+<summary>По-русски</summary>
+
+- **Оптимизации горячих путей по JFR-профилю (100% ванильные правила сохранены):**
+  - **Кэши `ServerLevel.canSpawnEntitiesInChunk` и `ServerLevel.getWorldBorder()` на время фазы:** убирают повторные обращения к карте видимости чанков и `SavedDataStorage` на каждой попытке спавна и проверке коллизий внутри фазы (сбрасываются на точках безопасности и в конце фазы).
+  - **Кэш чанков `AreaChunkMemo` 64×64 на всю фазу с кэшированием `ABSENT`:** расширен с 32×32 до 64×64, запоминает отсутствующие чанки при `load = false`, сохраняется между областями внутри одной фазы (проверка замка 3×3 идёт до обращения к кэшу) и очищается, когда потоки засыпают в конце фазы.
+  - **Примитивная lock-free `ConcurrentLong2ObjectMap`:** обёртка над `ConcurrentHashMap<Long, V>` заменена на хэш-таблицу цепочек по `long` без боксинга (`VarHandle` acquire/release на чтение, copy-on-resize).
+  - **Кэш чанков на 2048 слотов на поток в `MobCountPass`:** сокращает повторные обращения к `getFullChunk` при параллельном подсчёте мобов.
+  - **`AreaGrid.owns` без деления:** два `Math.floorDiv` на каждый запрос чанка заменены проверками диапазона.
+  - **Парный A/B-замер (90 сетевых ботов, куча 16 ГБ, 8 потоков):** тик P50 `41,15 → 39,55 мс` (−3,9%), avg `43,51 → 42,59 мс` (−2,1%), P95 `55,5 → 53,0 мс` (−4,5%), аллокации `ChunkPos` −58% (−4,3 ГБ / 90 с), боксинг `Long` −88% (−2,1 ГБ / 90 с), собранный мусор G1 −23,7 ГБ (−7,3%), 0 нарушений замка.
+- **Чистка кода и рефакторинг (−4,7 тыс. строк, jar 746 → 593 КБ):**
+  - Удалены устаревший профилировщик `dryrun/`, проба `AreaProbe`, `ExperimentNoGlobalMobCapMixin` и неиспользуемый режим `trackerMode: "full"` (старые конфиги остаются обратно совместимыми).
+  - Раннее чтение конфига вынесено в `EarlyConfig`, системные свойства JVM — в `ThreadsProps`.
+  - `TrackerPhase` разбит (1 749 → 1 232 строки) с выделением `TrackerStaging` и `VmpBridge`.
+  - Добавлена явная очистка буферов и кэшей при остановке сервера (`SERVER_STOPPED`).
+- **Ускорение планировщика областей (`AreaPhase`):** очереди переведены с `ArrayList<Long>` на примитивные массивы (`long[]` + `boolean[]` с курсором), завершение и выдача следующей области объединены в один захват монитора, убраны лишние `notifyAll()` в середине фазы.
+
+</details>
 
 ## 0.1.1 — 2026-12-06
 
