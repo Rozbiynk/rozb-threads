@@ -45,7 +45,7 @@ class AreaChunkMemoTest {
 	@Test
 	void collisionOverwritesAndKeyIsChecked() {
 		AreaChunkMemo m = new AreaChunkMemo();
-		long k1 = pack(5, 5), k2 = pack(5 + 32, 5 - 64);
+		long k1 = pack(5, 5), k2 = pack(5 + 64, 5 - 128);
 		assertEquals(AreaChunkMemo.slot(k1), AreaChunkMemo.slot(k2));
 		m.put(k1, "1");
 		assertNull(m.get(k2), "в ячейке другой ключ — промах, не чужой чанк");
@@ -56,19 +56,31 @@ class AreaChunkMemoTest {
 	}
 
 	@Test
+	void absentMarkerIsStoredAndCleared() {
+		AreaChunkMemo m = new AreaChunkMemo();
+		long k = pack(-12, 34);
+		m.put(k, AreaChunkMemo.ABSENT);
+		assertSame(AreaChunkMemo.ABSENT, m.get(k));
+		assertEquals(1, m.size());
+		m.clear();
+		assertNull(m.get(k));
+		assertEquals(0, m.size());
+	}
+
+	@Test
 	void clearEmptiesOnlyUsedSlotsAndNullIsNotStored() {
 		AreaChunkMemo m = new AreaChunkMemo();
 		m.put(pack(0, 0), null);
 		assertEquals(0, m.size());
 		assertEquals(0, m.takeMisses());
-		for (int x = 0; x < 32; x++) for (int z = 0; z < 32; z++) m.put(pack(x, z), x + ":" + z);
+		for (int x = 0; x < 64; x++) for (int z = 0; z < 64; z++) m.put(pack(x, z), x + ":" + z);
 		assertEquals(AreaChunkMemo.SIZE, m.size());
 		m.clear();
 		assertEquals(0, m.size());
-		for (int x = 0; x < 32; x++) for (int z = 0; z < 32; z++) assertNull(m.get(pack(x, z)));
+		for (int x = 0; x < 64; x++) for (int z = 0; z < 64; z++) assertNull(m.get(pack(x, z)));
 		// после стирания список занятых снова с нуля: заполнение заново не выходит за массив
 		for (int round = 0; round < 3; round++) {
-			for (int x = -40; x < 40; x++) for (int z = -40; z < 40; z++) m.put(pack(x, z), "x");
+			for (int x = -80; x < 80; x++) for (int z = -80; z < 80; z++) m.put(pack(x, z), "x");
 			assertEquals(AreaChunkMemo.SIZE, m.size());
 			m.clear();
 		}

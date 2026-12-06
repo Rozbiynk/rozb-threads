@@ -107,9 +107,9 @@ public final class AreaPhase implements AutoCloseable {
 		}
 
 		// Памятка чанков потока — как ванильный кэш последних чанков у главного потока, которым поток области не
-		// пользуется. Читает и пишет только сам поток. Запись живёт, пока поток работает с одной областью и главный
-		// поток не трогал мир: сбрасывается при смене области и после каждой точки безопасности (номер прокачки).
-		// С ключом areaChunkCache вместо памятки на 4 записи — кэш 32×32 (AreaChunkMemo) с тем же сроком жизни.
+		// пользуется. Читает и пишет только сам поток. Запись живёт в пределах одной фазы, пока главный поток не
+		// трогал мир: сбрасывается после каждой точки безопасности (номер прокачки) и в конце фазы.
+		// С ключом areaChunkCache вместо памятки на 4 записи — кэш 64×64 (AreaChunkMemo) с тем же сроком жизни.
 		private static final int MEMO = 4;
 		private final long[] memoKey = new long[MEMO];
 		private final Object[] memoVal = new Object[MEMO];
@@ -117,6 +117,17 @@ public final class AreaPhase implements AutoCloseable {
 		private int memoSeq;
 		/** Кэш чанков (ключ {@code areaChunkCache}); создаётся при первой записи. Только сам поток. */
 		private AreaChunkMemo cache;
+		/** Кэш {@code ServerLevel.getWorldBorder()} на время фазы (до точки безопасности). Только сам поток. */
+		private Object borderLevel;
+		private Object borderVal;
+		private int borderSeq;
+		/** Кэш {@code ServerLevel.canSpawnEntitiesInChunk} на время фазы (до точки безопасности). Только сам поток. */
+		private Object spawnableLevel;
+		private int spawnableSeq;
+		private long[] spawnableKeys;
+		private int[] spawnableStamps;
+		private byte[] spawnableVals;
+		private int spawnableGen;
 		/** Фаза потока: по номеру её прокачки памятка узнаёт, что главный поток трогал мир. */
 		AreaPhase phase;
 
@@ -136,7 +147,7 @@ public final class AreaPhase implements AutoCloseable {
 			return null;
 		}
 
-		/** Запомнить чанк своего замка 3×3. Только из работы области. */
+		/** Запомнить чанк (или {@link AreaChunkMemo#ABSENT}) своего замка 3×3. Только из работы области. */
 		public void chunkMemo(Object owner, long key, Object chunk) {
 			int seq = phase.pumpSeq;
 			if (memoOwner != owner || memoSeq != seq) {
@@ -157,15 +168,66 @@ public final class AreaPhase implements AutoCloseable {
 			memoVal[0] = chunk;
 		}
 
+		/** Кэшированный {@code WorldBorder} уровня в текущей фазе или {@code null}. Только из работы области. */
+		public Object worldBorder(Object level) {
+			return borderLevel == level && borderSeq == phase.pumpSeq ? borderVal : null;
+		}
+
+		/** Запомнить {@code WorldBorder} уровня до точки безопасности или конца фазы. Только из работы области. */
+		public void worldBorder(Object level, Object border) {
+			borderLevel = level;
+			borderVal = border;
+			borderSeq = phase.pumpSeq;
+		}
+
+		/**
+		 * Кэш {@code ServerLevel.canSpawnEntitiesInChunk}: {@code 0} — промах, {@code 1} — {@code true},
+		 * {@code -1} — {@code false}. Только из работы области.
+		 */
+		public int spawnableGet(Object level, long chunkKey) {
+			if (spawnableLevel != level || spawnableSeq != phase.pumpSeq || spawnableStamps == null) return 0;
+			int slot = AreaChunkMemo.slot(chunkKey);
+			return spawnableStamps[slot] == spawnableGen && spawnableKeys[slot] == chunkKey ? spawnableVals[slot] : 0;
+		}
+
+		/** Запомнить результат {@code canSpawnEntitiesInChunk} до точки безопасности или конца фазы. Только из работы области. */
+		public void spawnablePut(Object level, long chunkKey, boolean value) {
+			int seq = phase.pumpSeq;
+			if (spawnableStamps == null) {
+				spawnableKeys = new long[AreaChunkMemo.SIZE];
+				spawnableStamps = new int[AreaChunkMemo.SIZE];
+				spawnableVals = new byte[AreaChunkMemo.SIZE];
+				spawnableGen = 1;
+				spawnableLevel = level;
+				spawnableSeq = seq;
+			} else if (spawnableLevel != level || spawnableSeq != seq) {
+				if (++spawnableGen == 0) {
+					java.util.Arrays.fill(spawnableStamps, 0);
+					spawnableGen = 1;
+				}
+				spawnableLevel = level;
+				spawnableSeq = seq;
+			}
+			int slot = AreaChunkMemo.slot(chunkKey);
+			spawnableKeys[slot] = chunkKey;
+			spawnableStamps[slot] = spawnableGen;
+			spawnableVals[slot] = value ? (byte) 1 : (byte) -1;
+		}
+
 		/** Включён ли у фазы потока кэш чанков (ключ {@code areaChunkCache}). */
 		public boolean chunkCache() {
 			return phase.chunkCache;
 		}
 
 		void memoClear() {
-			java.util.Arrays.fill(memoVal, null);
-			if (cache != null) cache.clear();
-			memoOwner = null;
+			if (memoOwner != null) {
+				java.util.Arrays.fill(memoVal, null);
+				if (cache != null) cache.clear();
+				memoOwner = null;
+			}
+			borderLevel = null;
+			borderVal = null;
+			spawnableLevel = null;
 		}
 
 		Worker(Runnable r, String name) {
@@ -277,7 +339,7 @@ public final class AreaPhase implements AutoCloseable {
 	}
 
 	/**
-	 * Кэш чанков потоков 32×32 ({@link AreaChunkMemo}) вместо памятки на 4 записи. Меняет главный поток вне фазы;
+	 * Кэш чанков потоков 64×64 ({@link AreaChunkMemo}) вместо памятки на 4 записи. Меняет главный поток вне фазы;
 	 * действует с областей, взятых после вызова.
 	 */
 	public void chunkCache(boolean on) {
@@ -416,6 +478,8 @@ public final class AreaPhase implements AutoCloseable {
 					System.nanoTime() - start, null, workNanos, maxAreaNanos, maxArea);
 			} finally {
 				work = null;
+				// конец фазы: между фазами главный поток меняет мир и выгружает чанки — кэши потоков устарели
+				pumpSeq++;
 			}
 		}
 	}
@@ -516,7 +580,10 @@ public final class AreaPhase implements AutoCloseable {
 					if (done || safepointReady || wakeWorkers || releasedLock || failure != null) mon.notifyAll();
 				}
 				while (true) {
-					if (closed) return;
+					if (closed) {
+						me.memoClear();
+						return;
+					}
 					if (work != null && !stop) {
 						int i = pick();
 						if (i >= 0) {
@@ -534,6 +601,8 @@ public final class AreaPhase implements AutoCloseable {
 							break;
 						}
 					}
+					// конец фазы (областей в очереди не осталось или фаза остановлена): освободить ссылки на чанки и мир до сна
+					if (work == null || stop || pendingLeft == 0) me.memoClear();
 					try {
 						mon.wait();
 					} catch (InterruptedException e) {
@@ -541,7 +610,6 @@ public final class AreaPhase implements AutoCloseable {
 					}
 				}
 			}
-			me.memoClear();
 			me.area = area;
 			me.stalled = 0;
 			me.ticking = null;
@@ -562,8 +630,6 @@ public final class AreaPhase implements AutoCloseable {
 			AreaChunkMemo cache = me.cache;
 			long hits = 0, misses = 0;
 			if (cache != null) {
-				// ссылки на чанки не держать до следующей области: чанк могут выгрузить между тиками
-				me.memoClear();
 				hits = cache.takeHits();
 				misses = cache.takeMisses();
 			}

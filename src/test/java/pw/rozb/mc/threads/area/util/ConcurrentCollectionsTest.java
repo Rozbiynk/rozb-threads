@@ -99,4 +99,70 @@ class ConcurrentCollectionsTest {
 		}
 		assertNull(err.get());
 	}
+
+	/**
+	 * Многопоточный стресс-тест примитивной {@link ConcurrentLong2ObjectMap}: одновременные чтения без блокировок,
+	 * записи с множественными расширениями таблицы (resize), удаления, {@code computeIfAbsent} и обход {@code entrySet}.
+	 * Постоянные ключи не должны пропадать ни на одном чтении, итоговый размер и содержимое обязаны сойтись точно.
+	 */
+	@Test
+	void primitiveMapStressWithConcurrentResizeAndReads() throws Exception {
+		ConcurrentLong2ObjectMap<String> m = new ConcurrentLong2ObjectMap<>();
+		for (long k = 0; k < 500; k++) m.put(k, "fixed-" + k);
+		AtomicReference<Throwable> err = new AtomicReference<>();
+		CountDownLatch stop = new CountDownLatch(1);
+		Thread[] readers = new Thread[4];
+		for (int r = 0; r < readers.length; r++) {
+			readers[r] = new Thread(() -> {
+				try {
+					while (stop.getCount() > 0) {
+						for (long k = 0; k < 500; k++) {
+							String v = m.get(k);
+							if (!("fixed-" + k).equals(v)) throw new AssertionError("пропал ключ " + k + ": " + v);
+							if (!m.containsKey(k)) throw new AssertionError("containsKey false для " + k);
+						}
+						int seen = 0;
+						for (var e : m.long2ObjectEntrySet()) {
+							if (e.getValue() == null) throw new AssertionError("null в entrySet");
+							seen++;
+						}
+						if (seen < 500) throw new AssertionError("entrySet потерял постоянные ключи: " + seen);
+					}
+				} catch (Throwable t) {
+					err.compareAndSet(null, t);
+				}
+			});
+			readers[r].start();
+		}
+		Thread[] writers = new Thread[4];
+		for (int w = 0; w < writers.length; w++) {
+			long base = 100_000L * (w + 1);
+			writers[w] = new Thread(() -> {
+				try {
+					for (int i = 0; i < 6_000; i++) {
+						long k = base + i;
+						m.put(k, "v" + k);
+						if ((i & 1) == 0) m.remove(k);
+						else m.computeIfAbsent(k + 50_000, key -> "c" + key);
+					}
+					for (int i = 0; i < 6_000; i++) {
+						long k = base + i;
+						if ((i & 1) != 0) {
+							if (!("v" + k).equals(m.remove(k))) throw new AssertionError("не удалился " + k);
+							if (!("c" + (k + 50_000)).equals(m.remove(k + 50_000))) throw new AssertionError("не удалился c " + k);
+						}
+					}
+				} catch (Throwable t) {
+					err.compareAndSet(null, t);
+				}
+			});
+			writers[w].start();
+		}
+		for (Thread t : writers) t.join();
+		stop.countDown();
+		for (Thread t : readers) t.join();
+		assertNull(err.get());
+		assertEquals(500, m.size());
+		for (long k = 0; k < 500; k++) assertEquals("fixed-" + k, m.get(k));
+	}
 }

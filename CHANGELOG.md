@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **JFR-driven hot-path optimizations (100% vanilla behavior preserved):**
+  - **Per-phase worker caches for `ServerLevel.canSpawnEntitiesInChunk` and `ServerLevel.getWorldBorder()`:** avoids
+    repeatedly probing the 100k-entry `chunkVisibility` map and `SavedDataStorage` on every spawn attempt and collision
+    check within a phase (invalidated on safepoints and phase end).
+  - **Phase-scoped 64×64 `AreaChunkMemo` with `ABSENT` caching:** expands the per-worker chunk cache from 32×32 to
+    64×64, caches missing chunks for `load = false` lookups, preserves entries across areas within a phase (checking
+    the 3×3 lock before cache lookup), and clears references when workers park at phase end.
+  - **Lock-free primitive `ConcurrentLong2ObjectMap`:** replaced the `ConcurrentHashMap<Long, V>` wrapper with a
+    zero-boxing open-chaining primitive `long` hash table (`VarHandle` acquire/release reads, copy-on-resize).
+  - **Per-thread 2048-slot chunk cache in `MobCountPass`:** cuts repeated `getFullChunk` holder lookups across scattered
+    entities in parallel mob counting.
+  - **Division-free `AreaGrid.owns`:** replaces two `Math.floorDiv` calls per chunk access with range checks.
+  - **Measured A/B impact (90 real network bots, 16 GiB heap, 8 threads):** tick P50 41.15 → 39.55 ms (−3.9%), avg
+    43.51 → 42.59 ms (−2.1%), P95 55.5 → 53.0 ms (−4.5%), `ChunkPos` allocations −58% (−4.3 GB / 90 s), `Long`
+    boxing −88% (−2.1 GB / 90 s), G1 reclaimed garbage −23.7 GB (−7.3%), 0 lock violations.
 - **Codebase cleanup & refactoring (−4.7k LoC, jar 746 KiB → 590 KiB):**
   - Removed legacy `dryrun/` profiler, stage 2.1 `AreaProbe`, `ExperimentNoGlobalMobCapMixin`, and unused experimental
     `trackerMode: "full"` (legacy configs with `"dryRun"` or `"trackerMode": "full"` remain backwards-compatible).

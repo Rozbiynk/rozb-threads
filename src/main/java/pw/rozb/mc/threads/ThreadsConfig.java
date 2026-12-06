@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  * <p>{@code trackerPool} — в режиме {@code compute} тик трекеров зоны и обход шага 0 фазы трекера идут в пуле
  * ({@code TrackerPhase}).
  *
- * <p>{@code areaChunkCache} — кэш чанков потока области 32×32 вместо памятки на 4 записи и чтение чанка на входе
+ * <p>{@code areaChunkCache} — кэш чанков потока области 64×64 вместо памятки на 4 записи и чтение чанка на входе
  * {@code Level.getChunk}, мимо обёртки C2ME ({@code AreaChunkMemo}, {@code AreaLevelChunkMixin}).
  *
  * <p>{@code fastLayouts} — раскладка чанков по областям пересобирается, только когда сменились записанные чанки

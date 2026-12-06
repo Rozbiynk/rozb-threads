@@ -117,7 +117,7 @@ public final class RozbThreads implements ModInitializer {
 		boolean chunkCache = c.areaChunkCache() && AreaGate.blocked() == null;
 		AreaRuntime.chunkCache(chunkCache);
 		if (chunkCache && c.stages().entities()) {
-			LOG.warn("Кэш чанков потоков областей включён (areaChunkCache, опытный): кэш 32×32 и чтение на входе Level.getChunk");
+			LOG.warn("Кэш чанков потоков областей включён (areaChunkCache, опытный): кэш 64×64 и чтение на входе Level.getChunk");
 		}
 		pw.rozb.mc.threads.area.AreaViolations.strict(c.violationMode() == ThreadsConfig.ViolationMode.STRICT);
 		// инварианты фазы областей на барьере — только strict (стенд); в soft не стоят ничего

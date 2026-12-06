@@ -423,56 +423,89 @@ class AreaPhaseTest {
 	}
 
 	@Test
-	void chunkMemoLivesWithinOneAreaAndUntilSafepoint() {
-		phase = new AreaPhase(2, "t-memo-");
+	void chunkMemoLivesAcrossAreasWithinPhaseAndResetsOnSafepointAndPhaseEnd() {
+		phase = new AreaPhase(1, "t-memo-");
 		Object store = new Object(), other = new Object();
 		List<String> bad = java.util.Collections.synchronizedList(new ArrayList<>());
-		AreaPhase.Result r = phase.run(new long[] {AreaGrid.key(0, 0), AreaGrid.key(10, 0), AreaGrid.key(20, 0)}, a -> {
+		// внутри одной фазы без точек безопасности памятка переживает смену области
+		AreaPhase.Result r1 = phase.run(new long[] {AreaGrid.key(0, 0), AreaGrid.key(10, 0)}, a -> {
 			AreaPhase.Worker w = AreaPhase.currentWorker();
-			// новая область — пустая памятка, даже если поток только что работал с другой
-			if (w.chunkMemo(store, 1L) != null) bad.add("памятка пережила смену области");
-			for (long k = 1; k <= 4; k++) w.chunkMemo(store, k, "чанк " + k);
-			if (!"чанк 1".equals(w.chunkMemo(store, 1L))) bad.add("запись потерялась");
-			if (w.chunkMemo(other, 1L) != null) bad.add("запись другого хранилища");
-			w.chunkMemo(store, 5L, "чанк 5");
-			if (w.chunkMemo(store, 1L) != null) bad.add("самая старая запись не вытеснена");
-			if (!"чанк 5".equals(w.chunkMemo(store, 5L)) || !"чанк 2".equals(w.chunkMemo(store, 2L))) bad.add("вытеснена не та запись");
-			phase.safepoint("сброс");
-			if (w.chunkMemo(store, 5L) != null) bad.add("памятка пережила точку безопасности");
-			w.chunkMemo(store, 6L, "чанк 6");
-			if (!"чанк 6".equals(w.chunkMemo(store, 6L))) bad.add("после точки безопасности запись не легла");
+			if (AreaGrid.x(a) == 0) {
+				for (long k = 1; k <= 4; k++) w.chunkMemo(store, k, "чанк " + k);
+				if (!"чанк 1".equals(w.chunkMemo(store, 1L))) bad.add("запись потерялась");
+				if (w.chunkMemo(other, 1L) != null) bad.add("запись другого хранилища");
+				w.chunkMemo(store, 5L, "чанк 5");
+				if (w.chunkMemo(store, 1L) != null) bad.add("самая старая запись не вытеснена");
+				if (!"чанк 5".equals(w.chunkMemo(store, 5L)) || !"чанк 2".equals(w.chunkMemo(store, 2L))) bad.add("вытеснена не та запись");
+			} else {
+				if (!"чанк 5".equals(w.chunkMemo(store, 5L))) bad.add("памятка не пережила смену области в той же фазе");
+				phase.safepoint("сброс");
+				if (w.chunkMemo(store, 5L) != null) bad.add("памятка пережила точку безопасности");
+				w.chunkMemo(store, 6L, "чанк 6");
+				if (!"чанк 6".equals(w.chunkMemo(store, 6L))) bad.add("после точки безопасности запись не легла");
+			}
 		}, reqs -> { }, 10 * SECOND);
-		assertEquals(AreaPhase.Outcome.DONE, r.outcome());
+		assertEquals(AreaPhase.Outcome.DONE, r1.outcome());
+		// новая фаза — памятка обязательно пуста
+		AreaPhase.Result r2 = phase.run(new long[] {AreaGrid.key(0, 0)}, a -> {
+			AreaPhase.Worker w = AreaPhase.currentWorker();
+			if (w.chunkMemo(store, 6L) != null) bad.add("памятка пережила конец фазы");
+		}, NO_PUMP, 10 * SECOND);
+		assertEquals(AreaPhase.Outcome.DONE, r2.outcome());
 		assertEquals(List.of(), bad);
 		// без ключа areaChunkCache кэша нет — и счётчиков тоже
 		assertEquals(new AreaPhase.CacheStats(0, 0), phase.takeChunkCacheStats());
 	}
 
 	@Test
-	void chunkCacheLivesWithinOneAreaAndUntilSafepoint() {
-		phase = new AreaPhase(2, "t-cache-");
+	void chunkCacheAndPhaseCachesLiveAcrossAreasAndResetOnSafepointAndPhaseEnd() {
+		phase = new AreaPhase(1, "t-cache-");
 		phase.chunkCache(true);
 		Object store = new Object(), other = new Object();
+		Object levelA = new Object(), levelB = new Object(), borderA = new Object();
 		List<String> bad = java.util.Collections.synchronizedList(new ArrayList<>());
-		AreaPhase.Result r = phase.run(new long[] {AreaGrid.key(0, 0), AreaGrid.key(10, 0), AreaGrid.key(20, 0)}, a -> {
+		AreaPhase.Result r1 = phase.run(new long[] {AreaGrid.key(0, 0), AreaGrid.key(10, 0)}, a -> {
 			AreaPhase.Worker w = AreaPhase.currentWorker();
 			if (!w.chunkCache()) bad.add("кэш не включён");
-			// новая область — пустой кэш, даже если поток только что работал с другой
-			if (w.chunkMemo(store, 1L) != null) bad.add("кэш пережил смену области");
-			for (long k = 1; k <= 20; k++) w.chunkMemo(store, k, "чанк " + k);
-			// 20 записей — не 4: ничего не вытеснено
-			if (!"чанк 1".equals(w.chunkMemo(store, 1L)) || !"чанк 20".equals(w.chunkMemo(store, 20L))) bad.add("запись потерялась");
-			if (w.chunkMemo(other, 1L) != null) bad.add("запись другого хранилища");
-			phase.safepoint("сброс");
-			if (w.chunkMemo(store, 20L) != null) bad.add("кэш пережил точку безопасности");
-			w.chunkMemo(store, 21L, "чанк 21");
-			if (!"чанк 21".equals(w.chunkMemo(store, 21L))) bad.add("после точки безопасности запись не легла");
-			if (w.chunkMemo(store, 1L) != null) bad.add("старая запись после точки безопасности");
+			if (AreaGrid.x(a) == 0) {
+				for (long k = 1; k <= 20; k++) w.chunkMemo(store, k, "чанк " + k);
+				if (!"чанк 1".equals(w.chunkMemo(store, 1L)) || !"чанк 20".equals(w.chunkMemo(store, 20L))) bad.add("запись потерялась");
+				if (w.chunkMemo(other, 1L) != null) bad.add("запись другого хранилища");
+				w.worldBorder(levelA, borderA);
+				if (w.worldBorder(levelA) != borderA || w.worldBorder(levelB) != null) bad.add("worldBorder кэш неверен");
+				w.spawnablePut(levelA, 100L, true);
+				w.spawnablePut(levelA, 101L, false);
+				if (w.spawnableGet(levelA, 100L) != 1 || w.spawnableGet(levelA, 101L) != -1 || w.spawnableGet(levelB, 100L) != 0) {
+					bad.add("spawnable кэш неверен");
+				}
+			} else {
+				// вторая область той же фазы видит чанки, border и spawnable первой области
+				if (!"чанк 20".equals(w.chunkMemo(store, 20L))) bad.add("кэш не пережил смену области");
+				if (w.worldBorder(levelA) != borderA) bad.add("worldBorder не пережил смену области");
+				if (w.spawnableGet(levelA, 100L) != 1 || w.spawnableGet(levelA, 101L) != -1) bad.add("spawnable не пережил смену области");
+				phase.safepoint("сброс");
+				if (w.chunkMemo(store, 20L) != null) bad.add("кэш пережил точку безопасности");
+				if (w.worldBorder(levelA) != null) bad.add("worldBorder пережил точку безопасности");
+				if (w.spawnableGet(levelA, 100L) != 0) bad.add("spawnable пережил точку безопасности");
+				w.chunkMemo(store, 21L, "чанк 21");
+				if (!"чанк 21".equals(w.chunkMemo(store, 21L))) bad.add("после точки безопасности запись не легла");
+				if (w.chunkMemo(store, 1L) != null) bad.add("старая запись после точки безопасности");
+				w.worldBorder(levelA, borderA);
+				w.spawnablePut(levelA, 200L, true);
+			}
 		}, reqs -> { }, 10 * SECOND);
-		assertEquals(AreaPhase.Outcome.DONE, r.outcome());
+		assertEquals(AreaPhase.Outcome.DONE, r1.outcome());
+		// следующая фаза — все кэши пусты
+		AreaPhase.Result r2 = phase.run(new long[] {AreaGrid.key(0, 0)}, a -> {
+			AreaPhase.Worker w = AreaPhase.currentWorker();
+			if (w.chunkMemo(store, 21L) != null) bad.add("кэш чанков пережил конец фазы");
+			if (w.worldBorder(levelA) != null) bad.add("worldBorder пережил конец фазы");
+			if (w.spawnableGet(levelA, 200L) != 0) bad.add("spawnable пережил конец фазы");
+		}, NO_PUMP, 10 * SECOND);
+		assertEquals(AreaPhase.Outcome.DONE, r2.outcome());
 		assertEquals(List.of(), bad);
-		// на область: попаданий 3 (чанк 1, чанк 20, чанк 21), промахов 21 (положено после промаха)
-		assertEquals(new AreaPhase.CacheStats(9, 63), phase.takeChunkCacheStats());
+		// попаданий: 4 (чанк 1, чанк 20 в области 0; чанк 20 и чанк 21 в области 1), промахов: 21
+		assertEquals(new AreaPhase.CacheStats(4, 21), phase.takeChunkCacheStats());
 		assertEquals(new AreaPhase.CacheStats(0, 0), phase.takeChunkCacheStats());
 	}
 }

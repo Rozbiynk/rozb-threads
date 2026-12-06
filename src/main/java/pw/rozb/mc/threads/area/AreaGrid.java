@@ -33,8 +33,10 @@ public final class AreaGrid {
 
 	/** Лежит ли чанк внутри замка 3×3 области {@code owner}. */
 	public static boolean owns(long owner, int chunkX, int chunkZ, int size) {
-		long c = ofChunk(chunkX, chunkZ, size);
-		return Math.abs((long) x(owner) - x(c)) <= 1 && Math.abs((long) z(owner) - z(c)) <= 1;
+		long s = size;
+		long ax = x(owner), az = z(owner);
+		return chunkX >= (ax - 1) * s && chunkX < (ax + 2) * s
+			&& chunkZ >= (az - 1) * s && chunkZ < (az + 2) * s;
 	}
 
 	public static String text(long key) {

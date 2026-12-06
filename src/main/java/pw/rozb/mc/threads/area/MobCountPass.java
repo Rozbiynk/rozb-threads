@@ -25,6 +25,7 @@ import pw.rozb.mc.threads.tracker.TrackerPool;
 import pw.rozb.mc.threads.tracker.TrackerRuntime;
 
 import java.util.ArrayList;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
@@ -45,6 +46,46 @@ final class MobCountPass {
 	private static final MobCategory[] CATS = MobCategory.values();
 	private static final int CHUNK = 512;
 	private static final long TIMEOUT_NANOS = 5_000_000_000L;
+
+	/**
+	 * Прямой кэш готовых чанков одного потока пула на один проход {@link #run}: сущности в {@code getAllEntities()}
+	 * разбросаны по разным чанкам, поэтому кэш на 1 запись почти всегда промахивается в C2ME. Кэширует и отсутствие
+	 * чанка ({@code state == 2}); очищается по списку занятых слотов сразу после барьера, чтобы не держать ссылки.
+	 */
+	private static final class ChunkCache {
+		private static final int SIZE = 2048;
+		private static final int SHIFT = 53; // 64 - 11
+		private final long[] keys = new long[SIZE];
+		private final LevelChunk[] vals = new LevelChunk[SIZE];
+		/** {@code 0} — пусто, {@code 1} — чанк есть, {@code 2} — чанка нет ({@code null}). */
+		private final byte[] state = new byte[SIZE];
+		private final int[] used = new int[SIZE];
+		private int usedN;
+		private int runId;
+
+		static int slot(long key) {
+			return (int) ((key * 0x9E3779B97F4A7C15L) >>> SHIFT);
+		}
+
+		void prepare(int id) {
+			if (runId != id) {
+				clear();
+				runId = id;
+			}
+		}
+
+		void clear() {
+			LevelChunk[] v = vals;
+			byte[] s = state;
+			int[] u = used;
+			for (int i = 0, n = usedN; i < n; i++) {
+				int idx = u[i];
+				v[idx] = null;
+				s[idx] = 0;
+			}
+			usedN = 0;
+		}
+	}
 
 	/** Итог: ванильное состояние спавна и счётчики категорий по областям. */
 	record Result(NaturalSpawner.SpawnState state, Long2ObjectOpenHashMap<Object2IntOpenHashMap<MobCategory>> counts,
@@ -80,6 +121,13 @@ final class MobCountPass {
 	private Entity[] buf = new Entity[4096];
 	private Part[] parts = new Part[0];
 	private Class<?> rawClass;
+	private int runId;
+	private final CopyOnWriteArrayList<ChunkCache> allCaches = new CopyOnWriteArrayList<>();
+	private final ThreadLocal<ChunkCache> threadCache = ThreadLocal.withInitial(() -> {
+		ChunkCache c = new ChunkCache();
+		allCaches.add(c);
+		return c;
+	});
 
 	Result run(ServerLevel level, int spawnableChunkCount, Class<?> entitiesClass, NaturalSpawner.ChunkGetter getter,
 			LocalMobCapCalculator localMobCap, int areaSize) {
@@ -111,10 +159,11 @@ final class MobCountPass {
 		final Entity[] all = b;
 		final int total = n;
 		final Part[] ps = parts;
+		final int id = ++runId;
 		TrackerPool.StepResult r;
 		try {
 			r = pool.run("счёт мобов", chunks, 1, c -> count(all, c * CHUNK, Math.min(total, c * CHUNK + CHUNK), ps[c], sim,
-				getter, areaSize), TIMEOUT_NANOS);
+				getter, areaSize, threadCache.get(), id), TIMEOUT_NANOS);
 		} catch (RuntimeException e) {
 			java.util.Arrays.fill(all, 0, n, null);
 			return null;
@@ -125,6 +174,8 @@ final class MobCountPass {
 			TrackerRuntime.sharedStepFailed("счёт мобов", pool, r);
 			return null;
 		}
+		// все потоки пула на барьере: освобождаем ссылки на чанки до следующего тика
+		for (ChunkCache cc : allCaches) cc.clear();
 
 		PotentialCalculator potential = new PotentialCalculator();
 		int[] sum = new int[CATS.length];
@@ -154,11 +205,12 @@ final class MobCountPass {
 
 	/** Кусок массива: то же, что тело ванильного цикла {@code createState}, но в накопитель куска. Поток пула. */
 	private static void count(Entity[] all, int from, int to, Part p, Long2ByteMap sim, NaturalSpawner.ChunkGetter getter,
-			int areaSize) {
+			int areaSize, ChunkCache cc, int runId) {
 		p.reset();
-		boolean asked = false;
-		long lastKey = 0;
-		LevelChunk lastChunk = null;
+		cc.prepare(runId);
+		long[] ck = cc.keys;
+		LevelChunk[] cv = cc.vals;
+		byte[] cs = cc.state;
 		long lastArea = 0;
 		int[] lastCounts = null;
 		for (int i = from; i < to; i++) {
@@ -169,16 +221,19 @@ final class MobCountPass {
 			if (category == MobCategory.MISC) continue;
 			BlockPos pos = e.blockPosition();
 			long key = ChunkPos.pack(pos);
+			int slot = ChunkCache.slot(key);
+			byte st = cs[slot];
 			LevelChunk chunk;
-			if (asked && key == lastKey) {
-				chunk = lastChunk;
+			if (st != 0 && ck[slot] == key) {
+				chunk = st == 1 ? cv[slot] : null;
 			} else {
 				p.found = null;
 				getter.query(key, p);
 				chunk = p.found;
-				lastKey = key;
-				lastChunk = chunk;
-				asked = true;
+				if (st == 0) cc.used[cc.usedN++] = slot;
+				ck[slot] = key;
+				cv[slot] = chunk;
+				cs[slot] = chunk != null ? (byte) 1 : (byte) 2;
 			}
 			if (chunk == null) continue;
 			//#if MC>=26.3

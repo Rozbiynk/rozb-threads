@@ -41,7 +41,7 @@ public final class AreaRuntime {
 	}
 
 	/**
-	 * Кэш чанков потоков 32×32 вместо памятки на 4 записи (ключ конфига {@code areaChunkCache}, опытный). Задаёт мод при
+	 * Кэш чанков потоков 64×64 вместо памятки на 4 записи (ключ конфига {@code areaChunkCache}, опытный). Задаёт мод при
 	 * запуске, до первой фазы.
 	 */
 	public static void chunkCache(boolean on) {

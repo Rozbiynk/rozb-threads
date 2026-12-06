@@ -20,7 +20,7 @@ import pw.rozb.mc.threads.area.AreaPhase;
  * 4 записи (поиск holder в картах C2ME).
  *
  * <p>Здесь вызов {@code ChunkSource.getChunk} потоком области уходит сразу в наш путь
- * ({@link AreaChunkSource#rozbThreads$areaChunk} — тот же, что вставка в начало {@code getChunk}: кэш 32×32, проверка
+ * ({@link AreaChunkSource#rozbThreads$areaChunk} — тот же, что вставка в начало {@code getChunk}: кэш 64×64, проверка
  * замка, holder, загрузка через точку безопасности). Обёртка C2ME только записывает, что поток ждёт загрузку, — без неё
  * меняется лишь отчёт C2ME о зависшем потоке. Остальным потокам и выключенному кэшу — исходный вызов. Перехват вызова, а
  * не вставка в начало метода: вставке с отменой нужен объект {@code CallbackInfoReturnable} на каждый вызов, в том

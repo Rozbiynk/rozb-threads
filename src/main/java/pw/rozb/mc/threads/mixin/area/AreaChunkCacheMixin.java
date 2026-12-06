@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import pw.rozb.mc.threads.area.AreaChunkMemo;
 import pw.rozb.mc.threads.area.AreaChunkSource;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
@@ -44,18 +45,28 @@ public abstract class AreaChunkCacheMixin implements AreaChunkSource {
 
 	@Override
 	public ChunkAccess rozbThreads$areaChunk(AreaPhase.Worker w, int x, int z, ChunkStatus status, boolean load) {
+		// проверка замка 3×3 до кэша: кэш живёт на всю фазу и может содержать чанки прошлых областей потока
+		boolean owned = AreaGrid.owns(w.area(), x, z, AreaRuntime.areaSize());
+		// старты структур читаются и за замком: после генерации они не меняются (спавнер ищет структуру в 8+ чанках)
+		if (!owned && status != ChunkStatus.STRUCTURE_STARTS) AreaViolations.chunk(w, x, z, "чтение чанка");
 		long key = ChunkPos.pack(x, z);
 		boolean full = status == ChunkStatus.FULL;
-		// памятка потока: готовый чанк своего замка, уже проверенный и не менявшийся с тех пор
-		if (full && w.chunkMemo(this, key) instanceof ChunkAccess memo) return memo;
-		// старты структур читаются и за замком: после генерации они не меняются (спавнер ищет структуру в 8+ чанках)
-		boolean owned = AreaGrid.owns(w.area(), x, z, AreaRuntime.areaSize());
-		if (status != ChunkStatus.STRUCTURE_STARTS && !owned) AreaViolations.chunk(w, x, z, "чтение чанка");
+		// кэш потока: готовый чанк (или его отсутствие при load=false) в пределах фазы до точки безопасности
+		if (full && owned) {
+			Object memo = w.chunkMemo(this, key);
+			if (memo != null) {
+				if (memo != AreaChunkMemo.ABSENT) return (ChunkAccess) memo;
+				if (!load) return null;
+			}
+		}
 		ChunkHolder h = getVisibleChunkIfPresent(key);
 		ChunkAccess c = h == null ? null : h.getChunkIfPresent(status);
 		if (c == null && load) c = AreaRuntime.loadChunk((ServerChunkCache) (Object) this, x, z, status);
 		// чужой чанк не запоминается: каждое обращение за замок должно попасть в учёт нарушений
-		if (c != null && full && owned) w.chunkMemo(this, key, c);
+		if (full && owned) {
+			if (c != null) w.chunkMemo(this, key, c);
+			else if (!load) w.chunkMemo(this, key, AreaChunkMemo.ABSENT);
+		}
 		return c;
 	}
 
@@ -63,16 +74,23 @@ public abstract class AreaChunkCacheMixin implements AreaChunkSource {
 	@Inject(method = "getChunkNow(II)Lnet/minecraft/world/level/chunk/LevelChunk;", at = @At("HEAD"), cancellable = true, require = 1)
 	private void rozbThreads$areaGetChunkNow(int x, int z, CallbackInfoReturnable<LevelChunk> cir) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
-		long key = ChunkPos.pack(x, z);
-		if (w.chunkMemo(this, key) instanceof LevelChunk memo) {
-			cir.setReturnValue(memo);
-			return;
-		}
 		boolean owned = AreaGrid.owns(w.area(), x, z, AreaRuntime.areaSize());
 		if (!owned) AreaViolations.chunk(w, x, z, "чтение чанка");
+		long key = ChunkPos.pack(x, z);
+		if (owned) {
+			Object memo = w.chunkMemo(this, key);
+			if (memo == AreaChunkMemo.ABSENT) {
+				cir.setReturnValue(null);
+				return;
+			}
+			if (memo instanceof LevelChunk lc) {
+				cir.setReturnValue(lc);
+				return;
+			}
+		}
 		ChunkHolder h = getVisibleChunkIfPresent(key);
 		LevelChunk c = h != null && h.getChunkIfPresent(ChunkStatus.FULL) instanceof LevelChunk lc ? lc : null;
-		if (c != null && owned) w.chunkMemo(this, key, c);
+		if (owned) w.chunkMemo(this, key, c != null ? c : AreaChunkMemo.ABSENT);
 		cir.setReturnValue(c);
 	}
 }
