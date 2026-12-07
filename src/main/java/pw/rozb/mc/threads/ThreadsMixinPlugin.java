@@ -380,7 +380,10 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		}
 		// автосохранение со сроком : без autosave.spread — ни одного миксина, сохранение ванильное
 		if (mixinClassName.contains(".mixin.autosave.")) {
-			return config.autosave().spread();
+			if (!config.autosave().spread()) return false;
+			if (mixinClassName.endsWith("AutosaveEntityManagerMixin")) return config.autosave().spreadEntities();
+			if (mixinClassName.endsWith("AutosavePlayerListMixin")) return config.autosave().spreadPlayers();
+			return true;
 		}
 		// этап 1: без stages.tracker — ни одного миксина фазы трекера (откат этапа = мода в трекере нет)
 		if (mixinClassName.contains(".mixin.tracker.")) {

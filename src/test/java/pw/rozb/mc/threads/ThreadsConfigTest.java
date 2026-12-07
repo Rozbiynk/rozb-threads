@@ -361,6 +361,16 @@ class ThreadsConfigTest {
 		}
 		assertEquals(1, ThreadsConfig.parse("{\"autosave\":{\"spread\":true,\"spreadSeconds\":1}}").config().autosave().spreadSeconds());
 		assertEquals(240, ThreadsConfig.parse("{\"autosave\":{\"spread\":true,\"spreadSeconds\":240}}").config().autosave().spreadSeconds());
+		assertTrue(d.toJsonString().contains("\"spreadEntities\": true"));
+		assertTrue(d.toJsonString().contains("\"spreadPlayers\": true"));
+		ThreadsConfig.Result custom = ThreadsConfig.parse(
+			"{\"autosave\":{\"spread\":true,\"spreadSeconds\":30,\"spreadEntities\":false,\"spreadPlayers\":true}}");
+		assertTrue(custom.warnings().isEmpty(), custom.warnings().toString());
+		assertEquals(new ThreadsConfig.Autosave(true, 30, false, true), custom.config().autosave());
+		assertEquals(custom.config(), ThreadsConfig.parse(custom.config().toJsonString()).config());
+		ThreadsConfig.Result noPlayers = ThreadsConfig.parse("{\"autosave\":{\"spreadPlayers\":false}}");
+		assertTrue(noPlayers.warnings().isEmpty(), noPlayers.warnings().toString());
+		assertEquals(new ThreadsConfig.Autosave(true, 30, true, false), noPlayers.config().autosave());
 	}
 
 	@Test

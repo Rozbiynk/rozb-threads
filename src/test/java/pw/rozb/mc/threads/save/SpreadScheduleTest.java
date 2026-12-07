@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -257,12 +258,39 @@ class SpreadScheduleTest {
 	@Test
 	void formatAutoSavePlannedAndUnplanned() {
 		assertEquals(
-			"плановое: всего 6120 мс (players 1500, levelData 200, chunks 10 [startSpread 4], entities 4000, other 410; чанков 1840, миров 2)",
+			"плановое: всего 6120 мс (players 1500, levelData 200, chunks 10 [startSpread 4], entities 4000, other 410; чанков 1840, энтити-чанков 620, игроков 12, миров 2)",
 			SpreadSave.formatAutoSave(true, 6_120_000_000L, 1_500_000_000L, 200_000_000L, 10_000_000L, 4_200_000L,
-				4_000_000_000L, 1840, 2));
+				4_000_000_000L, 1840, 620, 12, 2));
 		assertEquals(
-			"неплановое: всего 850 мс (players 100, levelData 50, chunks 300 [startSpread 0], entities 350, other 50; чанков 0, миров 0)",
+			"неплановое: всего 850 мс (players 100, levelData 50, chunks 300 [startSpread 0], entities 350, other 50; чанков 0, энтити-чанков 0, игроков 0, миров 0)",
 			SpreadSave.formatAutoSave(false, 850_000_000L, 100_000_000L, 50_000_000L, 300_000_000L, 0L, 350_000_000L,
-				0, 0));
+				0, 0, 0, 0));
+	}
+
+	@Test
+	void spreadPlayersDeduplicatesAndPreservesOrderAndSchedule() {
+		SpreadPlayers sp = new SpreadPlayers(T0, D);
+		UUID u1 = new UUID(0, 1), u2 = new UUID(0, 2), u3 = new UUID(0, 3);
+		assertTrue(sp.add(u1));
+		assertFalse(sp.add(u1));
+		assertFalse(sp.add(null));
+		assertTrue(sp.add(u2));
+		assertTrue(sp.add(u3));
+		assertEquals(3, sp.added());
+		assertEquals(3, sp.remaining());
+		// через 10 с из 30 положен 1 из 3
+		assertEquals(0, sp.due(T0 + 9 * S));
+		assertEquals(1, sp.due(T0 + 10 * S));
+		assertEquals(u1, sp.poll());
+		assertEquals(2, sp.remaining());
+		// пауза сдвигает срок
+		sp.pause(5 * S);
+		assertEquals(5 * S, sp.pausedNanos());
+		assertFalse(sp.overdue(T0 + D + 5 * S - 1));
+		assertTrue(sp.overdue(T0 + D + 5 * S));
+		assertEquals(2, sp.due(T0 + D + 5 * S));
+		assertEquals(u2, sp.poll());
+		assertEquals(u3, sp.poll());
+		assertTrue(sp.isEmpty());
 	}
 }

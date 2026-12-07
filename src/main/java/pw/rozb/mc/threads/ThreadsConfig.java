@@ -91,8 +91,8 @@ public record ThreadsConfig(
 	/** Файл рядом с {@code config.json}, где хранится сгенерированное анонимное имя {@code auto-xxxxxxxx}. */
 	public static final String INSTANCE_ID_FILE = ".instance-id";
 	/** Служебная пометка в разделе {@code autosave} генерируемого конфига. */
-	public static final String AUTOSAVE_NOTE = "Увеличивает окно возможной потери блоков при аварийном падении сервера "
-		+ "на spreadSeconds секунд (на /save-all и штатную остановку не влияет)";
+	public static final String AUTOSAVE_NOTE = "Увеличивает окно возможной потери блоков, сущностей и данных игроков "
+		+ "при аварийном падении сервера на spreadSeconds секунд (на /save-all, выход игрока и штатную остановку не влияет)";
 
 	/** Конфиг без режима «только статистика» (с {@code globalMobCap}). */
 	public ThreadsConfig(Stages stages, int areaSizeChunks, int poolThreads, ViolationMode violationMode,
@@ -157,15 +157,20 @@ public record ThreadsConfig(
 	}
 
 	/**
-	 * Плановое автосохранение со сроком : изменённые к автосохранению чанки пишутся не одним тиком, а
-	 * равномерно за {@code spreadSeconds} секунд. Цена — этот срок добавляется к окну потери блоков при падении сервера.
-	 * Остановка, {@code /save-all}, выгрузка чанка, сущности и POI — по ванили. Смена — перезапуск (миксины ставятся
-	 * только при {@code spread: true}).
+	 * Плановое автосохранение со сроком: изменённые чанки, чанки сущностей ({@code spreadEntities}) и данные игроков
+	 * ({@code spreadPlayers}) пишутся не одним тиком, а равномерно за {@code spreadSeconds} секунд. Цена — этот срок
+	 * добавляется к окну потери данных при аварийном падении сервера. Остановка, {@code /save-all}, выгрузка чанка и
+	 * выход игрока — по ванили. Смена — перезапуск (миксины ставятся только при включённых флагах).
 	 */
-	public record Autosave(boolean spread, int spreadSeconds) {
+	public record Autosave(boolean spread, int spreadSeconds, boolean spreadEntities, boolean spreadPlayers) {
 		public static final int SECONDS_MIN = 1, SECONDS_MAX = 240, SECONDS_DEFAULT = 30;
 		public static final Autosave OFF = new Autosave(false, SECONDS_DEFAULT);
 		public static final Autosave DEFAULT = new Autosave(true, SECONDS_DEFAULT);
+
+		/** Совместимый конструктор: включает растяжку и сущностей, и игроков. */
+		public Autosave(boolean spread, int spreadSeconds) {
+			this(spread, spreadSeconds, true, true);
+		}
 	}
 
 	/**
@@ -525,7 +530,9 @@ public record ThreadsConfig(
 		JsonObject a = o.getAsJsonObject("autosave");
 		boolean spread = readBool(a, "autosave", "spread", def.spread(), w);
 		int seconds = readInt(a, "autosave.", "spreadSeconds", def.spreadSeconds(), Autosave.SECONDS_MIN, Autosave.SECONDS_MAX, w);
-		return new Autosave(spread, seconds);
+		boolean spreadEntities = readBool(a, "autosave", "spreadEntities", def.spreadEntities(), w);
+		boolean spreadPlayers = readBool(a, "autosave", "spreadPlayers", def.spreadPlayers(), w);
+		return new Autosave(spread, seconds, spreadEntities, spreadPlayers);
 	}
 
 	private static Fixes readFixes(JsonObject o, Fixes def, List<String> w) {
@@ -683,6 +690,8 @@ public record ThreadsConfig(
 		as.add("_note", new JsonPrimitive(AUTOSAVE_NOTE));
 		as.add("spread", new JsonPrimitive(autosave.spread()));
 		as.add("spreadSeconds", new JsonPrimitive(autosave.spreadSeconds()));
+		as.add("spreadEntities", new JsonPrimitive(autosave.spreadEntities()));
+		as.add("spreadPlayers", new JsonPrimitive(autosave.spreadPlayers()));
 		o.add("autosave", as);
 		// отладочная отправка пишется всегда: владелец видит "enabled": false и где её включить. Пустое имя (ещё не
 		// создано) и зарезервированный includeProfile: false не пишутся — разбор даёт то же самое

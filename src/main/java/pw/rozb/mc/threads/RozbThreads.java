@@ -315,10 +315,16 @@ public final class RozbThreads implements ModInitializer {
 		boolean spread = active && c.autosave().spread()
 			&& SpreadSave.Host.class.isAssignableFrom(net.minecraft.server.level.ChunkMap.class)
 			&& SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
+		boolean spreadEnt = spread && c.autosave().spreadEntities()
+			&& SpreadSave.EntityHost.class.isAssignableFrom(net.minecraft.world.level.entity.PersistentEntitySectionManager.class);
+		boolean spreadPl = spread && c.autosave().spreadPlayers()
+			&& SpreadSave.PlayerHost.class.isAssignableFrom(net.minecraft.server.players.PlayerList.class);
 		m.put("entities", entities);
 		m.put("chunks", entities);
 		m.put("tracker", tracker);
 		m.put("autosaveSpread", spread);
+		m.put("autosaveSpreadEntities", spreadEnt);
+		m.put("autosaveSpreadPlayers", spreadPl);
 		m.put("vmp", vmp);
 		return m;
 	}
@@ -387,10 +393,20 @@ public final class RozbThreads implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
 			boolean chunkMap = SpreadSave.Host.class.isAssignableFrom(net.minecraft.server.level.ChunkMap.class);
 			boolean server = SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
+			boolean entHost = !c.autosave().spreadEntities()
+				|| SpreadSave.EntityHost.class.isAssignableFrom(net.minecraft.world.level.entity.PersistentEntitySectionManager.class);
+			boolean plHost = !c.autosave().spreadPlayers()
+				|| SpreadSave.PlayerHost.class.isAssignableFrom(net.minecraft.server.players.PlayerList.class);
 			if (chunkMap && server) {
-				LOG.info("Автосохранение со сроком: включено — изменённые чанки и их POI пишутся за {} с после планового "
-					+ "автосохранения (увеличивает окно возможной потери блоков при аварийном падении на {} с); "
-					+ "сущности, /save-all и остановка — по ванили", c.autosave().spreadSeconds(), c.autosave().spreadSeconds());
+				LOG.info("Автосохранение со сроком: включено — изменённые чанки и их POI{}, {}{} пишутся за {} с после "
+					+ "планового автосохранения (увеличивает окно возможной потери при аварийном падении на {} с); "
+					+ "/save-all, выход игрока и остановка — по ванили",
+					"",
+					c.autosave().spreadEntities() && entHost ? "чанки сущностей" : "сущности по ванили",
+					c.autosave().spreadPlayers() && plHost ? ", данные игроков" : "",
+					c.autosave().spreadSeconds(), c.autosave().spreadSeconds());
+				if (!entHost) LOG.warn("Автосохранение со сроком: не встал миксин PersistentEntitySectionManager — сущности сохраняются по ванили");
+				if (!plHost) LOG.warn("Автосохранение со сроком: не встал миксин PlayerList — игроки сохраняются по ванили");
 			} else {
 				LOG.warn("Автосохранение со сроком: включено в конфиге, но не встал миксин {} (ошибка выше в логе?); "
 					+ "автосохранение ванильное", chunkMap ? "MinecraftServer.autoSave"

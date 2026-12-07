@@ -43,11 +43,21 @@ public final class SpreadSave {
 		void rozbThreads$spreadStep(long nowNanos, long budgetEndNanos);
 	}
 
+	/** Проход со сроком одного {@code PersistentEntitySectionManager}; навешивает {@code AutosaveEntityManagerMixin}. */
+	public interface EntityHost {
+		void rozbThreads$spreadEntitiesStep(ServerLevel level, long nowNanos, long budgetEndNanos);
+	}
+
+	/** Проход со сроком одного {@code PlayerList}; навешивает {@code AutosavePlayerListMixin}. */
+	public interface PlayerHost {
+		void rozbThreads$spreadPlayersStep(MinecraftServer server, long nowNanos, long budgetEndNanos);
+	}
+
 	/** Отметка, что миксин {@code MinecraftServer.autoSave} встал ({@code AutosaveServerMixin}). */
 	public interface ServerHook {
 	}
 
-	private static volatile boolean enabled;
+	private static volatile boolean enabled, spreadEntities, spreadPlayers;
 	/** Идёт {@code MinecraftServer.autoSave}; читает и фоновый поток {@code DebugReporter.checkStall}. */
 	private static volatile boolean inAutoSave;
 	private static long durationNanos = TimeUnit.SECONDS.toNanos(ThreadsConfig.Autosave.SECONDS_DEFAULT);
@@ -62,6 +72,8 @@ public final class SpreadSave {
 	private static long spreadStartNanos;
 	private static long entitiesNanos;
 	private static int spreadStartChunks;
+	private static int spreadEntitiesChunks;
+	private static int spreadPlayersCount;
 	private static int spreadStartWorlds;
 	private static long lastWarn;
 	private static boolean warned;
@@ -72,6 +84,8 @@ public final class SpreadSave {
 
 	public static void configure(ThreadsConfig.Autosave c) {
 		enabled = c.spread();
+		spreadEntities = c.spreadEntities();
+		spreadPlayers = c.spreadPlayers();
 		durationNanos = TimeUnit.SECONDS.toNanos(c.spreadSeconds());
 	}
 
@@ -104,6 +118,8 @@ public final class SpreadSave {
 		spreadStartNanos = 0;
 		entitiesNanos = 0;
 		spreadStartChunks = 0;
+		spreadEntitiesChunks = 0;
+		spreadPlayersCount = 0;
 		spreadStartWorlds = 0;
 		inAutoSave = true;
 	}
@@ -130,11 +146,13 @@ public final class SpreadSave {
 		inAutoSave = false;
 		long totalNanos = Math.max(0L, Util.getNanos() - autoSaveStartNanos);
 		DebugReporter.autosave(formatAutoSave(autoSavePlanned, totalNanos, playersNanos, levelDataNanos, chunkSaveNanos,
-			spreadStartNanos, entitiesNanos, spreadStartChunks, spreadStartWorlds));
+			spreadStartNanos, entitiesNanos, spreadStartChunks, spreadEntitiesChunks, spreadPlayersCount,
+			spreadStartWorlds));
 	}
 
 	static String formatAutoSave(boolean plannedSave, long totalNanos, long playersNanos, long levelDataNanos,
-			long chunkSaveNanos, long startSpreadNanos, long entitiesNanos, int chunks, int worlds) {
+			long chunkSaveNanos, long startSpreadNanos, long entitiesNanos, int chunks, int entityChunks,
+			int playersCount, int worlds) {
 		long totalMs = Math.round(totalNanos / 1_000_000.0);
 		long playersMs = Math.round(playersNanos / 1_000_000.0);
 		long levelDataMs = Math.round(levelDataNanos / 1_000_000.0);
@@ -145,7 +163,8 @@ public final class SpreadSave {
 		String prefix = plannedSave ? "плановое" : "неплановое";
 		return prefix + ": всего " + totalMs + " мс (players " + playersMs + ", levelData " + levelDataMs
 			+ ", chunks " + chunksMs + " [startSpread " + startMs + "], entities " + entitiesMs
-			+ ", other " + otherMs + "; чанков " + chunks + ", миров " + worlds + ")";
+			+ ", other " + otherMs + "; чанков " + chunks + ", энтити-чанков " + entityChunks
+			+ ", игроков " + playersCount + ", миров " + worlds + ")";
 	}
 
 	/** Сейчас идёт плановое автосохранение и проход со сроком включён (зовёт главный поток). */
@@ -153,13 +172,31 @@ public final class SpreadSave {
 		return enabled && planned;
 	}
 
-	/** Конец тика сервера: порции проходов всех миров с общим бюджетом. */
+	/** Сейчас идёт плановое автосохранение и включена растяжка сущностей (зовёт главный поток). */
+	public static boolean plannedEntitiesNow() {
+		return enabled && spreadEntities && planned;
+	}
+
+	/** Сейчас идёт плановое автосохранение и включена растяжка игроков (зовёт главный поток). */
+	public static boolean plannedPlayersNow() {
+		return enabled && spreadPlayers && planned;
+	}
+
+	/** Конец тика сервера: порции проходов чанков, сущностей и игроков с общим бюджетом. */
 	public static void tick(MinecraftServer server) {
 		if (!enabled) return;
 		long now = Util.getNanos();
 		long budgetEnd = now + TICK_BUDGET_NANOS;
 		for (ServerLevel level : server.getAllLevels()) {
 			if (level.getChunkSource().chunkMap instanceof Host h) h.rozbThreads$spreadStep(now, budgetEnd);
+		}
+		if (spreadEntities) {
+			for (ServerLevel level : server.getAllLevels()) {
+				if (level.entityManager instanceof EntityHost eh) eh.rozbThreads$spreadEntitiesStep(level, now, budgetEnd);
+			}
+		}
+		if (spreadPlayers && server.getPlayerList() instanceof PlayerHost ph) {
+			ph.rozbThreads$spreadPlayersStep(server, now, budgetEnd);
 		}
 	}
 
@@ -206,6 +243,78 @@ public final class SpreadSave {
 	public static void late(ServerLevel level, int late, int left) {
 		DebugReporter.autosave("опоздание прохода: " + level.dimension().identifier() + " — осталось " + left
 			+ " чанков (сверх расписания " + late + ")");
+		warnLate("мир " + level.dimension().identifier(), left + " чанков", late);
+	}
+
+	// ---- сущности (PersistentEntitySectionManager) ----
+
+	public static void entitiesStarted(int chunks, int added, int pending) {
+		spreadEntitiesChunks += chunks;
+		LOG.debug("Автосохранение со сроком (сущности): {} чанков{}, срок {} с", chunks,
+			added == chunks ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
+			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
+	}
+
+	public static void entitiesFinished(ServerLevel level, SpreadSchedule s, int saved, long nowNanos) {
+		LOG.info("Автосохранение со сроком (сущности): мир {} — {} чанков в наборе, записано {} за {} с{}",
+			level.dimension().identifier(), s.added(), saved, seconds(nowNanos - s.start()),
+			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
+	}
+
+	public static void entitiesPaused(ServerLevel level, int left) {
+		LOG.debug("Автосохранение со сроком (сущности): мир {} — запись выключена (/save-off), {} чанков ждут /save-on",
+			level.dimension().identifier(), left);
+	}
+
+	public static void entitiesResumed(ServerLevel level, long pauseNanos, int left) {
+		LOG.debug("Автосохранение со сроком (сущности): мир {} — запись включена после {} с паузы, {} чанков дописываются",
+			level.dimension().identifier(), seconds(pauseNanos), left);
+	}
+
+	public static void entitiesSuperseded(int left) {
+		LOG.debug("Автосохранение со сроком (сущности): {} недописанных чанков записало полное сохранение", left);
+	}
+
+	public static void entitiesLate(ServerLevel level, int late, int left) {
+		DebugReporter.autosave("опоздание сущностей: " + level.dimension().identifier() + " — осталось " + left
+			+ " чанков (сверх расписания " + late + ")");
+		warnLate("сущности мира " + level.dimension().identifier(), left + " чанков", late);
+	}
+
+	// ---- игроки (PlayerList) ----
+
+	public static void playersStarted(int count, int added, int pending) {
+		spreadPlayersCount += count;
+		LOG.debug("Автосохранение со сроком (игроки): {} игроков{}, срок {} с", count,
+			added == count ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
+			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
+	}
+
+	public static void playersFinished(SpreadPlayers s, int saved, long nowNanos) {
+		LOG.info("Автосохранение со сроком (игроки): {} в наборе, записано {} за {} с{}",
+			s.added(), saved, seconds(nowNanos - s.start()),
+			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
+	}
+
+	public static void playersPaused(int left) {
+		LOG.debug("Автосохранение со сроком (игроки): запись выключена (/save-off), {} игроков ждут /save-on", left);
+	}
+
+	public static void playersResumed(long pauseNanos, int left) {
+		LOG.debug("Автосохранение со сроком (игроки): запись включена после {} с паузы, {} игроков дописываются",
+			seconds(pauseNanos), left);
+	}
+
+	public static void playersSuperseded(int left) {
+		LOG.debug("Автосохранение со сроком (игроки): {} недописанных игроков записало полное сохранение", left);
+	}
+
+	public static void playersLate(int late, int left) {
+		DebugReporter.autosave("опоздание игроков: осталось " + left + " (сверх расписания " + late + ")");
+		warnLate("игроки", left + " игроков", late);
+	}
+
+	private static void warnLate(String subject, String leftLabel, int late) {
 		long now = Util.getNanos();
 		if (warned && now - lastWarn < WARN_PERIOD_NANOS) {
 			suppressed++;
@@ -215,9 +324,9 @@ public final class SpreadSave {
 		warned = true;
 		lastWarn = now;
 		suppressed = 0;
-		LOG.warn("Автосохранение со сроком: мир {} не успел за {} с — {} чанков дописаны одним тиком (сверх расписания {}; "
-			+ "тики шли медленно или не хватило бюджета {} мс на тик){}", level.dimension().identifier(),
-			TimeUnit.NANOSECONDS.toSeconds(durationNanos), left, late, TimeUnit.NANOSECONDS.toMillis(TICK_BUDGET_NANOS),
+		LOG.warn("Автосохранение со сроком: {} не успели за {} с — {} дописаны одним тиком (сверх расписания {}; "
+			+ "тики шли медленно или не хватило бюджета {} мс на тик){}", subject,
+			TimeUnit.NANOSECONDS.toSeconds(durationNanos), leftLabel, late, TimeUnit.NANOSECONDS.toMillis(TICK_BUDGET_NANOS),
 			skipped > 0 ? "; ещё " + skipped + " таких случаев с прошлого предупреждения не записано" : "");
 	}
 }
