@@ -256,9 +256,13 @@ class SpreadScheduleTest {
 
 	@Test
 	void formatAutoSavePlannedAndUnplanned() {
-		assertEquals("плановое: всего 6120 мс (startSpread 4 мс, чанков 1840, миров 2)",
-			SpreadSave.formatAutoSave(true, 6_120_000_000L, 4_200_000L, 1840, 2));
-		assertEquals("неплановое: всего 850 мс",
-			SpreadSave.formatAutoSave(false, 850_000_000L, 0L, 0, 0));
+		assertEquals(
+			"плановое: всего 6120 мс (players 1500, levelData 200, chunks 10 [startSpread 4], entities 4000, other 410; чанков 1840, миров 2)",
+			SpreadSave.formatAutoSave(true, 6_120_000_000L, 1_500_000_000L, 200_000_000L, 10_000_000L, 4_200_000L,
+				4_000_000_000L, 1840, 2));
+		assertEquals(
+			"неплановое: всего 850 мс (players 100, levelData 50, chunks 300 [startSpread 0], entities 350, other 50; чанков 0, миров 0)",
+			SpreadSave.formatAutoSave(false, 850_000_000L, 100_000_000L, 50_000_000L, 300_000_000L, 0L, 350_000_000L,
+				0, 0));
 	}
 }

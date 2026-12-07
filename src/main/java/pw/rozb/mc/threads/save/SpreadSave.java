@@ -53,10 +53,14 @@ public final class SpreadSave {
 	private static long durationNanos = TimeUnit.SECONDS.toNanos(ThreadsConfig.Autosave.SECONDS_DEFAULT);
 	/** Идёт плановое автосохранение; только главный поток. */
 	private static boolean planned;
-	/** Замер текущего {@code autoSave} на главном потоке: старт, вид и вклад {@code startSpread}. */
+	/** Замер текущего {@code autoSave} на главном потоке: старт, вид и вклад каждого этапа. */
 	private static long autoSaveStartNanos;
 	private static boolean autoSavePlanned;
+	private static long playersNanos;
+	private static long levelDataNanos;
+	private static long chunkSaveNanos;
 	private static long spreadStartNanos;
+	private static long entitiesNanos;
 	private static int spreadStartChunks;
 	private static int spreadStartWorlds;
 	private static long lastWarn;
@@ -94,10 +98,30 @@ public final class SpreadSave {
 		planned = plannedSave;
 		autoSavePlanned = plannedSave;
 		autoSaveStartNanos = Util.getNanos();
+		playersNanos = 0;
+		levelDataNanos = 0;
+		chunkSaveNanos = 0;
 		spreadStartNanos = 0;
+		entitiesNanos = 0;
 		spreadStartChunks = 0;
 		spreadStartWorlds = 0;
 		inAutoSave = true;
+	}
+
+	public static void addPlayersNanos(long nanos) {
+		playersNanos += Math.max(0L, nanos);
+	}
+
+	public static void addLevelDataNanos(long nanos) {
+		levelDataNanos += Math.max(0L, nanos);
+	}
+
+	public static void addChunkSaveNanos(long nanos) {
+		chunkSaveNanos += Math.max(0L, nanos);
+	}
+
+	public static void addEntitiesNanos(long nanos) {
+		entitiesNanos += Math.max(0L, nanos);
 	}
 
 	/** Конец {@code MinecraftServer.autoSave}: снимает флаги и передаёт расклад времени в {@code DebugReporter}. */
@@ -105,14 +129,23 @@ public final class SpreadSave {
 		planned = false;
 		inAutoSave = false;
 		long totalNanos = Math.max(0L, Util.getNanos() - autoSaveStartNanos);
-		DebugReporter.autosave(formatAutoSave(autoSavePlanned, totalNanos, spreadStartNanos, spreadStartChunks, spreadStartWorlds));
+		DebugReporter.autosave(formatAutoSave(autoSavePlanned, totalNanos, playersNanos, levelDataNanos, chunkSaveNanos,
+			spreadStartNanos, entitiesNanos, spreadStartChunks, spreadStartWorlds));
 	}
 
-	static String formatAutoSave(boolean plannedSave, long totalNanos, long startNanos, int chunks, int worlds) {
+	static String formatAutoSave(boolean plannedSave, long totalNanos, long playersNanos, long levelDataNanos,
+			long chunkSaveNanos, long startSpreadNanos, long entitiesNanos, int chunks, int worlds) {
 		long totalMs = Math.round(totalNanos / 1_000_000.0);
-		if (!plannedSave) return "неплановое: всего " + totalMs + " мс";
-		long startMs = Math.round(startNanos / 1_000_000.0);
-		return "плановое: всего " + totalMs + " мс (startSpread " + startMs + " мс, чанков " + chunks + ", миров " + worlds + ")";
+		long playersMs = Math.round(playersNanos / 1_000_000.0);
+		long levelDataMs = Math.round(levelDataNanos / 1_000_000.0);
+		long chunksMs = Math.round(chunkSaveNanos / 1_000_000.0);
+		long startMs = Math.round(startSpreadNanos / 1_000_000.0);
+		long entitiesMs = Math.round(entitiesNanos / 1_000_000.0);
+		long otherMs = Math.max(0L, totalMs - playersMs - levelDataMs - chunksMs - entitiesMs);
+		String prefix = plannedSave ? "плановое" : "неплановое";
+		return prefix + ": всего " + totalMs + " мс (players " + playersMs + ", levelData " + levelDataMs
+			+ ", chunks " + chunksMs + " [startSpread " + startMs + "], entities " + entitiesMs
+			+ ", other " + otherMs + "; чанков " + chunks + ", миров " + worlds + ")";
 	}
 
 	/** Сейчас идёт плановое автосохранение и проход со сроком включён (зовёт главный поток). */

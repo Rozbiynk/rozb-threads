@@ -99,6 +99,7 @@
 		"area.AreaTeamsMixin",
 		"area.AreaVillagerPoiMixin",
 		"autosave.AutosaveChunkMapMixin",
+		"autosave.AutosaveLevelMixin",
 		"autosave.AutosaveServerMixin",
 		"ServerChunkCacheMixin",
 		"tracker.TrackerChunkMapAccess",

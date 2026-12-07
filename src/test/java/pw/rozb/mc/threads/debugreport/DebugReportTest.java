@@ -690,18 +690,17 @@ class DebugReportTest {
 		AtomicLong nowNs = new AtomicLong(10_000_000_000L);
 		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v",
 			nowMs::get, nowNs::get, null));
+		// с контекстом autoSave порог 2 с: 1.5 с ещё тишина, 2.5 с -> slowTick с (autoSave)
 		DebugReporter.stallContext(() -> "autoSave");
 		DebugReporter.tickStart();
-		// меньше порога 5 с — события нет
-		nowNs.addAndGet(4_000_000_000L);
+		nowNs.addAndGet(1_500_000_000L);
 		r.checkStall();
 		assertEquals(0, r.buffer.eventCount());
-		// превысили 5 с — снимок стека с контекстом
-		nowNs.addAndGet(2_000_000_000L);
+		nowNs.addAndGet(1_000_000_000L);
 		r.checkStall();
 		assertEquals(1, r.buffer.eventCount());
 		// повторная проверка на том же тике не дублирует
-		nowNs.addAndGet(1_000_000_000L);
+		nowNs.addAndGet(4_000_000_000L);
 		r.checkStall();
 		assertEquals(1, r.buffer.eventCount());
 		DebugReporter.tickEnd();
@@ -712,28 +711,44 @@ class DebugReportTest {
 		r.checkStall();
 		assertEquals(1, r.buffer.eventCount());
 		DebugReporter.tickEnd();
-		// после cooldown 60 с — снова снимает
+		// после cooldown 60 с без контекста порог 5 с: 4 с не срабатывает, 6 с снимает
 		nowMs.addAndGet(40_000L);
 		DebugReporter.stallContext(() -> null);
 		DebugReporter.tickStart();
-		nowNs.addAndGet(6_000_000_000L);
+		nowNs.addAndGet(4_000_000_000L);
+		r.checkStall();
+		assertEquals(1, r.buffer.eventCount());
+		nowNs.addAndGet(2_000_000_000L);
 		r.checkStall();
 		DebugBuffer.Snapshot snap = r.buffer.take(true, nowMs.get());
 		assertEquals(2, snap.events().size());
 		DebugBuffer.Event e1 = snap.events().get(0);
 		assertEquals("slowTick", e1.type());
-		assertTrue(e1.msg().contains("(autoSave)"), e1.msg());
+		assertTrue(e1.msg().contains("дольше 2 с (autoSave)"), e1.msg());
 		assertFalse(e1.stack().isEmpty());
 		DebugBuffer.Event e2 = snap.events().get(1);
 		assertEquals("slowTick", e2.type());
+		assertTrue(e2.msg().contains("дольше 5 с"), e2.msg());
 		assertFalse(e2.msg().contains("autoSave"), e2.msg());
+	}
+
+	@Test
+	void pauseCollectorFilterExcludesConcurrentAndCycles() {
+		assertTrue(TickStats.isPauseCollector("ZGC Minor Pauses"));
+		assertTrue(TickStats.isPauseCollector("ZGC Major Pauses"));
+		assertTrue(TickStats.isPauseCollector("G1 Young Generation"));
+		assertTrue(TickStats.isPauseCollector("G1 Old Generation"));
+		assertFalse(TickStats.isPauseCollector("ZGC Minor Cycles"));
+		assertFalse(TickStats.isPauseCollector("ZGC Major Cycles"));
+		assertFalse(TickStats.isPauseCollector("Shenandoah Cycles"));
+		assertFalse(TickStats.isPauseCollector("G1 Concurrent GC"));
 	}
 
 	@Test
 	void autosaveEventRecorded() {
 		AtomicLong now = new AtomicLong(1_000_000L);
 		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v", now::get, null));
-		DebugReporter.autosave("плановое: всего 420 мс (startSpread 3 мс, чанков 500, миров 2)");
+		DebugReporter.autosave("плановое: всего 420 мс (players 100, levelData 20, chunks 10 [startSpread 3], entities 250, other 40; чанков 500, миров 2)");
 		DebugBuffer.Snapshot snap = r.buffer.take(true, now.get());
 		assertEquals(1, snap.events().size());
 		assertEquals("autosave", snap.events().get(0).type());

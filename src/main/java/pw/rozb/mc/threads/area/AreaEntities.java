@@ -2,6 +2,7 @@ package pw.rozb.mc.threads.area;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
@@ -14,6 +15,7 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.monster.Vex;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
@@ -96,14 +98,17 @@ public final class AreaEntities {
 		final boolean border;
 		/** Вагонетка-спавнер: с абсолютными координатами в данных спавна ({@link AreaSpawnerData}) — главному потоку. */
 		final boolean spawner;
+		/** Досаждатель ({@link Vex}): с далёкой точкой привязки ({@code boundOrigin} за замком 3×3) — главному потоку. */
+		final boolean vex;
 		/** Ячейка отчёта «по классу» для сущности без пассажиров; заводит главный поток при первой встрече. */
 		MainReasons.Slot plain;
 
-		Rule(String group, String name, boolean border, boolean spawner) {
+		Rule(String group, String name, boolean border, boolean spawner, boolean vex) {
 			this.group = group;
 			this.name = name;
 			this.border = border;
 			this.spawner = spawner;
+			this.vex = vex;
 		}
 	}
 
@@ -114,7 +119,8 @@ public final class AreaEntities {
 			boolean border = ItemEntity.class.isAssignableFrom(type) || ExperienceOrb.class.isAssignableFrom(type)
 				|| AbstractMinecart.class.isAssignableFrom(type) || AbstractBoat.class.isAssignableFrom(type)
 				|| PrimedTnt.class.isAssignableFrom(type);
-			return new Rule(group(type), name.isEmpty() ? type.getName() : name, border, MinecartSpawner.class.isAssignableFrom(type));
+			return new Rule(group(type), name.isEmpty() ? type.getName() : name, border,
+				MinecartSpawner.class.isAssignableFrom(type), Vex.class.isAssignableFrom(type));
 		}
 	};
 
@@ -221,6 +227,16 @@ public final class AreaEntities {
 		if (rule.spawner && ((MinecartSpawner) e).getSpawner() instanceof AreaSpawnerData d && d.rozbThreads$absolutePos()) {
 			return REASONS.slot(MainReasons.Kind.CLASS, "спавнер с Pos", rule.name, null);
 		}
+		// VexRandomMoveGoal читает блоки в радиусе 7 от boundOrigin — при далёкой привязке (улетел/портал) это вне замка 3×3
+		if (rule.vex) {
+			BlockPos bound = ((Vex) e).getBoundOrigin();
+			if (bound != null) {
+				ChunkPos cp = e.chunkPosition();
+				if (!vexBoundInsideLock(cp.x(), cp.z(), bound.getX(), bound.getZ(), areaSize)) {
+					return REASONS.slot(MainReasons.Kind.CLASS, "привязка Vex", rule.name, null);
+				}
+			}
+		}
 		// перенесена и несёт старое место (путь, опорный блок, поля целей за замком) — AreaMoved
 		if (moved) return REASONS.slot(MainReasons.Kind.MOVED, rule.name);
 		if (e.isVehicle()) {
@@ -238,6 +254,13 @@ public final class AreaEntities {
 			}
 		}
 		return null;
+	}
+
+	/** Влезает ли вся область чтения {@code VexRandomMoveGoal} ({@code bound ± 7} блоков) в замок 3×3 области сущности. */
+	static boolean vexBoundInsideLock(int entityCx, int entityCz, int boundX, int boundZ, int areaSize) {
+		long area = AreaGrid.ofChunk(entityCx, entityCz, areaSize);
+		return AreaGrid.owns(area, (boundX - 7) >> 4, (boundZ - 7) >> 4, areaSize)
+			&& AreaGrid.owns(area, (boundX + 7) >> 4, (boundZ + 7) >> 4, areaSize);
 	}
 
 	/** Вторая часть {@link #mainReason}: {@code fast} — итог {@link #fast} для этой сущности. */

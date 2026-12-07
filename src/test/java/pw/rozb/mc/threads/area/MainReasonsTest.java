@@ -135,4 +135,16 @@ class MainReasonsTest {
 		assertEquals(List.of("быстрая (0.5 мс/тик): быстрая Creeper"), msgs);
 		assertEquals(List.of(120L), counts);
 	}
+
+	@Test
+	void vexBoundInsideLockChecks3x3AreaWithRadius7() {
+		// область (0, 0) при areaSize=8: чанки [0..7], замок 3×3: [-8..15], т. е. блоки [-128..255]
+		assertTrue(AreaEntities.vexBoundInsideLock(2, 2, 0, 0, 8));
+		assertTrue(AreaEntities.vexBoundInsideLock(2, 2, 248, 248, 8)); // 248 + 7 = 255 -> чанк 15, в замке
+		assertFalse(AreaEntities.vexBoundInsideLock(2, 2, 249, 248, 8)); // 249 + 7 = 256 -> чанк 16, за замком
+		assertTrue(AreaEntities.vexBoundInsideLock(2, 2, -121, -121, 8)); // -121 - 7 = -128 -> чанк -8, в замке
+		assertFalse(AreaEntities.vexBoundInsideLock(2, 2, -122, -121, 8)); // -122 - 7 = -129 -> чанк -9, за замком
+		// через портал / далеко: точно вне замка
+		assertFalse(AreaEntities.vexBoundInsideLock(0, 0, 1000, -1000, 8));
+	}
 }

@@ -101,6 +101,7 @@ public final class TickStats {
 					long count = 0, ms = 0;
 					boolean any = false;
 					for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) {
+						if (!isPauseCollector(b.getName())) continue;
 						long c = b.getCollectionCount();
 						long t = b.getCollectionTime();
 						if (c >= 0) {
@@ -118,6 +119,15 @@ public final class TickStats {
 				}
 			}
 		};
+	}
+
+	/**
+	 * Учитываем только сборщики стоп-мир пауз: в ZGC/Shenandoah бины {@code * Cycles} и в G1 {@code G1 Concurrent GC}
+	 * измеряют фоновые конкурентные циклы, не останавливающие поток сервера.
+	 */
+	static boolean isPauseCollector(String name) {
+		if (name == null) return true;
+		return !name.endsWith(" Cycles") && !name.contains("Concurrent");
 	}
 
 	/** Время фазы в текущем тике (миры складываются). */

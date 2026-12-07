@@ -27,6 +27,8 @@ public final class DebugReporter {
 	public static final long SUMMARY_MILLIS = 30_000L;
 	/** Тик главного потока идёт дольше — обезличенный снимок стека главного потока в обычный буфер (без пачки сбоя). */
 	public static final long SLOW_TICK_NANOS = 5_000_000_000L;
+	/** Порог снимка стека внутри {@code autoSave}: ловит даже 2-секундные стопоры автосохранения. */
+	public static final long SLOW_AUTOSAVE_NANOS = 2_000_000_000L;
 	/** Минимальный перерыв между снимками {@code slowTick}, чтобы не забивать буфер при серии длинных тиков. */
 	public static final long SLOW_TICK_COOLDOWN_MILLIS = 60_000L;
 	/** Тик главного потока идёт дольше — событие со стеком главного потока и пачка сбоя (ванильный сторож ждёт 60 с). */
@@ -315,11 +317,7 @@ public final class DebugReporter {
 			sender.requestCrash();
 			return;
 		}
-		if (elapsed >= SLOW_TICK_NANOS && start != slowTickReported) {
-			long nowMs = clock.getAsLong();
-			if (nowMs - lastSlowTickMs < SLOW_TICK_COOLDOWN_MILLIS) return;
-			slowTickReported = start;
-			lastSlowTickMs = nowMs;
+		if (elapsed >= SLOW_AUTOSAVE_NANOS && start != slowTickReported) {
 			Supplier<String> ctxFn = stallContext;
 			String ctx = null;
 			if (ctxFn != null) {
@@ -328,8 +326,15 @@ public final class DebugReporter {
 				} catch (RuntimeException | LinkageError ignored) {
 				}
 			}
-			String msg = "тик главного потока идёт дольше " + SLOW_TICK_NANOS / 1_000_000_000L + " с"
-				+ (ctx != null && !ctx.isEmpty() ? " (" + ctx + ")" : "");
+			boolean hasCtx = ctx != null && !ctx.isEmpty();
+			long threshold = hasCtx ? SLOW_AUTOSAVE_NANOS : SLOW_TICK_NANOS;
+			if (elapsed < threshold) return;
+			long nowMs = clock.getAsLong();
+			if (nowMs - lastSlowTickMs < SLOW_TICK_COOLDOWN_MILLIS) return;
+			slowTickReported = start;
+			lastSlowTickMs = nowMs;
+			String msg = "тик главного потока идёт дольше " + threshold / 1_000_000_000L + " с"
+				+ (hasCtx ? " (" + ctx + ")" : "");
 			buffer.addEvent(nowMs, "slowTick", 1, msg, DebugText.stack(main.getStackTrace()), null, null, null, null);
 		}
 	}
