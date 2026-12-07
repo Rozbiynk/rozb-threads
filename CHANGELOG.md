@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.5 — 2026-12-08
+
+- **Fix `Vex` 3×3 lock violation on distant `boundOrigin` (`AreaEntities`):** route `Vex` entities whose `boundOrigin`
+  (plus the 7-block check radius in `VexRandomMoveGoal`) lies outside the current area's 3×3 lock to the main thread.
+- **Filter concurrent GC cycles in `TickStats.jvmGc()`:** exclude `* Cycles` (ZGC/Shenandoah) and `*Concurrent*` (G1)
+  beans so summary `gc` metrics only count stop-the-world pauses.
+- **Per-stage timing inside `MinecraftServer.autoSave()` (`AutosaveServerMixin`, `AutosaveLevelMixin`, `SpreadSave`):**
+  breaks down each `autosave` event into `players`, `levelData`, `chunks` (with `startSpread`), `entities`, and `other`.
+- **Lower `slowTick` threshold during `autoSave`:** captures an anonymized main-thread stack snapshot at `>= 2 s`
+  while `autoSave` is running (`>= 5 s` for regular ticks).
+
+<details>
+<summary>По-русски</summary>
+
+- **Закрыто нарушение замка 3×3 у `Vex` с далёкой привязкой (`AreaEntities`):** если `boundOrigin` досаждателя (с
+  радиусом проверки ±7 блоков в `VexRandomMoveGoal`) выходит за пределы замка 3×3 текущей области — улетел или прошёл
+  через портал, — такой `Vex` тикает на главном потоке.
+- **Фильтр фоновых циклов GC в `TickStats.jvmGc()`:** из счётчика сборок исключены `* Cycles` (ZGC/Shenandoah) и
+  `*Concurrent*` (G1), чтобы метрика `gc` в сводках отражала только стоп-мир паузы.
+- **Пошаговая разбивка времени внутри `MinecraftServer.autoSave()` (`AutosaveServerMixin`, `AutosaveLevelMixin`,
+  `SpreadSave`):** событие `autosave` теперь показывает вклад `players`, `levelData`, `chunks` (и `startSpread`),
+  `entities` и `other`.
+- **Порог снимка стека `slowTick` внутри `autoSave` снижен до 2 с** (для обычных тиков остаётся 5 с).
+
+</details>
+
 ## 0.1.4 — 2026-12-06
 
 - **Spread autosave POI flushing:** moved `poiManager.flush(pos)` from the initial `startSpread()` scan into each
