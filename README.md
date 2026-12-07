@@ -53,7 +53,7 @@ they are. That is exactly what the steps below check.
 
 1. Stop the server and back up the world.
 2. Download the jar for your Minecraft version from [Releases](https://github.com/Rozbiynk/rozb-threads/releases) and
-   put it into `mods/` next to Fabric API: `rozb-threads-0.1.5.jar` for 26.3 or `rozb-threads-0.1.5+26.2.jar` for 26.2.
+   put it into `mods/` next to Fabric API: `rozb-threads-0.1.6.jar` for 26.3 or `rozb-threads-0.1.6+26.2.jar` for 26.2.
    The server will refuse to start with a jar built for the other version.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
@@ -82,7 +82,7 @@ at all, the mod runs with the defaults. The mod never overwrites an existing `co
 | `stages.entities` | `true` | stage 2: entities and chunks by areas — the main speed-up |
 | `areaChunkCache`, `fastLayouts`, `spawnCapSkip` | `true` | stage 2 speed-ups (about 5 ms of tick with 90 players in our measurements); `spawnCapSkip` works only with VMP |
 | `globalMobCap` | `false` | optional world-wide vanilla mob cap on top of per-area and per-player caps: keeps total entity counts at vanilla levels (useful with tight heaps), at the cost of large mob farms suppressing spawns elsewhere as in vanilla |
-| `autosave.spread`, `autosave.spreadSeconds` | `true`, `30` | spread autosave: every 5 minutes the changed chunks are written evenly over 30 seconds instead of in one tick. Removes the autosave tick spike; the cost (also noted in `autosave._note` in the config) is a window of possible block loss on an unexpected crash that is longer by those 30 seconds |
+| `autosave.spread`, `autosave.spreadSeconds`, `autosave.spreadEntities`, `autosave.spreadPlayers` | `true`, `30`, `true`, `true` | spread autosave: every 5 minutes changed block chunks, entity chunks (`spreadEntities`), and online player files (`spreadPlayers`) are written evenly over 30 seconds instead of in one tick (`/save-all`, player disconnect, chunk unload, and graceful stop still save immediately). Removes the autosave tick spike; the cost (also noted in `autosave._note` in the config) is a window of possible data loss on an unexpected crash that is longer by those 30 seconds |
 | `fixes.vmpGhostViewers` | `true` | VMP fix: a player who left the world is removed from all entity trackers. VMP only |
 | `areaSizeChunks` | `8` | side of an area in chunks |
 | `poolThreads` | `0` | pool size from the number of CPU threads: three quarters |
@@ -220,8 +220,8 @@ variant runs the sources and access widener through `preprocess.gradle` (`mc.gra
 
 Requires JDK 25 or newer. The jars are written to:
 
-- `build/libs/rozb-threads-0.1.5.jar` — Minecraft 26.3
-- `mc/26.2/build/libs/rozb-threads-0.1.5+26.2.jar` — Minecraft 26.2
+- `build/libs/rozb-threads-0.1.6.jar` — Minecraft 26.3
+- `mc/26.2/build/libs/rozb-threads-0.1.6+26.2.jar` — Minecraft 26.2
 
 Both variants run the full unit test suite, including `MixinTargetsTest`, which verifies every mixin target against the
 bytecode of that Minecraft version and its VMP version. Compile-only dependencies (VMP, LuckPerms API) are fetched from

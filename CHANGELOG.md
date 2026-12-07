@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6 — 2026-12-08
+
+- **Spread entity-chunk and player saves during scheduled autosave (`AutosaveEntityManagerMixin`, `AutosavePlayerListMixin`, `SpreadPlayers`, `SpreadSave`):**
+  - Extends `autosave.spread` beyond block chunks to `PersistentEntitySectionManager.autoSave()` (`autosave.spreadEntities`, default `true`) and `PlayerList.saveAll()` (`autosave.spreadPlayers`, default `true`). Both share the `10 ms` per-tick `SpreadSave` budget and spread evenly across `spreadSeconds` (`30 s` by default).
+  - `/save-all`, chunk unloads, player disconnects (`remove`), and server shutdown (`close`/`saveAll`) still save immediately and clear any pending spread queue. `/save-off` / `/save-on` pauses the schedules and shifts deadlines identically to chunk saving.
+  - Updated `debugReport` `autosave` events with queued entity-chunk and player counts, and `static.activeStages` with `autosaveSpreadEntities` / `autosaveSpreadPlayers`.
+
+<details>
+<summary>По-русски</summary>
+
+- **Растяжка автосохранения чанков сущностей и данных игроков (`AutosaveEntityManagerMixin`, `AutosavePlayerListMixin`, `SpreadPlayers`, `SpreadSave`):**
+  - Вслед за чанками блоков и POI плановое автосохранение теперь растягивает `PersistentEntitySectionManager.autoSave()` (`autosave.spreadEntities`, по умолчанию `true`) и `PlayerList.saveAll()` (`autosave.spreadPlayers`, по умолчанию `true`) в пределах общего бюджета `10 мс` на тик и срока `spreadSeconds` (`30 с` по умолчанию).
+  - `/save-all`, выгрузка чанка, выход игрока (`remove`) и штатная остановка сервера по-прежнему сохраняют всё сразу и снимают недописанную очередь. Пауза `/save-off` / `/save-on` останавливает расписание и сдвигает срок так же, как для чанков блоков.
+  - В события `autosave` в `debugReport` добавлены счётчики чанков сущностей и игроков, а в `static.activeStages` — флаги `autosaveSpreadEntities` и `autosaveSpreadPlayers`.
+
+</details>
+
 ## 0.1.5 — 2026-12-08
 
 - **Fix `Vex` 3×3 lock violation on distant `boundOrigin` (`AreaEntities`):** route `Vex` entities whose `boundOrigin`
