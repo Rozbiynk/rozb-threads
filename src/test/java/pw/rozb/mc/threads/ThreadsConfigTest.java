@@ -23,6 +23,7 @@ class ThreadsConfigTest {
 		assertTrue(d.stages().cheap().createStateCache());
 		assertTrue(d.stages().cheap().axiomPermCache());
 		assertTrue(d.stages().cheap().invRestoreCache());
+		assertTrue(d.stages().cheap().ledgerFastLog());
 		assertTrue(d.stages().tracker());
 		assertTrue(d.stages().entities());
 		assertFalse(d.stages().blocks());
@@ -113,7 +114,7 @@ class ThreadsConfigTest {
 	@Test
 	void fullFileIsRead() {
 		ThreadsConfig.Result r = ThreadsConfig.parse("""
-			{"stages":{"cheap":{"createStateCache":true,"axiomPermCache":false,"invRestoreCache":false},"tracker":true,"entities":false,"blocks":true},
+			{"stages":{"cheap":{"createStateCache":true,"axiomPermCache":false,"invRestoreCache":false,"ledgerFastLog":false},"tracker":true,"entities":false,"blocks":true},
 			 "areaSizeChunks":16,"poolThreads":2,"violationMode":"STRICT","createStateCachePeriodTicks":4,
 			 "mainThreadEntities":["minecraft:tnt","item"],"markedMods":["rozb_core","lithium"],"trackerMode":"sequential",
 			 "fixes":{"vmpGhostViewers":true}}
@@ -123,6 +124,7 @@ class ThreadsConfigTest {
 		assertTrue(c.stages().cheap().createStateCache());
 		assertFalse(c.stages().cheap().axiomPermCache());
 		assertFalse(c.stages().cheap().invRestoreCache());
+		assertFalse(c.stages().cheap().ledgerFastLog());
 		assertTrue(c.stages().tracker());
 		assertFalse(c.stages().entities());
 		assertTrue(c.stages().blocks());
@@ -243,6 +245,17 @@ class ThreadsConfigTest {
 		ThreadsConfig.Result bad = ThreadsConfig.parse("{\"stages\":{\"cheap\":{\"invRestoreCache\":\"да\"}}}");
 		assertTrue(bad.config().stages().cheap().invRestoreCache());
 		assertTrue(bad.warnings().stream().anyMatch(w -> w.contains("stages.cheap.invRestoreCache")), bad.warnings().toString());
+	}
+
+	@Test
+	void ledgerFastLogIsReadAndChecked() {
+		assertTrue(ThreadsConfig.defaults().toJsonString().contains("\"ledgerFastLog\": true"));
+		ThreadsConfig off = ThreadsConfig.parse("{\"stages\":{\"cheap\":{\"ledgerFastLog\":false}}}").config();
+		assertFalse(off.stages().cheap().ledgerFastLog());
+		assertEquals(off, ThreadsConfig.parse(off.toJsonString()).config());
+		ThreadsConfig.Result bad = ThreadsConfig.parse("{\"stages\":{\"cheap\":{\"ledgerFastLog\":123}}}");
+		assertTrue(bad.config().stages().cheap().ledgerFastLog());
+		assertTrue(bad.warnings().stream().anyMatch(w -> w.contains("stages.cheap.ledgerFastLog")), bad.warnings().toString());
 	}
 
 	@Test

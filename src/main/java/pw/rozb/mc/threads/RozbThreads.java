@@ -113,6 +113,7 @@ public final class RozbThreads implements ModInitializer {
 		if (!c.statsOnly()) {
 			registerAxiomPerms();
 			registerInvRestoreCache(c);
+			registerLedgerOptim(c);
 		}
 		registerDebugReport(c, version);
 		registerVmpFixes(c);
@@ -293,6 +294,34 @@ public final class RozbThreads implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> pw.rozb.mc.threads.save.InvRestoreCache.flushAndShutdown());
 	}
 
+	private static void registerLedgerOptim(ThreadsConfig c) {
+		boolean on = c.stages().cheap().ledgerFastLog();
+		boolean modLoaded = FabricLoader.getInstance().isModLoaded("ledger");
+		pw.rozb.mc.threads.ledger.LedgerOptim.configure(on, modLoaded);
+		if (!on || !modLoaded) return;
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+			if (pw.rozb.mc.threads.ledger.LedgerOptim.mark() == pw.rozb.mc.threads.ledger.LedgerOptim.Mark.PENDING) {
+				try {
+					Class.forName("com.github.quiltservertools.ledger.utility.NbtUtils");
+				} catch (ClassNotFoundException | LinkageError e) {
+					LOG.warn("Кэш Ledger: класс NbtUtils не загрузился ({})", e.toString());
+				}
+				if (pw.rozb.mc.threads.ledger.LedgerOptim.mark() == pw.rozb.mc.threads.ledger.LedgerOptim.Mark.PENDING) {
+					pw.rozb.mc.threads.ledger.LedgerOptim.mixinApplied(false);
+				}
+			}
+			if (pw.rozb.mc.threads.ledger.LedgerOptim.mark() == pw.rozb.mc.threads.ledger.LedgerOptim.Mark.APPLIED) {
+				boolean ok = pw.rozb.mc.threads.ledger.LedgerOptim.initRuntime();
+				LOG.info("Кэш Ledger: миксины применились — кэш BlockState, ранний blacklist ({}) и PRAGMA SQLite ({})",
+					ok ? "включён" : "недоступен",
+					pw.rozb.mc.threads.ledger.LedgerOptim.snapshot().sqliteTuned() ? "включены" : "без изменений");
+			} else {
+				LOG.warn("Кэш Ledger: не активирован ({}); Ledger работает без правок",
+					pw.rozb.mc.threads.ledger.LedgerOptim.mark().ru());
+			}
+		});
+	}
+
 	/**
 	 * Отладочный режим с отправкой на наш сервер ({@code debugReport}, документацию проекта; включён по
 	 * умолчанию): выключен ({@code "enabled": false}) — ни потока, ни обработчиков, ни сети. Включён —
@@ -357,6 +386,8 @@ public final class RozbThreads implements ModInitializer {
 		m.put("autosaveSpreadPlayers", spreadPl);
 		m.put("invRestoreCache", active && c.stages().cheap().invRestoreCache()
 			&& pw.rozb.mc.threads.save.InvRestoreCache.active());
+		m.put("ledgerFastLog", active && c.stages().cheap().ledgerFastLog()
+			&& pw.rozb.mc.threads.ledger.LedgerOptim.active());
 		m.put("vmp", vmp);
 		return m;
 	}

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.8 — 2026-12-08
+
+- **Targeted optimizations for `ledger` (`stages.cheap.ledgerFastLog`, `LedgerOptim`, `mixin.ledger.*`):**
+  - Hooks Ledger classes only when `ledger` is loaded (no compile-time dependency, zero schema/format changes).
+  - **`BlockState` property cache (`LedgerNbtUtilsMixin`):** checks `state == state.getBlock().defaultBlockState()` before calling `NbtUtils.writeBlockState` (skipping unnecessary `CompoundTag` allocations on default states including air) and caches non-default state property tags in memory.
+  - **Cached O(1) blacklist & early listener cut-off (`LedgerActionQueueMixin`, `Ledger*ListenerMixin`):** caches `ledger.toml` blacklists as `Set`s (2 s TTL so live config reloads keep working), parses `@player` entries once without per-action string allocations, and rejects blacklisted events at listener heads before `ActionFactory` serializes entity/container/shulker NBT on the main thread.
+  - **SQLite PRAGMA tuning (`LedgerDatabaseMixin`):** sets `synchronous=NORMAL`, `cache_size=-32768` (32 MiB), `temp_store=MEMORY`, and `busy_timeout=5000` on Ledger's built-in `SQLiteDataSource` alongside its existing WAL mode.
+
+<details>
+<summary>По-русски</summary>
+
+- **Точечные оптимизации мода `ledger` (`stages.cheap.ledgerFastLog`, `LedgerOptim`, `mixin.ledger.*`):**
+  - Встраиваются только при загруженном `ledger` (без зависимости при сборке и без изменения схемы БД).
+  - **Кэш свойств `BlockState` (`LedgerNbtUtilsMixin`):** отсекает дефолтные состояния (включая воздух) до вызова `NbtUtils.writeBlockState`, а недефолтные теги свойств кэширует в памяти.
+  - **Кэшированный O(1) чёрный список и ранняя отсечка (`LedgerActionQueueMixin`, `Ledger*ListenerMixin`):** кэширует чёрные списки `ledger.toml` в `Set` (TTL 2 с для совместимости с live-перезагрузкой конфига), заранее разбирает `@ник` без аллокаций и отбрасывает запрещённые события на входе слушателей — до вызова `ActionFactory` и сериализации NBT сущностей, сундуков и шалкеров на главном потоке.
+  - **PRAGMA-тюнинг SQLite (`LedgerDatabaseMixin`):** добавляет `synchronous=NORMAL`, `cache_size=-32768` (32 МиБ), `temp_store=MEMORY` и `busy_timeout=5000` на встроенный `SQLiteDataSource` поверх его WAL-режима.
+
+</details>
+
 ## 0.1.7 — 2026-12-08
 
 - **Incremental cache & async GZIP saving for `invrestore` (`stages.cheap.invRestoreCache`, `InvRestoreCache`, `InvRestoreStorageMixin`):**

@@ -28,6 +28,7 @@ class ThreadsStatusTest {
 		assertTrue(st.getAsJsonObject("cheap").get("createStateCache").getAsBoolean());
 		assertFalse(st.getAsJsonObject("cheap").get("axiomPermCache").getAsBoolean());
 		assertTrue(st.getAsJsonObject("cheap").get("invRestoreCache").getAsBoolean());
+		assertTrue(st.getAsJsonObject("cheap").get("ledgerFastLog").getAsBoolean());
 		assertFalse(st.get("tracker").getAsBoolean());
 		JsonObject p = o.getAsJsonObject("params");
 		assertEquals(8, p.get("areaSizeChunks").getAsInt());
@@ -77,6 +78,7 @@ class ThreadsStatusTest {
 		assertTrue(t.contains("кэш createState вкл"), t);
 		assertTrue(t.contains("кэш прав Axiom выкл"), t);
 		assertTrue(t.contains("кэш InvRestore вкл"), t);
+		assertTrue(t.contains("кэш Ledger вкл"), t);
 		assertTrue(t.contains("область 8 чанков, пул 3 потоков, нарушения — soft"), t);
 		assertTrue(t.contains("areas: вызовов 4, среднее 2,00 мс, максимум 5,00 мс"), t);
 		assertTrue(t.contains("Нарушения: 2"), t);
@@ -242,6 +244,15 @@ class ThreadsStatusTest {
 				pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED, 3, 40, 2, 2, 100, 1)));
 		assertEquals(null, ThreadsReport.invRestoreLine(true, new pw.rozb.mc.threads.save.InvRestoreCache.Snapshot(
 			pw.rozb.mc.threads.save.InvRestoreCache.Mark.ABSENT, 0, 0, 0, 0, 0, 0)));
+	}
+
+	@Test
+	void ledgerFastLogInReport() {
+		assertEquals("Кэш Ledger: миксины применились; BlockState: дефолт 10, кэш 50, промах 2; ранних пропусков 7, проверок очереди 99, SQLite PRAGMA применены",
+			ThreadsReport.ledgerLine(true, new pw.rozb.mc.threads.ledger.LedgerOptim.Snapshot(
+				pw.rozb.mc.threads.ledger.LedgerOptim.Mark.APPLIED, 10, 50, 2, 7, 99, true)));
+		assertEquals(null, ThreadsReport.ledgerLine(true, new pw.rozb.mc.threads.ledger.LedgerOptim.Snapshot(
+			pw.rozb.mc.threads.ledger.LedgerOptim.Mark.ABSENT, 0, 0, 0, 0, 0, false)));
 	}
 
 	@Test

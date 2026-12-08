@@ -86,6 +86,9 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String INV_RESTORE_LOAD_DESC = "(Lnet/minecraft/server/MinecraftServer;Ljava/util/UUID;)Ljava/lang/Object;";
 	static final String INV_RESTORE_SAVE_HANDLER = "rozbThreads$invRestoreSave";
 	static final String INV_RESTORE_LOAD_HANDLER = "rozbThreads$invRestoreLoad";
+	static final String LEDGER_NBT_MIXIN = "pw.rozb.mc.threads.mixin.ledger.LedgerNbtUtilsMixin";
+	static final String LEDGER_NBT_DESC = "(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/nbt/CompoundTag;";
+	static final String LEDGER_NBT_HANDLER = "rozbThreads$fastBlockStateProperties";
 
 	/** Есть ли в классе метод {@code name}/{@code desc}. */
 	static boolean has(ClassNode cls, String name, String desc) {
@@ -179,6 +182,13 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			pw.rozb.mc.threads.save.InvRestoreCache.mixinApplied(ok);
 			if (!ok) LOG.warn("Кэш InvRestore: миксин не применился — в NbtCodecDataStorage.save/load нет вызовов "
 				+ "обработчика (другая версия player-data-api?); сохранение идёт прежним путём");
+			return;
+		}
+		if (LEDGER_NBT_MIXIN.equals(mixinClassName)) {
+			boolean ok = callsContaining(targetClass, "blockStateToProperties", LEDGER_NBT_DESC, targetClass.name, LEDGER_NBT_HANDLER);
+			pw.rozb.mc.threads.ledger.LedgerOptim.mixinApplied(ok);
+			if (!ok) LOG.warn("Кэш Ledger: миксин не применился — в NbtUtils.blockStateToProperties нет вызова "
+				+ "обработчика (другая версия Ledger?); оптимизация Ledger выключена");
 			return;
 		}
 		if (GHOST_MIXIN.equals(mixinClassName)) {
@@ -374,6 +384,9 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		if (blockedByStatsOnly(config)) return false;
 		if (INV_RESTORE_MIXIN.equals(mixinClassName)) {
 			return config.stages().cheap().invRestoreCache() && FabricLoader.getInstance().isModLoaded("invrestore");
+		}
+		if (mixinClassName.contains(".mixin.ledger.")) {
+			return config.stages().cheap().ledgerFastLog() && FabricLoader.getInstance().isModLoaded("ledger");
 		}
 		// исправления VMP: каждое — своим выключателем fixes.*, без VMP не ставится
 		if (mixinClassName.contains(".mixin.vmpfix.")) {

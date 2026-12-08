@@ -78,7 +78,8 @@ public final class ThreadsConflicts {
 		if (out.isEmpty()) return new Result(c, List.of());
 		ThreadsConfig.Stages st = c.stages();
 		ThreadsConfig r = new ThreadsConfig(new ThreadsConfig.Stages(
-			new ThreadsConfig.Cheap(cache, st.cheap().axiomPermCache(), st.cheap().invRestoreCache()),
+			new ThreadsConfig.Cheap(cache, st.cheap().axiomPermCache(), st.cheap().invRestoreCache(),
+				st.cheap().ledgerFastLog()),
 			tracker, st.entities(), st.blocks()), c.areaSizeChunks(), c.poolThreads(), c.violationMode(),
 			c.createStateCachePeriodTicks(), c.mainThreadEntities(), c.markedMods(), c.trackerMode(), c.trackerPool(),
 			c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.globalMobCap(), c.areaOrderByTime(), c.fixes(), autosave,

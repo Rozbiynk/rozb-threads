@@ -53,7 +53,7 @@ they are. That is exactly what the steps below check.
 
 1. Stop the server and back up the world.
 2. Download the jar for your Minecraft version from [Releases](https://github.com/Rozbiynk/rozb-threads/releases) and
-   put it into `mods/` next to Fabric API: `rozb-threads-0.1.7.jar` for 26.3 or `rozb-threads-0.1.7+26.2.jar` for 26.2.
+   put it into `mods/` next to Fabric API: `rozb-threads-0.1.8.jar` for 26.3 or `rozb-threads-0.1.8+26.2.jar` for 26.2.
    The server will refuse to start with a jar built for the other version.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
@@ -78,6 +78,7 @@ at all, the mod runs with the defaults. The mod never overwrites an existing `co
 | `stages.cheap.createStateCache` | `true` | the natural spawn state is computed every 2 ticks (`createStateCachePeriodTicks`) instead of every tick; no threads |
 | `stages.cheap.axiomPermCache` | `true` | Axiom permissions of a player are cached for 1 s; does nothing without Axiom |
 | `stages.cheap.invRestoreCache` | `true` | skips unchanged `invrestore` saves, caches encoded snapshot NBT tags, and writes GZIP off the main thread; does nothing without `invrestore` |
+| `stages.cheap.ledgerFastLog` | `true` | caches `BlockState` property NBT, short-circuits `ledger.toml` blacklists before NBT serialization, and tunes built-in SQLite PRAGMAs; does nothing without `ledger` |
 | `stages.tracker` | `true` | the entity tracker phase (who sees whom) on several threads, `compute` mode (`trackerMode`): packets are sent from the main thread in the original order. VMP only; without VMP it stays off |
 | `trackerPool` | `true` | tracker ticks also run in the pool |
 | `stages.entities` | `true` | stage 2: entities and chunks by areas — the main speed-up |
@@ -221,8 +222,8 @@ variant runs the sources and access widener through `preprocess.gradle` (`mc.gra
 
 Requires JDK 25 or newer. The jars are written to:
 
-- `build/libs/rozb-threads-0.1.7.jar` — Minecraft 26.3
-- `mc/26.2/build/libs/rozb-threads-0.1.7+26.2.jar` — Minecraft 26.2
+- `build/libs/rozb-threads-0.1.8.jar` — Minecraft 26.3
+- `mc/26.2/build/libs/rozb-threads-0.1.8+26.2.jar` — Minecraft 26.2
 
 Both variants run the full unit test suite, including `MixinTargetsTest`, which verifies every mixin target against the
 bytecode of that Minecraft version and its VMP version. Compile-only dependencies (VMP, LuckPerms API) are fetched from
