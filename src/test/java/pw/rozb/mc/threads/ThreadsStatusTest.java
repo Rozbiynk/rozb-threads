@@ -27,6 +27,7 @@ class ThreadsStatusTest {
 		JsonObject st = o.getAsJsonObject("stages");
 		assertTrue(st.getAsJsonObject("cheap").get("createStateCache").getAsBoolean());
 		assertFalse(st.getAsJsonObject("cheap").get("axiomPermCache").getAsBoolean());
+		assertTrue(st.getAsJsonObject("cheap").get("invRestoreCache").getAsBoolean());
 		assertFalse(st.get("tracker").getAsBoolean());
 		JsonObject p = o.getAsJsonObject("params");
 		assertEquals(8, p.get("areaSizeChunks").getAsInt());
@@ -75,6 +76,7 @@ class ThreadsStatusTest {
 		assertTrue(t.contains("rozb-threads 0.1.0+abc"), t);
 		assertTrue(t.contains("кэш createState вкл"), t);
 		assertTrue(t.contains("кэш прав Axiom выкл"), t);
+		assertTrue(t.contains("кэш InvRestore вкл"), t);
 		assertTrue(t.contains("область 8 чанков, пул 3 потоков, нарушения — soft"), t);
 		assertTrue(t.contains("areas: вызовов 4, среднее 2,00 мс, максимум 5,00 мс"), t);
 		assertTrue(t.contains("Нарушения: 2"), t);
@@ -230,6 +232,16 @@ class ThreadsStatusTest {
 		assertTrue(f.get("enabled").getAsBoolean());
 		assertEquals("applied", f.get("mixin").getAsString());
 		assertEquals(123, f.get("farTicks").getAsLong());
+	}
+
+	@Test
+	void invRestoreCacheInReport() {
+		assertEquals("Кэш InvRestore: миксин применился; загрузок 3, пропущено без изменений 40, "
+			+ "фоновых записей 2 (тегов новых 2, из кэша 100), ошибок записи 1",
+			ThreadsReport.invRestoreLine(true, new pw.rozb.mc.threads.save.InvRestoreCache.Snapshot(
+				pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED, 3, 40, 2, 2, 100, 1)));
+		assertEquals(null, ThreadsReport.invRestoreLine(true, new pw.rozb.mc.threads.save.InvRestoreCache.Snapshot(
+			pw.rozb.mc.threads.save.InvRestoreCache.Mark.ABSENT, 0, 0, 0, 0, 0, 0)));
 	}
 
 	@Test

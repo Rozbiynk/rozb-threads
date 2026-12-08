@@ -6,6 +6,7 @@
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
 		"AxiomServerMixin",
+		"InvRestoreStorageMixin",
 		"area.AreaAlternateCurrentMixin",
 		"area.AreaAttributeMapMixin",
 		"area.AreaChunkCacheBroadcastMixin",

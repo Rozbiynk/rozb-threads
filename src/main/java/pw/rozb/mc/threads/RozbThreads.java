@@ -110,7 +110,10 @@ public final class RozbThreads implements ModInitializer {
 		});
 
 		// кэш прав Axiom: в режиме «только статистика» ни загрузки класса Axiom при запуске, ни обработчиков входа и выхода
-		if (!c.statsOnly()) registerAxiomPerms();
+		if (!c.statsOnly()) {
+			registerAxiomPerms();
+			registerInvRestoreCache(c);
+		}
 		registerDebugReport(c, version);
 		registerVmpFixes(c);
 		registerSpreadSave(c);
@@ -263,6 +266,33 @@ public final class RozbThreads implements ModInitializer {
 		ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((p, from, to) -> AxiomPerms.invalidate(p.getUUID()));
 	}
 
+	private static void registerInvRestoreCache(ThreadsConfig c) {
+		boolean on = c.stages().cheap().invRestoreCache();
+		boolean modLoaded = FabricLoader.getInstance().isModLoaded("invrestore");
+		pw.rozb.mc.threads.save.InvRestoreCache.configure(on, modLoaded);
+		if (!on || !modLoaded) return;
+		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+			if (pw.rozb.mc.threads.save.InvRestoreCache.mark() == pw.rozb.mc.threads.save.InvRestoreCache.Mark.PENDING) {
+				try {
+					Class.forName("eu.pb4.playerdata.api.storage.NbtCodecDataStorage");
+				} catch (ClassNotFoundException | LinkageError e) {
+					LOG.warn("Кэш InvRestore: класс NbtCodecDataStorage не загрузился ({})", e.toString());
+				}
+				if (pw.rozb.mc.threads.save.InvRestoreCache.mark() == pw.rozb.mc.threads.save.InvRestoreCache.Mark.PENDING) {
+					pw.rozb.mc.threads.save.InvRestoreCache.mixinApplied(false);
+				}
+			}
+			if (pw.rozb.mc.threads.save.InvRestoreCache.mark() == pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED
+					&& pw.rozb.mc.threads.save.InvRestoreCache.initRuntime()) {
+				LOG.info("Кэш InvRestore: миксин применился — пропуск неизменённых сохранений, кэш тегов NBT и фоновая запись");
+			} else {
+				LOG.warn("Кэш InvRestore: не активирован ({}); сохранение идёт прежним путём",
+					pw.rozb.mc.threads.save.InvRestoreCache.mark().ru());
+			}
+		});
+		ServerLifecycleEvents.SERVER_STOPPED.register(s -> pw.rozb.mc.threads.save.InvRestoreCache.flushAndShutdown());
+	}
+
 	/**
 	 * Отладочный режим с отправкой на наш сервер ({@code debugReport}, документацию проекта; включён по
 	 * умолчанию): выключен ({@code "enabled": false}) — ни потока, ни обработчиков, ни сети. Включён —
@@ -325,6 +355,8 @@ public final class RozbThreads implements ModInitializer {
 		m.put("autosaveSpread", spread);
 		m.put("autosaveSpreadEntities", spreadEnt);
 		m.put("autosaveSpreadPlayers", spreadPl);
+		m.put("invRestoreCache", active && c.stages().cheap().invRestoreCache()
+			&& pw.rozb.mc.threads.save.InvRestoreCache.active());
 		m.put("vmp", vmp);
 		return m;
 	}

@@ -22,7 +22,7 @@ class StatsOnlyTest {
 	/** Всё, что можно включить, включено; плюс ключ и отладочная отправка. */
 	private static final String EVERYTHING_ON = """
 		{"statsOnly": true,
-		 "stages": {"cheap": {"createStateCache": true, "axiomPermCache": true}, "tracker": true, "entities": true, "blocks": true},
+		 "stages": {"cheap": {"createStateCache": true, "axiomPermCache": true, "invRestoreCache": true}, "tracker": true, "entities": true, "blocks": true},
 		 "areaSizeChunks": 16, "poolThreads": 3, "violationMode": "strict", "createStateCachePeriodTicks": 5,
 		 "mainThreadEntities": ["minecraft:villager"], "markedMods": ["lithium"], "trackerMode": "sequential",
 		 "trackerPool": true, "areaChunkCache": true, "fastLayouts": true, "spawnCapSkip": true,
@@ -65,6 +65,7 @@ class StatsOnlyTest {
 		assertTrue(c.statsOnly());
 		assertFalse(c.stages().cheap().createStateCache());
 		assertFalse(c.stages().cheap().axiomPermCache());
+		assertFalse(c.stages().cheap().invRestoreCache());
 		assertFalse(c.stages().tracker());
 		assertFalse(c.stages().entities());
 		assertFalse(c.stages().blocks());

@@ -41,6 +41,7 @@ public final class ThreadsReport {
 		var st = s.stages();
 		out.add("Этапы: дешёвые правки — кэш createState " + onOff(st.cheap().createStateCache())
 			+ ", кэш прав Axiom " + onOff(st.cheap().axiomPermCache())
+			+ ", кэш InvRestore " + onOff(st.cheap().invRestoreCache())
 			+ "; трекер " + onOff(st.tracker()) + "; сущности " + onOff(st.entities() && pw.rozb.mc.threads.area.AreaGate.blocked() == null) + "; блоки " + onOff(st.blocks()));
 		String blocked = pw.rozb.mc.threads.area.AreaGate.blocked();
 		if (blocked != null) out.add("Этап 2.2 (сущности по областям) не включён при старте: " + blocked);
@@ -68,6 +69,8 @@ public final class ThreadsReport {
 		out.add("Нарушения: " + s.violations());
 		out.add(cacheLine(st.cheap().createStateCache(), s.createState()));
 		out.add(axiomLine(st.cheap().axiomPermCache(), s.axiomPerm()));
+		String invRestore = invRestoreLine(st.cheap().invRestoreCache(), pw.rozb.mc.threads.save.InvRestoreCache.snapshot());
+		if (invRestore != null) out.add(invRestore);
 		out.addAll(trackerLines(st.tracker(), s.trackerMode(), s.tracker()));
 		out.add(ghostLine(s.fixes().vmpGhostViewers(), s.fixStats()));
 		out.add(farSyncLine(s.fixes().vmpFarSync(), s.fixStats()));
@@ -141,6 +144,27 @@ public final class ThreadsReport {
 					s += "; сверка: " + a.verified() + ", расхождений " + a.mismatches()
 						+ (a.mismatches() > 0 ? " (возраст записи до " + a.mismatchMaxAgeMs() + " мс)" : "");
 				}
+				yield s;
+			}
+		};
+	}
+
+	/** Строка о кэше InvRestore; {@code null}, если мода нет ({@code ABSENT}). */
+	static String invRestoreLine(boolean on, pw.rozb.mc.threads.save.InvRestoreCache.Snapshot ir) {
+		if (ir.mark() == pw.rozb.mc.threads.save.InvRestoreCache.Mark.ABSENT) return null;
+		String head = "Кэш InvRestore: " + ir.mark().ru();
+		return switch (ir.mark()) {
+			case OFF -> on ? head : head + " в конфиге — сохранение как без мода";
+			case ABSENT -> null;
+			case PENDING -> head;
+			case NOT_APPLIED -> head + (on ? " — кэш не работает, сохранение как без мода" : "");
+			case APPLIED -> {
+				if (!on) yield head + ", кэш выключен — сохранение как без мода";
+				String s = head + "; загрузок " + ir.loads()
+					+ ", пропущено без изменений " + ir.skippedClean()
+					+ ", фоновых записей " + ir.savedAsync()
+					+ " (тегов новых " + ir.encodedNew() + ", из кэша " + ir.reusedTags() + ")";
+				if (ir.ioErrors() > 0) s += ", ошибок записи " + ir.ioErrors();
 				yield s;
 			}
 		};

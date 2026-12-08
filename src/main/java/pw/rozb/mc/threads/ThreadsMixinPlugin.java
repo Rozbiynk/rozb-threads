@@ -81,6 +81,11 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String MAX_INSTANCES = "Lnet/minecraft/world/entity/MobCategory;getMaxInstancesPerChunk()I";
 	/** Часть имени обработчика начала проверки: Mixin переименовывает его в цели, но исходное имя оставляет в конце. */
 	static final String AXIOM_HANDLER = "rozbThreads$axiomPermHead";
+	static final String INV_RESTORE_MIXIN = "pw.rozb.mc.threads.mixin.InvRestoreStorageMixin";
+	static final String INV_RESTORE_SAVE_DESC = "(Lnet/minecraft/server/MinecraftServer;Ljava/util/UUID;Ljava/lang/Object;)Z";
+	static final String INV_RESTORE_LOAD_DESC = "(Lnet/minecraft/server/MinecraftServer;Ljava/util/UUID;)Ljava/lang/Object;";
+	static final String INV_RESTORE_SAVE_HANDLER = "rozbThreads$invRestoreSave";
+	static final String INV_RESTORE_LOAD_HANDLER = "rozbThreads$invRestoreLoad";
 
 	/** Есть ли в классе метод {@code name}/{@code desc}. */
 	static boolean has(ClassNode cls, String name, String desc) {
@@ -166,6 +171,14 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			ThreadsState.axiomPerm().mark(ok ? AxiomPermStats.Mark.APPLIED : AxiomPermStats.Mark.NOT_APPLIED);
 			if (!ok) LOG.warn("Кэш прав Axiom: миксин не применился — в AxiomServer.calculatePermissions нет вызова "
 				+ "обработчика (другая версия Axiom?); кэш выключен, права проверяются как без мода");
+			return;
+		}
+		if (INV_RESTORE_MIXIN.equals(mixinClassName)) {
+			boolean ok = callsContaining(targetClass, "save", INV_RESTORE_SAVE_DESC, targetClass.name, INV_RESTORE_SAVE_HANDLER)
+				&& callsContaining(targetClass, "load", INV_RESTORE_LOAD_DESC, targetClass.name, INV_RESTORE_LOAD_HANDLER);
+			pw.rozb.mc.threads.save.InvRestoreCache.mixinApplied(ok);
+			if (!ok) LOG.warn("Кэш InvRestore: миксин не применился — в NbtCodecDataStorage.save/load нет вызовов "
+				+ "обработчика (другая версия player-data-api?); сохранение идёт прежним путём");
 			return;
 		}
 		if (GHOST_MIXIN.equals(mixinClassName)) {
@@ -359,6 +372,9 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		// "statsOnly": true — ни одного миксина, раньше всех остальных решений
 		ThreadsConfig config = effective();
 		if (blockedByStatsOnly(config)) return false;
+		if (INV_RESTORE_MIXIN.equals(mixinClassName)) {
+			return config.stages().cheap().invRestoreCache() && FabricLoader.getInstance().isModLoaded("invrestore");
+		}
 		// исправления VMP: каждое — своим выключателем fixes.*, без VMP не ставится
 		if (mixinClassName.contains(".mixin.vmpfix.")) {
 			return VmpFixes.apply(config.fixes(), mixinClassName, FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID));

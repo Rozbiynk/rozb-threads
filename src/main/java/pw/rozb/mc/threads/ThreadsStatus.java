@@ -83,6 +83,7 @@ public record ThreadsStatus(
 		JsonObject cheap = new JsonObject();
 		cheap.addProperty("createStateCache", stages.cheap().createStateCache());
 		cheap.addProperty("axiomPermCache", stages.cheap().axiomPermCache());
+		cheap.addProperty("invRestoreCache", stages.cheap().invRestoreCache());
 		JsonObject st = new JsonObject();
 		st.add("cheap", cheap);
 		st.addProperty("tracker", stages.tracker());

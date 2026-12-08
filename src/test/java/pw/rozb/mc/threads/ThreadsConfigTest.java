@@ -22,6 +22,7 @@ class ThreadsConfigTest {
 		ThreadsConfig d = ThreadsConfig.defaults();
 		assertTrue(d.stages().cheap().createStateCache());
 		assertTrue(d.stages().cheap().axiomPermCache());
+		assertTrue(d.stages().cheap().invRestoreCache());
 		assertTrue(d.stages().tracker());
 		assertTrue(d.stages().entities());
 		assertFalse(d.stages().blocks());
@@ -112,7 +113,7 @@ class ThreadsConfigTest {
 	@Test
 	void fullFileIsRead() {
 		ThreadsConfig.Result r = ThreadsConfig.parse("""
-			{"stages":{"cheap":{"createStateCache":true,"axiomPermCache":false},"tracker":true,"entities":false,"blocks":true},
+			{"stages":{"cheap":{"createStateCache":true,"axiomPermCache":false,"invRestoreCache":false},"tracker":true,"entities":false,"blocks":true},
 			 "areaSizeChunks":16,"poolThreads":2,"violationMode":"STRICT","createStateCachePeriodTicks":4,
 			 "mainThreadEntities":["minecraft:tnt","item"],"markedMods":["rozb_core","lithium"],"trackerMode":"sequential",
 			 "fixes":{"vmpGhostViewers":true}}
@@ -121,6 +122,7 @@ class ThreadsConfigTest {
 		ThreadsConfig c = r.config();
 		assertTrue(c.stages().cheap().createStateCache());
 		assertFalse(c.stages().cheap().axiomPermCache());
+		assertFalse(c.stages().cheap().invRestoreCache());
 		assertTrue(c.stages().tracker());
 		assertFalse(c.stages().entities());
 		assertTrue(c.stages().blocks());
@@ -230,6 +232,17 @@ class ThreadsConfigTest {
 			assertEquals(1, r.warnings().size(), bad);
 		}
 		assertEquals(ThreadsConfig.defaults(), ThreadsConfig.parse(null).config());
+	}
+
+	@Test
+	void invRestoreCacheIsReadAndChecked() {
+		assertTrue(ThreadsConfig.defaults().toJsonString().contains("\"invRestoreCache\": true"));
+		ThreadsConfig off = ThreadsConfig.parse("{\"stages\":{\"cheap\":{\"invRestoreCache\":false}}}").config();
+		assertFalse(off.stages().cheap().invRestoreCache());
+		assertEquals(off, ThreadsConfig.parse(off.toJsonString()).config());
+		ThreadsConfig.Result bad = ThreadsConfig.parse("{\"stages\":{\"cheap\":{\"invRestoreCache\":\"да\"}}}");
+		assertTrue(bad.config().stages().cheap().invRestoreCache());
+		assertTrue(bad.warnings().stream().anyMatch(w -> w.contains("stages.cheap.invRestoreCache")), bad.warnings().toString());
 	}
 
 	@Test

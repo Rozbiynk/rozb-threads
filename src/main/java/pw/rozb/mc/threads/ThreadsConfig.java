@@ -134,10 +134,15 @@ public record ThreadsConfig(
 	}
 	public static final int PERIOD_MIN = 1, PERIOD_MAX = 200;
 
-	/** Дешёвые правки этапа 0: два независимых флага. */
-	public record Cheap(boolean createStateCache, boolean axiomPermCache) {
+	/** Дешёвые правки этапа 0: три независимых флага. */
+	public record Cheap(boolean createStateCache, boolean axiomPermCache, boolean invRestoreCache) {
+		/** Совместимый конструктор без {@code invRestoreCache} (берёт {@code true}). */
+		public Cheap(boolean createStateCache, boolean axiomPermCache) {
+			this(createStateCache, axiomPermCache, true);
+		}
+
 		public boolean any() {
-			return createStateCache || axiomPermCache;
+			return createStateCache || axiomPermCache || invRestoreCache;
 		}
 	}
 
@@ -278,7 +283,7 @@ public record ThreadsConfig(
 	 * кривым файлом; от них же недостающие поля файла берут значения.
 	 */
 	public static ThreadsConfig defaults() {
-		return new ThreadsConfig(new Stages(new Cheap(true, true), true, true, false),
+		return new ThreadsConfig(new Stages(new Cheap(true, true, true), true, true, false),
 			8, POOL_AUTO, ViolationMode.SOFT, 2, List.of(), List.of(), TrackerMode.COMPUTE,
 			true, true, true, true, false, false, Fixes.DEFAULT, Autosave.DEFAULT, DebugReport.DEFAULT, false);
 	}
@@ -292,7 +297,7 @@ public record ThreadsConfig(
 	 */
 	public static ThreadsConfig statsOnlyConfig(DebugReport debugReport) {
 		ThreadsConfig d = defaults();
-		return new ThreadsConfig(new Stages(new Cheap(false, false), false, false, false), d.areaSizeChunks, d.poolThreads,
+		return new ThreadsConfig(new Stages(new Cheap(false, false, false), false, false, false), d.areaSizeChunks, d.poolThreads,
 			d.violationMode, d.createStateCachePeriodTicks, List.of(), List.of(), d.trackerMode, false, false, false, false,
 			false, false, Fixes.NONE, Autosave.OFF, debugReport == null ? DebugReport.DEFAULT : debugReport, true);
 	}
@@ -560,7 +565,8 @@ public record ThreadsConfig(
 			if (s.get("cheap").isJsonObject()) {
 				JsonObject c = s.getAsJsonObject("cheap");
 				cheap = new Cheap(readBool(c, "stages.cheap", "createStateCache", def.cheap.createStateCache, w),
-					readBool(c, "stages.cheap", "axiomPermCache", def.cheap.axiomPermCache, w));
+					readBool(c, "stages.cheap", "axiomPermCache", def.cheap.axiomPermCache, w),
+					readBool(c, "stages.cheap", "invRestoreCache", def.cheap.invRestoreCache, w));
 			} else {
 				w.add("поле stages.cheap не объект, взято по умолчанию");
 			}
@@ -658,6 +664,7 @@ public record ThreadsConfig(
 		JsonObject cheap = new JsonObject();
 		cheap.add("createStateCache", new JsonPrimitive(stages.cheap.createStateCache));
 		cheap.add("axiomPermCache", new JsonPrimitive(stages.cheap.axiomPermCache));
+		cheap.add("invRestoreCache", new JsonPrimitive(stages.cheap.invRestoreCache));
 		JsonObject st = new JsonObject();
 		st.add("cheap", cheap);
 		st.add("tracker", new JsonPrimitive(stages.tracker));

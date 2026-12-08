@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.7 — 2026-12-08
+
+- **Incremental cache & async GZIP saving for `invrestore` (`stages.cheap.invRestoreCache`, `InvRestoreCache`, `InvRestoreStorageMixin`):**
+  - Hooks `eu.pb4.playerdata.api.storage.NbtCodecDataStorage.save`/`load` when `invrestore` is installed and runtime layout checks pass (no compile-time dependency, zero change to the on-disk `invrestore.dat` format).
+  - **Dirty skip:** skips `save()` on 5-minute autosaves when `format`, list size, and last snapshot haven't changed (PlayerDataAPI has no built-in dirty flag).
+  - **Per-snapshot NBT tag cache (`WeakIdentityKey`):** encodes each `Snapshot` through `Codec` once and reuses its immutable NBT `Tag` across subsequent saves, so adding a new snapshot no longer re-encodes the entire player history on the main thread.
+  - **Async atomic write:** offloads GZIP compression (`NbtIo.writeCompressed`) and atomic file replacement to a dedicated `rozb-threads-invrestore-io` daemon thread with per-UUID coalescing, barrier before `load`/delete, and full flush on `SERVER_STOPPED`.
+
+<details>
+<summary>По-русски</summary>
+
+- **Инкрементальный кэш и фоновая GZIP-запись для `invrestore` (`stages.cheap.invRestoreCache`, `InvRestoreCache`, `InvRestoreStorageMixin`):**
+  - Встраивается в `eu.pb4.playerdata.api.storage.NbtCodecDataStorage.save`/`load`, только если загружен `invrestore` и при старте сошлись сигнатуры (без зависимости при сборке и без изменения формата `invrestore.dat`).
+  - **Пропуск без изменений (dirty check):** пропускает `save()` на 5-минутных автосейвах, если `format`, размер списка и последний снапшот не менялись (у PlayerDataAPI нет флага изменений).
+  - **Кэш NBT-тегов снапшотов (`WeakIdentityKey`):** прогоняет каждый `Snapshot` через `Codec` один раз и переиспользует готовый `Tag`, так что при добавлении нового снапшота на главном потоке не перекодируется вся история игрока.
+  - **Фоновая атомарная запись:** сжатие GZIP (`NbtIo.writeCompressed`) и атомарная замена файла унесены в поток `rozb-threads-invrestore-io` со схлопыванием по UUID, барьером перед `load`/удалением и полным сбросом при остановке сервера (`SERVER_STOPPED`).
+
+</details>
+
 ## 0.1.6 — 2026-12-08
 
 - **Spread entity-chunk and player saves during scheduled autosave (`AutosaveEntityManagerMixin`, `AutosavePlayerListMixin`, `SpreadPlayers`, `SpreadSave`):**
