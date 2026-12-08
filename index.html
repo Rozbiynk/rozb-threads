@@ -39,7 +39,7 @@
     <li class="st st-next"><b>Не будет</b> этап 3 (блоки у главного потока), область 4×4, дробление горячей области и <code>areaOrderByTime</code> (проверено — без прироста)</li>
   </ul>
   <div class="hero-actions">
-    <a class="btn" href="https://github.com/Rozbiynk/rozb-threads/releases">Скачать v0.1.6 (MC 26.3 и 26.2)</a>
+    <a class="btn" href="https://github.com/Rozbiynk/rozb-threads/releases">Скачать v0.1.7 (MC 26.3 и 26.2)</a>
     <a class="btn ghost" href="https://github.com/Rozbiynk/rozb-threads">Исходники на GitHub</a>
   </div>
   <nav class="toc" aria-label="Разделы">
@@ -763,9 +763,9 @@
 <!-- 9а. Свой сервер -->
 <section id="svoy" class="sec" aria-labelledby="h-svoy">
   <h2 id="h-svoy">Если хотите поставить себе</h2>
-  <p class="lead">Исходники открыты (лицензия GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>. Готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases/tag/v0.1.6">v0.1.6</a> со сборками под 26.3 и 26.2 собирается и проверяется в GitHub Actions. Мод делался под наш сервер и наш набор модов, поэтому честно о границах.</p>
+  <p class="lead">Исходники открыты (лицензия GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>. Готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases/tag/v0.1.7">v0.1.7</a> со сборками под 26.3 и 26.2 собирается и проверяется в GitHub Actions. Мод делался под наш сервер и наш набор модов, поэтому честно о границах.</p>
   <div class="cards cards-2">
-    <div class="card"><h4>Что нужно</h4><p>Fabric, Minecraft 26.3 (<code>rozb-threads-0.1.6.jar</code>) или 26.2 (<code>rozb-threads-0.1.6+26.2.jar</code> — цели миксинов сверены тестом, но на живом стенде 26.2 сборка еще не гонялась), Fabric API, Java 25. Клиентам мод не нужен. Для этапа 1 нужен VMP (проверен на <code>0.2.0+beta.7.238</code> для 26.3 и <code>0.2.0+beta.7.236</code> для 26.2; совместимость проверяется по реальным классам и миксинам VMP с предупреждением при другой версии). Железо — выигрыш с 3 потоков процессора, лучше 4 и больше; на двух выигрыша нет.</p></div>
+    <div class="card"><h4>Что нужно</h4><p>Fabric, Minecraft 26.3 (<code>rozb-threads-0.1.7.jar</code>) или 26.2 (<code>rozb-threads-0.1.7+26.2.jar</code> — цели миксинов сверены тестом, но на живом стенде 26.2 сборка еще не гонялась), Fabric API, Java 25. Клиентам мод не нужен. Для этапа 1 нужен VMP (проверен на <code>0.2.0+beta.7.238</code> для 26.3 и <code>0.2.0+beta.7.236</code> для 26.2; совместимость проверяется по реальным классам и миксинам VMP с предупреждением при другой версии). Железо — выигрыш с 3 потоков процессора, лучше 4 и больше; на двух выигрыша нет.</p></div>
     <div class="card"><h4>Память и лимит мобов</h4><p>Куче нужен запас: на 85 ботах свыше 100&nbsp;тысяч загруженных чанков и их свет сами по себе занимают ~8&nbsp;ГБ. Оптимизации в <code>v0.1.1</code> сократили число полных сборок мусора на 10&nbsp;ГБ почти вдвое (13&nbsp;→&nbsp;7) и P99 на 28%. Если нужен строгий ванильный общий лимит мобов на мир поверх лимитов областей и игроков, есть переключатель <code>"globalMobCap": true</code> (по умолчанию выключен).</p></div>
     <div class="card"><h4>Что несовместимо</h4><p>Async и Fabrolia занимают те же места тика: мод сам проверяет их при запуске и не включает конфликтующее, сервер при этом стартует, причина — строка в журнале и в команде <code>/threads</code>. То же с Moonrise и fabric-per-player-spawns. Ставьте что-то одно.</p></div>
     <div class="card"><h4>Осторожно</h4><p>Этап 2 запускает чужой код в нескольких потоках, а проверен он только на нашем наборе модов. Перед первым запуском — бэкап мира; любую часть выключает один ключ в конфиге. Растянутое автосохранение (<code>autosave.spread</code>) убирает рывки, но при аварийном падении увеличивает окно потери блоков на <code>spreadSeconds</code> секунд. Умолчания едины: включено то, что дало прирост на замерах.</p></div>
