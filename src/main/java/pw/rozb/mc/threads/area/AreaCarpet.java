@@ -25,7 +25,12 @@ public final class AreaCarpet {
 		{"carpet.logging.LoggerRegistry", "__fallingBlocks", "/log fallingBlocks"},
 	};
 
-	/** Carpet TIS Addition. */
+	/**
+	 * Carpet TIS Addition.
+	 * <p>Не включены {@code mobcapsLocal} (HUD-логгер, работает только на главном потоке в {@code createState} и
+	 * {@code HUDController}), а также {@code phantom} и {@code wanderingTrader} (работают из {@code tickCustomSpawners}
+	 * на главном потоке после фазы областей).
+	 */
 	static final String[][] TIS = {
 		{"carpettisaddition.commands.lifetime.LifeTimeTracker", "isActivated", "/lifetime"},
 		{"carpettisaddition.logging.loggers.microtiming.MicroTimingLoggerManager", "isLoggerActivated", "microTiming"},
@@ -34,10 +39,7 @@ public final class AreaCarpet {
 		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__xporb", "/log xporb"},
 		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__movement", "/log movement"},
 		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__raid", "/log raid"},
-		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__phantom", "/log phantom"},
 		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__turtleEgg", "/log turtleEgg"},
-		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__wanderingTrader", "/log wanderingTrader"},
-		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__mobcapsLocal", "/log mobcapsLocal"},
 		{"carpettisaddition.logging.TISAdditionLoggerRegistry", "__portalCreation", "/log portalCreation"},
 	};
 

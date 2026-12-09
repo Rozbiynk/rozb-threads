@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -143,6 +144,7 @@ public final class RozbThreads implements ModInitializer {
 			ServerLifecycleEvents.SERVER_STARTING.register(s -> {
 				// команды-счётчики Carpet: пока активны, фаза областей идёт в один поток
 				pw.rozb.mc.threads.area.AreaCarpet.register();
+				pw.rozb.mc.threads.area.AreaSerial.listener((prev, why) -> broadcastSerialChange(s, prev, why));
 				// ускорения спавна: миксин мог отвалиться целиком — этап не мешает, только отметка и строка в лог
 				try {
 					java.util.List<String> lost = pw.rozb.mc.threads.area.AreaStartupCheck.speedups(net.minecraft.world.level.NaturalSpawner.class);
@@ -163,7 +165,10 @@ public final class RozbThreads implements ModInitializer {
 				pw.rozb.mc.threads.area.AreaRanges.off();
 				LOG.error("Этап 2.2 не включён: {}. Сущности тикаются как без этапа", AreaGate.blocked());
 			});
-			ServerLifecycleEvents.SERVER_STOPPED.register(s -> AreaRuntime.close());
+			ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
+				pw.rozb.mc.threads.area.AreaSerial.listener(null);
+				AreaRuntime.close();
+			});
 		}
 
 		CommandRegistrationCallback.EVENT.register((d, registry, env) -> d.register(Commands.literal("threads")
@@ -531,6 +536,17 @@ public final class RozbThreads implements ModInitializer {
 					return 0;
 				}
 			})));
+	}
+
+	private static void broadcastSerialChange(net.minecraft.server.MinecraftServer server, String prev, String why) {
+		var list = server.getPlayerList();
+		if (list == null) return;
+		Component msg = why != null
+			? Component.literal("[rozb-threads] ").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal("Мир перешёл в один поток вместо многопотока (" + why + ")").withStyle(ChatFormatting.YELLOW))
+			: Component.literal("[rozb-threads] ").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal("Многопоток снова работает (отключено: " + prev + ")").withStyle(ChatFormatting.GREEN));
+		for (var player : list.getPlayers()) player.sendSystemMessage(msg);
 	}
 
 	/** Исключение в плановой задаче молча остановило бы все следующие запуски — глотаем и пишем в лог. */

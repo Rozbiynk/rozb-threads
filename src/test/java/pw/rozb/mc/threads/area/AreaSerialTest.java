@@ -42,6 +42,7 @@ class AreaSerialTest {
 		Foreign.trackers.clear();
 		Foreign.startTime = 0;
 		System.clearProperty(AreaSerial.PROPERTY);
+		AreaSerial.listener(null);
 		AreaSerial.checks(List.of(), List.of());
 	}
 
@@ -99,6 +100,62 @@ class AreaSerialTest {
 		Foreign.flag = false;
 		assertFalse(AreaSerial.now());
 		assertNull(AreaSerial.reason());
+	}
+
+	@Test
+	void listenerNotifiedOnTransitionsOnly() {
+		List<String> missing = new ArrayList<>();
+		AreaSerial.checks(AreaSerial.members(LOADER, new String[][] {
+			{FOREIGN, "tracking", "/spawn tracking"},
+			{FOREIGN, "flag", "правило hopperCounters"},
+		}, missing), missing);
+		List<String> events = new ArrayList<>();
+		AreaSerial.listener((prev, why) -> events.add(prev + " -> " + why));
+
+		assertFalse(AreaSerial.now());
+		assertFalse(AreaSerial.now());
+		assertTrue(events.isEmpty());
+
+		Foreign.startTime = 1;
+		assertTrue(AreaSerial.now());
+		assertTrue(AreaSerial.now());
+		assertEquals(List.of("null -> /spawn tracking"), events);
+
+		Foreign.flag = true;
+		assertTrue(AreaSerial.now());
+		assertEquals(List.of(
+			"null -> /spawn tracking",
+			"/spawn tracking -> /spawn tracking, правило hopperCounters"
+		), events);
+
+		Foreign.startTime = 0;
+		Foreign.flag = false;
+		assertFalse(AreaSerial.now());
+		assertFalse(AreaSerial.now());
+		assertEquals(List.of(
+			"null -> /spawn tracking",
+			"/spawn tracking -> /spawn tracking, правило hopperCounters",
+			"/spawn tracking, правило hopperCounters -> null"
+		), events);
+	}
+
+	@Test
+	void areaCarpetExcludesMainThreadOnlyTisLoggers() {
+		List<String> members = new ArrayList<>();
+		List<String> names = new ArrayList<>();
+		for (String[] row : AreaCarpet.TIS) {
+			members.add(row[1]);
+			names.add(row[2]);
+		}
+		assertFalse(members.contains("__mobcapsLocal"));
+		assertFalse(members.contains("__phantom"));
+		assertFalse(members.contains("__wanderingTrader"));
+		assertTrue(members.contains("isActivated"));
+		assertTrue(names.contains("/lifetime"));
+		assertTrue(members.contains("isLoggerActivated"));
+		assertTrue(names.contains("microTiming"));
+		assertTrue(members.contains("__damage"));
+		assertTrue(names.contains("/log damage"));
 	}
 
 	@Test

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.12 — 2026-12-10
+
+- **Carpet TIS Addition main-thread loggers & serial-mode chat warning (`AreaCarpet`, `AreaSerial`, `RozbThreads`):**
+  - Removed main-thread-only Carpet TIS Addition loggers (`__mobcapsLocal`, `__phantom`, `__wanderingTrader`) from `AreaCarpet.TIS`: `/log mobcapsLocal` only runs on the main thread during `createState` and `HUDController.update_hud`, while `phantom` and `wanderingTrader` only hook custom spawners that already execute on the main thread after the area phase.
+  - Added `AreaSerial.listener(...)` and an in-game chat broadcast to all online players whenever the area phase falls back to single-threaded serial mode (naming the active counter/logger) and when parallel area execution resumes.
+
+<details>
+<summary>По-русски</summary>
+
+- **Логгеры Carpet TIS Addition на главном потоке и предупреждение в чат (`AreaCarpet`, `AreaSerial`, `RozbThreads`):**
+  - Из `AreaCarpet.TIS` исключены безопасные логгеры главного потока (`__mobcapsLocal`, `__phantom`, `__wanderingTrader`): `/log mobcapsLocal` работает только в `createState` и `HUDController.update_hud` на главном потоке, а `phantom` и `wanderingTrader` хукают только особые спавнеры (`tickCustomSpawners`), которые уже идут на главном потоке после фазы областей.
+  - Добавлен слушатель `AreaSerial.listener(...)` и оповещение в чат всем онлайн-игрокам при переходе фазы областей в один поток (с указанием причины/команды) и при возврате в многопоточный режим.
+
+</details>
+
 ## 0.1.11 — 2026-12-10
 
 - **Fix `InvRestoreCache` heap exhaustion (`InvRestoreCache`, `InvRestorePlayerListMixin`):**

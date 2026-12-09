@@ -29,9 +29,16 @@ public final class AreaSerial {
 		boolean active();
 	}
 
+	/** Оповещение о смене режима «в один поток»: {@code (previousReason, newReason)} — любое может быть {@code null}. */
+	@FunctionalInterface
+	public interface Listener {
+		void onChange(String previous, String current);
+	}
+
 	private static volatile List<Check> checks = List.of();
 	private static volatile List<String> unread = List.of();
 	private static volatile String reason;
+	private static volatile Listener listener;
 
 	private AreaSerial() {
 	}
@@ -41,6 +48,11 @@ public final class AreaSerial {
 		checks = List.copyOf(list);
 		unread = List.copyOf(missing);
 		reason = null;
+	}
+
+	/** Задать слушатель смены режима «в один поток» (или {@code null} для сброса). */
+	public static void listener(Listener l) {
+		listener = l;
 	}
 
 	/** Идти ли фазе в один поток прямо сейчас. Главный поток, перед фазой областей. */
@@ -53,9 +65,18 @@ public final class AreaSerial {
 			if (c.active()) why = why == null ? c.name() : why + ", " + c.name();
 		}
 		if (!Objects.equals(why, reason)) {
+			String prev = reason;
 			if (why != null) LOG.warn("Фаза областей идёт в один поток: {}", why);
 			else LOG.info("Фаза областей снова идёт пулом потоков (было в один поток: {})", reason);
 			reason = why;
+			Listener l = listener;
+			if (l != null) {
+				try {
+					l.onChange(prev, why);
+				} catch (RuntimeException e) {
+					LOG.warn("Не удалось отправить оповещение о смене режима фазы областей: {}", e.toString());
+				}
+			}
 		}
 		return why != null;
 	}
