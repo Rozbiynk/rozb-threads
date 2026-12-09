@@ -168,7 +168,9 @@ public final class ThreadsReport {
 				String s = head + "; загрузок " + ir.loads()
 					+ ", пропущено без изменений " + ir.skippedClean()
 					+ ", фоновых записей " + ir.savedAsync()
-					+ " (тегов новых " + ir.encodedNew() + ", из кэша " + ir.reusedTags() + ")";
+					+ " (тегов новых " + ir.encodedNew() + ", из кэша " + ir.reusedTags() + ")"
+					+ ", в кэше " + formatBytes(ir.cachedBytes());
+				if (ir.evictions() > 0) s += ", сбросов по лимиту " + ir.evictions();
 				if (ir.ioErrors() > 0) s += ", ошибок записи " + ir.ioErrors();
 				yield s;
 			}
@@ -300,5 +302,13 @@ public final class ThreadsReport {
 
 	private static String ms(double v) {
 		return String.format(RU, "%.2f мс", v);
+	}
+
+	private static String formatBytes(long bytes) {
+		if (bytes <= 0L) return "0 КБ";
+		if (bytes < 1024L * 1024L) {
+			return Math.max(1L, (bytes + 512L) / 1024L) + " КБ";
+		}
+		return String.format(RU, "%.1f МиБ", bytes / (1024.0 * 1024.0));
 	}
 }

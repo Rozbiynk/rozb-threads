@@ -239,11 +239,11 @@ class ThreadsStatusTest {
 	@Test
 	void invRestoreCacheInReport() {
 		assertEquals("Кэш InvRestore: миксин применился; загрузок 3, пропущено без изменений 40, "
-			+ "фоновых записей 2 (тегов новых 2, из кэша 100), ошибок записи 1",
+			+ "фоновых записей 2 (тегов новых 2, из кэша 100), в кэше 1,5 МиБ, сбросов по лимиту 4, ошибок записи 1",
 			ThreadsReport.invRestoreLine(true, new pw.rozb.mc.threads.save.InvRestoreCache.Snapshot(
-				pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED, 3, 40, 2, 2, 100, 1)));
+				pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED, 3, 40, 2, 2, 100, 1, 1572864L, 4L)));
 		assertEquals(null, ThreadsReport.invRestoreLine(true, new pw.rozb.mc.threads.save.InvRestoreCache.Snapshot(
-			pw.rozb.mc.threads.save.InvRestoreCache.Mark.ABSENT, 0, 0, 0, 0, 0, 0)));
+			pw.rozb.mc.threads.save.InvRestoreCache.Mark.ABSENT, 0, 0, 0, 0, 0, 0, 0L, 0L)));
 	}
 
 	@Test

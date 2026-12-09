@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.11 — 2026-12-10
+
+- **Fix `InvRestoreCache` heap exhaustion (`InvRestoreCache`, `InvRestorePlayerListMixin`):**
+  - Replaced retained in-heap `CompoundTag` trees per cached `Snapshot` with compact raw-deflate `byte[]` payloads and streaming GZIP assembly directly on the background `rozb-threads-invrestore-io` writer thread (never assembling a giant merged `CompoundTag` on the heap).
+  - Enforced hard memory budgets (32 MiB total across the server, 4 MiB per player) with LRU eviction; players exceeding the budget keep dirty-skip and async writes active without occupying tag cache RAM.
+  - Added immediate cache eviction on disconnect (`PlayerList.remove` via `InvRestorePlayerListMixin`, priority 1100) and before player `load`, so fast relogs do not stack duplicate snapshot histories in memory.
+  - Stopped catching `Error` / `OutOfMemoryError` in `tryLoad`, `trySave`, and `writeSync`, preventing duplicate vanilla loads under memory exhaustion, and added cached RAM / eviction counters to `/threads`.
+
+<details>
+<summary>По-русски</summary>
+
+- **Исправлено раздувание кучи в `InvRestoreCache` (`InvRestoreCache`, `InvRestorePlayerListMixin`):**
+  - Вместо хранения распакованных деревьев `CompoundTag` по каждому снапшоту кэш теперь держит компактные raw-deflate массивы `byte[]`, а фоновый поток `rozb-threads-invrestore-io` собирает `invrestore.dat` потоково прямо в `GZIPOutputStream` без аллокации общего `CompoundTag` в куче.
+  - Введены жёсткие лимиты памяти (32 МиБ на весь кэш и 4 МиБ на игрока) с вытеснением по LRU; при превышении лимита у игрока продолжают работать dirty-пропуск неизменённых автосейвов и фоновая запись.
+  - Добавлена немедленная очистка кэша при выходе игрока (`InvRestorePlayerListMixin` на `PlayerList.remove`, priority 1100) и перед `load`, чтобы быстрые перезаходы не дублировали историю снапшотов в памяти.
+  - Перехватчики `tryLoad` / `trySave` и `writeSync` больше не глотают `Error` / `OutOfMemoryError` (исключён повторный запуск ванильной загрузки на пустой куче), а в `/threads` показан объём памяти кэша и число сбросов по лимиту.
+
+</details>
+
 ## 0.1.10 — 2026-12-09
 
 - **Route `Display` entities and custom subclasses of vanilla entities to the main thread (`AreaEntities`):**

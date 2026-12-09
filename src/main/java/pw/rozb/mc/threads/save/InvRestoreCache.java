@@ -12,6 +12,9 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import pw.rozb.mc.threads.RozbThreads;
 
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -25,8 +28,10 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,21 +43,29 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.DataFormatException;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
+import java.util.zip.Inflater;
 
 /**
  * Точечное ускорение сохранения мода {@code invrestore} ({@code NbtCodecDataStorage} из {@code player-data-api}):
  * <ol>
  *     <li>Пропуск неизменённых списков снапшотов при 5-минутном автосейве (в {@code player-data-api} нет dirty-флага).</li>
- *     <li>Инкрементальный кэш закодированных NBT-тегов на каждый уже обработанный {@code Snapshot}: при добавлении
- *     нового снапшота через {@code Codec} проходит только он, а не вся накопленная история игрока.</li>
- *     <li>Фоновая атомарная GZIP-запись на одном выделенном I/O-потоке со схлопыванием по UUID, барьером перед
- *     {@code load}/удалением и полным сбросом при остановке сервера.</li>
+ *     <li>Инкрементальный кэш сжатых NBT-байтов ({@code raw deflate}) на каждый уже обработанный {@code Snapshot} с жёстким
+ *     бюджетом памяти (32 МиБ на весь кэш и 4 МиБ на игрока), LRU-вытеснением и очисткой при выходе игрока.</li>
+ *     <li>Фоновая потоковая атомарная GZIP-запись на одном выделенном I/O-потоке со схлопыванием по UUID, барьером перед
+ *     {@code load}/удалением и полным сбросом при остановке сервера (без сборки общего {@code CompoundTag} в куче).</li>
  * </ol>
  *
  * <p>Формат файла {@code invrestore.dat} на диске остаётся тем же самым. Compile-time зависимости от
  * {@code invrestore} и {@code player-data-api} нет: привязка строится через reflection один раз при запуске сервера.
  */
 public final class InvRestoreCache {
+	static final long DEFAULT_MAX_TOTAL_BYTES = 32L * 1024L * 1024L;
+	static final long DEFAULT_MAX_PLAYER_BYTES = 4L * 1024L * 1024L;
+
 	private InvRestoreCache() {
 	}
 
@@ -79,10 +92,10 @@ public final class InvRestoreCache {
 		}
 	}
 
-	/** Неизменяемый снимок счётчиков кэша с запуска. */
+	/** Неизменяемый снимок счётчиков и текущей занятой памяти кэша с запуска. */
 	public record Snapshot(Mark mark, long loads, long skippedClean, long savedAsync, long encodedNew, long reusedTags,
-			long ioErrors) {
-		public static final Snapshot NONE = new Snapshot(Mark.OFF, 0, 0, 0, 0, 0, 0);
+			long ioErrors, long cachedBytes, long evictions) {
+		public static final Snapshot NONE = new Snapshot(Mark.OFF, 0, 0, 0, 0, 0, 0, 0, 0);
 	}
 
 	/**
@@ -108,17 +121,26 @@ public final class InvRestoreCache {
 	}
 
 	private static final class CachedState {
+		final UUID uuid;
 		int savedFormat;
 		int savedCount;
 		Object savedLast;
 		volatile boolean savedOnDisk;
 		volatile long savedGeneration;
-		IdentityHashMap<Object, Tag> encodedTags = new IdentityHashMap<>();
+		// После публикации карта байтов не мутируется — читается без блокировки CACHE_LOCK, меняется только целиком.
+		volatile IdentityHashMap<Object, byte[]> encodedBytes;
+		// Занято в CACHE_LOCK.
+		long cachedBytes;
+
+		CachedState(UUID uuid) {
+			this.uuid = uuid;
+		}
 	}
 
 	private static final class PendingSlot {
 		Path file;
-		CompoundTag tag;
+		int format;
+		List<byte[]> snapshots;
 		CachedState state;
 		long generation;
 		boolean scheduled;
@@ -150,8 +172,14 @@ public final class InvRestoreCache {
 	private static final Object CACHE_LOCK = new Object();
 	private static final ReferenceQueue<Object> CACHE_QUEUE = new ReferenceQueue<>();
 	private static final Map<WeakIdentityKey, CachedState> CACHE = new HashMap<>();
+	private static final LinkedHashMap<UUID, CachedState> BY_UUID_LRU = new LinkedHashMap<>(32, 0.75f, true);
+	private static long totalCachedBytes;
+
 	private static final ConcurrentHashMap<UUID, PendingSlot> PENDING = new ConcurrentHashMap<>();
 	private static final Object EXECUTOR_LOCK = new Object();
+
+	private static volatile long maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES;
+	private static volatile long maxPlayerBytes = DEFAULT_MAX_PLAYER_BYTES;
 
 	private static volatile boolean configuredOn;
 	private static volatile Mark mark = Mark.ABSENT;
@@ -165,6 +193,7 @@ public final class InvRestoreCache {
 	private static final AtomicLong ENCODED_NEW = new AtomicLong();
 	private static final AtomicLong REUSED_TAGS = new AtomicLong();
 	private static final AtomicLong IO_ERRORS = new AtomicLong();
+	private static final AtomicLong EVICTIONS = new AtomicLong();
 
 	/** Настройка при старте мода (до {@code SERVER_STARTED}). */
 	public static void configure(boolean enabled, boolean modLoaded) {
@@ -204,7 +233,7 @@ public final class InvRestoreCache {
 			binding = RuntimeBinding.resolve();
 			stopped = false;
 			return true;
-		} catch (Throwable t) {
+		} catch (Exception | LinkageError t) {
 			RozbThreads.LOG.warn("Кэш InvRestore: не удалось привязаться к invrestore/player-data-api ({}); "
 				+ "сохранение идёт прежним путём", t.toString());
 			binding = null;
@@ -214,8 +243,23 @@ public final class InvRestoreCache {
 	}
 
 	public static Snapshot snapshot() {
+		long bytes;
+		synchronized (CACHE_LOCK) {
+			expungeCacheLocked();
+			bytes = totalCachedBytes;
+		}
 		return new Snapshot(mark, LOADS.get(), SKIPPED_CLEAN.get(), SAVED_ASYNC.get(), ENCODED_NEW.get(),
-			REUSED_TAGS.get(), IO_ERRORS.get());
+			REUSED_TAGS.get(), IO_ERRORS.get(), bytes, EVICTIONS.get());
+	}
+
+	/** Очистить сжатый кэш снапшотов игрока сразу при его выходе с сервера. */
+	public static void onPlayerRemoved(UUID uuid) {
+		if (uuid == null) return;
+		synchronized (CACHE_LOCK) {
+			expungeCacheLocked();
+			CachedState old = BY_UUID_LRU.remove(uuid);
+			if (old != null) clearStateBytesLocked(old, false);
+		}
 	}
 
 	/**
@@ -227,6 +271,7 @@ public final class InvRestoreCache {
 		if (!active()) return null;
 		Binding b = binding;
 		if (b == null || (b.requiresServer() && server == null) || uuid == null || !b.matchesStorage(storage)) return null;
+		onPlayerRemoved(uuid);
 		try {
 			awaitUuid(uuid);
 			Path file = b.fileFor(server, uuid);
@@ -239,27 +284,63 @@ public final class InvRestoreCache {
 			if (decoded != null && b.isExpectedData(decoded)) {
 				int format = b.format(decoded);
 				List<?> snaps = b.snapshots(decoded);
-				CachedState state = new CachedState();
+				IdentityHashMap<Object, byte[]> bytesMap = null;
+				long bytesSum = 0L;
+				if (!snaps.isEmpty() && element instanceof CompoundTag root
+						&& root.get("snapshots") instanceof ListTag rawList && rawList.size() == snaps.size()) {
+					long playerLimit = maxPlayerBytes;
+					IdentityHashMap<Object, byte[]> map = new IdentityHashMap<>(Math.max(4, snaps.size()));
+					Deflater deflater = new Deflater(Deflater.BEST_SPEED, true);
+					boolean ok = true;
+					try {
+						for (int i = 0; i < snaps.size(); i++) {
+							Tag item = rawList.get(i);
+							if (!(item instanceof CompoundTag ct)) {
+								ok = false;
+								break;
+							}
+							byte[] comp = compressCompound(ct, deflater);
+							if (map.put(snaps.get(i), comp) == null) {
+								if (bytesSum + comp.length > playerLimit) {
+									ok = false;
+									EVICTIONS.incrementAndGet();
+									break;
+								}
+								bytesSum += comp.length;
+							}
+						}
+					} finally {
+						deflater.end();
+					}
+					if (ok && !map.isEmpty()) {
+						bytesMap = map;
+					} else {
+						bytesSum = 0L;
+					}
+				}
+				CachedState state = new CachedState(uuid);
 				state.savedFormat = format;
 				state.savedCount = snaps.size();
 				state.savedLast = snaps.isEmpty() ? null : snaps.get(snaps.size() - 1);
 				state.savedOnDisk = true;
-				if (element instanceof CompoundTag root && root.get("snapshots") instanceof ListTag rawList
-						&& rawList.size() == snaps.size()) {
-					IdentityHashMap<Object, Tag> map = new IdentityHashMap<>(Math.max(4, snaps.size()));
-					for (int i = 0; i < snaps.size(); i++) {
-						map.put(snaps.get(i), rawList.get(i));
-					}
-					state.encodedTags = map;
-				}
 				synchronized (CACHE_LOCK) {
-					expungeCache();
+					expungeCacheLocked();
 					CACHE.put(new WeakIdentityKey(decoded, CACHE_QUEUE), state);
+					if (bytesMap != null && bytesSum > 0L) {
+						state.encodedBytes = bytesMap;
+						state.cachedBytes = bytesSum;
+						totalCachedBytes += bytesSum;
+						CachedState prev = BY_UUID_LRU.put(uuid, state);
+						if (prev != null && prev != state) {
+							clearStateBytesLocked(prev, false);
+						}
+						enforceTotalBudgetLocked(uuid);
+					}
 				}
 				LOADS.incrementAndGet();
 			}
 			return new LoadResult(decoded);
-		} catch (Throwable t) {
+		} catch (Exception t) {
 			RozbThreads.LOG.warn("Кэш InvRestore: не удалось загрузить данные для {}, передаём оригиналу ({})",
 				uuid, t.toString());
 			return null;
@@ -278,14 +359,15 @@ public final class InvRestoreCache {
 		if (settings == null) {
 			// Удаление файла отдаём оригиналу, предварительно дождавшись фоновой записи для этого UUID.
 			awaitUuid(uuid);
+			onPlayerRemoved(uuid);
 			return null;
 		}
 		if (!b.isExpectedData(settings)) return null;
 		try {
 			int format = b.format(settings);
 			List<?> snaps = b.snapshots(settings);
-			CachedState state = stateFor(settings);
-			CompoundTag out;
+			CachedState state = stateFor(uuid, settings);
+			List<byte[]> payload;
 			long gen;
 			synchronized (state) {
 				int size = snaps.size();
@@ -294,44 +376,80 @@ public final class InvRestoreCache {
 					SKIPPED_CLEAN.incrementAndGet();
 					return Boolean.TRUE;
 				}
-				boolean shrink = state.encodedTags.size() > size;
-				IdentityHashMap<Object, Tag> targetTags = shrink
+				IdentityHashMap<Object, byte[]> existing = state.encodedBytes;
+				payload = new ArrayList<>(size);
+				long playerLimit = maxPlayerBytes;
+				boolean withinPlayerBudget = size > 0;
+				IdentityHashMap<Object, byte[]> nextMap = withinPlayerBudget
 					? new IdentityHashMap<>(Math.max(4, size))
-					: state.encodedTags;
+					: null;
+				long nextBytes = 0L;
 				DynamicOps<Tag> ops = null;
 				Codec<Object> snapCodec = null;
-				ListTag list = new ListTag();
+				Deflater deflater = null;
 				long newlyEncoded = 0;
 				long reused = 0;
-				for (int i = 0; i < size; i++) {
-					Object snap = snaps.get(i);
-					Tag tag = state.encodedTags.get(snap);
-					if (tag != null) {
-						if (shrink) targetTags.put(snap, tag);
-						list.add(tag);
-						reused++;
-					} else {
-						if (ops == null) {
-							ops = b.nbtOps(server);
-							snapCodec = b.snapshotCodec();
+				try {
+					for (int i = 0; i < size; i++) {
+						Object snap = snaps.get(i);
+						byte[] comp = existing != null ? existing.get(snap) : null;
+						if (comp != null) {
+							reused++;
+						} else {
+							if (ops == null) {
+								ops = b.nbtOps(server);
+								snapCodec = b.snapshotCodec();
+							}
+							Optional<Tag> encoded = snapCodec.encodeStart(ops, snap).result();
+							if (encoded.isEmpty() || !(encoded.get() instanceof CompoundTag ct)) {
+								state.savedOnDisk = false;
+								return null;
+							}
+							if (deflater == null) {
+								deflater = new Deflater(Deflater.BEST_SPEED, true);
+							}
+							comp = compressCompound(ct, deflater);
+							newlyEncoded++;
 						}
-						Optional<Tag> encoded = snapCodec.encodeStart(ops, snap).result();
-						if (encoded.isEmpty()) {
-							state.savedOnDisk = false;
-							return null;
+						payload.add(comp);
+						if (withinPlayerBudget) {
+							if (nextMap.put(snap, comp) == null) {
+								if (nextBytes + comp.length <= playerLimit) {
+									nextBytes += comp.length;
+								} else {
+									withinPlayerBudget = false;
+									nextMap = null;
+									nextBytes = 0L;
+									EVICTIONS.incrementAndGet();
+								}
+							}
 						}
-						Tag fresh = encoded.get();
-						targetTags.put(snap, fresh);
-						list.add(fresh);
-						newlyEncoded++;
 					}
+				} finally {
+					if (deflater != null) deflater.end();
 				}
-				if (shrink) state.encodedTags = targetTags;
 				if (newlyEncoded > 0) ENCODED_NEW.addAndGet(newlyEncoded);
 				if (reused > 0) REUSED_TAGS.addAndGet(reused);
-				out = new CompoundTag();
-				out.putInt("format_version", format);
-				out.put("snapshots", list);
+				synchronized (CACHE_LOCK) {
+					expungeCacheLocked();
+					totalCachedBytes = Math.max(0L, totalCachedBytes - state.cachedBytes);
+					if (withinPlayerBudget && nextMap != null && !nextMap.isEmpty() && nextBytes > 0L) {
+						state.encodedBytes = nextMap;
+						state.cachedBytes = nextBytes;
+						totalCachedBytes += nextBytes;
+						CachedState prev = BY_UUID_LRU.put(uuid, state);
+						if (prev != null && prev != state) {
+							clearStateBytesLocked(prev, false);
+						}
+						enforceTotalBudgetLocked(uuid);
+					} else {
+						state.encodedBytes = null;
+						state.cachedBytes = 0L;
+						if (BY_UUID_LRU.get(uuid) == state) {
+							BY_UUID_LRU.remove(uuid);
+						}
+					}
+				}
 				gen = ++state.savedGeneration;
 				state.savedFormat = format;
 				state.savedCount = size;
@@ -339,47 +457,90 @@ public final class InvRestoreCache {
 				state.savedOnDisk = true;
 			}
 			Path file = b.fileFor(server, uuid);
-			enqueue(uuid, file, out, state, gen);
+			enqueue(uuid, file, format, payload, state, gen);
 			SAVED_ASYNC.incrementAndGet();
 			return Boolean.TRUE;
-		} catch (Throwable t) {
+		} catch (Exception t) {
 			RozbThreads.LOG.warn("Кэш InvRestore: не удалось подготовить запись для {}, передаём оригиналу ({})",
 				uuid, t.toString());
 			return null;
 		}
 	}
 
-	private static CachedState stateFor(Object settings) {
+	private static byte[] compressCompound(CompoundTag tag, Deflater deflater) throws IOException {
+		deflater.reset();
+		ByteArrayOutputStream baos = new ByteArrayOutputStream(512);
+		try (DataOutputStream dos = new DataOutputStream(new DeflaterOutputStream(baos, deflater, 1024, false))) {
+			tag.write(dos);
+		}
+		return baos.toByteArray();
+	}
+
+	private static CachedState stateFor(UUID uuid, Object settings) {
 		synchronized (CACHE_LOCK) {
-			expungeCache();
-			return CACHE.computeIfAbsent(new WeakIdentityKey(settings, CACHE_QUEUE), ignored -> new CachedState());
+			expungeCacheLocked();
+			return CACHE.computeIfAbsent(new WeakIdentityKey(settings, CACHE_QUEUE), ignored -> new CachedState(uuid));
 		}
 	}
 
-	private static void expungeCache() {
+	private static void expungeCacheLocked() {
 		Reference<?> ref;
 		while ((ref = CACHE_QUEUE.poll()) != null) {
-			CACHE.remove(ref);
+			CachedState removed = CACHE.remove(ref);
+			if (removed != null) {
+				if (BY_UUID_LRU.get(removed.uuid) == removed) {
+					BY_UUID_LRU.remove(removed.uuid);
+				}
+				clearStateBytesLocked(removed, false);
+			}
 		}
 	}
 
-	private static void enqueue(UUID uuid, Path file, CompoundTag tag, CachedState state, long gen) {
+	private static void clearStateBytesLocked(CachedState state, boolean countEviction) {
+		if (state.cachedBytes > 0L || state.encodedBytes != null) {
+			totalCachedBytes = Math.max(0L, totalCachedBytes - state.cachedBytes);
+			state.cachedBytes = 0L;
+			state.encodedBytes = null;
+			if (countEviction) EVICTIONS.incrementAndGet();
+		}
+	}
+
+	private static void enforceTotalBudgetLocked(UUID protectUuid) {
+		long limit = maxTotalBytes;
+		while (totalCachedBytes > limit && !BY_UUID_LRU.isEmpty()) {
+			UUID victimUuid = null;
+			CachedState victim = null;
+			for (Map.Entry<UUID, CachedState> e : BY_UUID_LRU.entrySet()) {
+				if (!e.getKey().equals(protectUuid) || BY_UUID_LRU.size() == 1) {
+					victimUuid = e.getKey();
+					victim = e.getValue();
+					break;
+				}
+			}
+			if (victim == null) break;
+			BY_UUID_LRU.remove(victimUuid);
+			clearStateBytesLocked(victim, true);
+		}
+	}
+
+	private static void enqueue(UUID uuid, Path file, int format, List<byte[]> snapshots, CachedState state, long gen) {
 		if (stopped) {
 			awaitUuid(uuid);
-			writeSync(uuid, file, tag, state, gen);
+			writeSync(uuid, file, format, snapshots, state, gen);
 			return;
 		}
 		ExecutorService ex = executor();
 		if (ex == null || stopped) {
 			awaitUuid(uuid);
-			writeSync(uuid, file, tag, state, gen);
+			writeSync(uuid, file, format, snapshots, state, gen);
 			return;
 		}
 		PendingSlot slot = PENDING.computeIfAbsent(uuid, ignored -> new PendingSlot());
 		boolean needSubmit;
 		synchronized (slot) {
 			slot.file = file;
-			slot.tag = tag;
+			slot.format = format;
+			slot.snapshots = snapshots;
 			slot.state = state;
 			slot.generation = gen;
 			needSubmit = !slot.scheduled;
@@ -391,67 +552,120 @@ public final class InvRestoreCache {
 			} catch (RejectedExecutionException ignored) {
 				synchronized (slot) {
 					slot.scheduled = false;
-					slot.tag = null;
+					slot.snapshots = null;
 					slot.file = null;
 					slot.state = null;
 					slot.notifyAll();
 				}
 				awaitUuid(uuid);
-				writeSync(uuid, file, tag, state, gen);
+				writeSync(uuid, file, format, snapshots, state, gen);
 			}
 		}
 	}
 
 	private static void drainSlot(UUID uuid, PendingSlot slot) {
-		while (true) {
-			Path file;
-			CompoundTag tag;
-			CachedState state;
-			long gen;
-			synchronized (slot) {
-				tag = slot.tag;
-				if (tag == null) {
-					slot.scheduled = false;
+		try {
+			while (true) {
+				Path file;
+				int format;
+				List<byte[]> snapshots;
+				CachedState state;
+				long gen;
+				synchronized (slot) {
+					snapshots = slot.snapshots;
+					if (snapshots == null) {
+						slot.scheduled = false;
+						slot.file = null;
+						slot.state = null;
+						slot.notifyAll();
+						return;
+					}
+					file = slot.file;
+					format = slot.format;
+					state = slot.state;
+					gen = slot.generation;
+					slot.snapshots = null;
 					slot.file = null;
 					slot.state = null;
-					slot.notifyAll();
-					return;
 				}
-				file = slot.file;
-				state = slot.state;
-				gen = slot.generation;
-				slot.tag = null;
+				writeSync(uuid, file, format, snapshots, state, gen);
+			}
+		} finally {
+			synchronized (slot) {
+				slot.scheduled = false;
+				slot.snapshots = null;
 				slot.file = null;
 				slot.state = null;
+				slot.notifyAll();
 			}
-			writeSync(uuid, file, tag, state, gen);
 		}
 	}
 
-	private static void writeSync(UUID uuid, Path file, CompoundTag tag, CachedState state, long gen) {
+	private static void writeSync(UUID uuid, Path file, int format, List<byte[]> snapshots, CachedState state, long gen) {
 		try {
-			writeAtomically(file, tag);
-		} catch (Throwable t) {
+			writeAtomically(file, format, snapshots);
+		} catch (Exception t) {
 			IO_ERRORS.incrementAndGet();
 			RozbThreads.LOG.error("Кэш InvRestore: ошибка записи {} для {}: {}", file, uuid, t.toString());
 			if (state != null && state.savedGeneration == gen) {
 				state.savedOnDisk = false;
 			}
+		} catch (Error err) {
+			IO_ERRORS.incrementAndGet();
+			if (state != null && state.savedGeneration == gen) {
+				state.savedOnDisk = false;
+			}
+			RozbThreads.LOG.error("Кэш InvRestore: критическая ошибка записи {} для {}", file, uuid, err);
+			throw err;
 		}
 	}
 
-	private static void writeAtomically(Path file, CompoundTag tag) throws IOException {
+	/** Потоковая запись root-CompoundTag в GZIP-файл напрямую из сжатых снапшотов без аллокации NBT-дерева в куче. */
+	private static void writeAtomically(Path file, int format, List<byte[]> compressedSnapshots) throws IOException {
 		Path parent = file.getParent();
 		if (parent != null) Files.createDirectories(parent);
 		Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+		Inflater inflater = new Inflater(true);
+		byte[] buf = new byte[8192];
 		try {
-			NbtIo.writeCompressed(tag, tmp);
+			try (DataOutputStream dos = new DataOutputStream(
+					new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(tmp), 16384), 8192))) {
+				dos.writeByte(Tag.TAG_COMPOUND);
+				dos.writeUTF("");
+				dos.writeByte(Tag.TAG_INT);
+				dos.writeUTF("format_version");
+				dos.writeInt(format);
+				dos.writeByte(Tag.TAG_LIST);
+				dos.writeUTF("snapshots");
+				dos.writeByte(compressedSnapshots.isEmpty() ? Tag.TAG_END : Tag.TAG_COMPOUND);
+				dos.writeInt(compressedSnapshots.size());
+				for (int i = 0, size = compressedSnapshots.size(); i < size; i++) {
+					byte[] comp = compressedSnapshots.get(i);
+					inflater.reset();
+					inflater.setInput(comp);
+					while (!inflater.finished()) {
+						int n;
+						try {
+							n = inflater.inflate(buf);
+						} catch (DataFormatException e) {
+							throw new IOException("corrupted compressed snapshot NBT", e);
+						}
+						if (n > 0) {
+							dos.write(buf, 0, n);
+						} else if (inflater.needsInput() || inflater.needsDictionary()) {
+							throw new IOException("truncated compressed snapshot NBT");
+						}
+					}
+				}
+				dos.writeByte(Tag.TAG_END);
+			}
 			try {
 				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 			} catch (AtomicMoveNotSupportedException ignored) {
 				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
 			}
 		} finally {
+			inflater.end();
 			try {
 				Files.deleteIfExists(tmp);
 			} catch (IOException ignored) {
@@ -479,7 +693,7 @@ public final class InvRestoreCache {
 		PendingSlot slot = PENDING.get(uuid);
 		if (slot == null) return;
 		synchronized (slot) {
-			while (slot.scheduled || slot.tag != null) {
+			while (slot.scheduled || slot.snapshots != null) {
 				try {
 					slot.wait();
 				} catch (InterruptedException e) {
@@ -512,22 +726,24 @@ public final class InvRestoreCache {
 		for (Map.Entry<UUID, PendingSlot> e : PENDING.entrySet()) {
 			PendingSlot slot = e.getValue();
 			Path file;
-			CompoundTag tag;
+			int format;
+			List<byte[]> snapshots;
 			CachedState state;
 			long gen;
 			synchronized (slot) {
-				tag = slot.tag;
+				snapshots = slot.snapshots;
 				file = slot.file;
+				format = slot.format;
 				state = slot.state;
 				gen = slot.generation;
-				slot.tag = null;
+				slot.snapshots = null;
 				slot.file = null;
 				slot.state = null;
 				slot.scheduled = false;
 				slot.notifyAll();
 			}
-			if (tag != null && file != null) {
-				writeSync(e.getKey(), file, tag, state, gen);
+			if (snapshots != null && file != null) {
+				writeSync(e.getKey(), file, format, snapshots, state, gen);
 			}
 		}
 	}
@@ -540,6 +756,12 @@ public final class InvRestoreCache {
 		mark = enabled ? Mark.APPLIED : Mark.OFF;
 	}
 
+	/** Для тестов: переопределить лимиты памяти кэша. */
+	static void setLimitsForTest(long maxTotal, long maxPlayer) {
+		maxTotalBytes = maxTotal;
+		maxPlayerBytes = maxPlayer;
+	}
+
 	/** Для тестов: полный сброс состояния и остановка фонового потока. */
 	static void resetForTest() {
 		flushAndShutdown();
@@ -547,8 +769,15 @@ public final class InvRestoreCache {
 		configuredOn = false;
 		mark = Mark.OFF;
 		binding = null;
+		maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES;
+		maxPlayerBytes = DEFAULT_MAX_PLAYER_BYTES;
 		synchronized (CACHE_LOCK) {
 			CACHE.clear();
+			BY_UUID_LRU.clear();
+			totalCachedBytes = 0L;
+			while (CACHE_QUEUE.poll() != null) {
+				// дренируем старые WeakReference
+			}
 		}
 		PENDING.clear();
 		LOADS.set(0);
@@ -557,6 +786,7 @@ public final class InvRestoreCache {
 		ENCODED_NEW.set(0);
 		REUSED_TAGS.set(0);
 		IO_ERRORS.set(0);
+		EVICTIONS.set(0);
 	}
 
 	private static final class RuntimeBinding implements Binding {
@@ -581,7 +811,7 @@ public final class InvRestoreCache {
 		}
 
 		@SuppressWarnings("unchecked")
-		static RuntimeBinding resolve() throws Throwable {
+		static RuntimeBinding resolve() throws ReflectiveOperationException {
 			Class<?> invRestoreCls = Class.forName("io.github.misode.invrestore.InvRestore");
 			Field storageField = invRestoreCls.getField("PLAYER_DATA_STORAGE");
 			Object storage = storageField.get(null);

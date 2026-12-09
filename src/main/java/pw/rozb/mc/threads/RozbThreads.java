@@ -286,7 +286,7 @@ public final class RozbThreads implements ModInitializer {
 			}
 			if (pw.rozb.mc.threads.save.InvRestoreCache.mark() == pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED
 					&& pw.rozb.mc.threads.save.InvRestoreCache.initRuntime()) {
-				LOG.info("Кэш InvRestore: миксин применился — пропуск неизменённых сохранений, кэш тегов NBT и фоновая запись");
+				LOG.info("Кэш InvRestore: миксин применился — пропуск неизменённых сохранений, сжатый кэш NBT (до 32 МиБ) и фоновая запись");
 			} else {
 				LOG.warn("Кэш InvRestore: не активирован ({}); сохранение идёт прежним путём",
 					pw.rozb.mc.threads.save.InvRestoreCache.mark().ru());
