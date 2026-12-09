@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.9 — 2026-12-09
+
+- **Async disk writes for player and level autosave files (`autosave.asyncFiles`, `AsyncSave`, `AutosavePlayerDataMixin`, `AutosaveLevelStorageMixin`):**
+  - Offloads GZIP NBT compression (`NbtIo.writeCompressed`) and atomic file replacement (`Util.safeReplaceFile`) for player `<uuid>.dat` and world `level.dat` writes onto a single bounded FIFO I/O thread (`rozb-threads-autosave-io`, capacity 128) during scheduled autosaves and `spreadPlayers` steps.
+  - Wraps the underlying file operations rather than skipping `PlayerDataStorage.save`, so third-party `@Inject` hooks (such as `essential_commands`) continue to execute normally without losing data.
+  - Inserts synchronous `drain()` barriers before player `load`/`backup`, `level.dat` reads/edits/backups/close, `/save-all`, manual/unscheduled saves, server shutdown (`stopServer` / `SERVER_STOPPED`), and the next scheduled autosave; falls back to synchronous vanilla writes until restart on the first disk write error.
+  - Automatically backs off (`autosave.asyncFiles: false`) if the standalone `d2save` mod is present (`ThreadsConflicts`), and reports status via `/threads` and `activeStages.autosaveAsyncFiles`.
+
+<details>
+<summary>По-русски</summary>
+
+- **Фоновая запись файлов игроков и `level.dat` при автосохранении (`autosave.asyncFiles`, `AsyncSave`, `AutosavePlayerDataMixin`, `AutosaveLevelStorageMixin`):**
+  - Уносит сжатие GZIP (`NbtIo.writeCompressed`) и атомарную замену (`Util.safeReplaceFile`) для файлов `<uuid>.dat` игроков и `level.dat` мира в единый ограниченный FIFO-поток (`rozb-threads-autosave-io`, ёмкость 128) во время планового автосохранения и порций `spreadPlayers`.
+  - Перехватывает только сами файловые операции, не отменяя `PlayerDataStorage.save` — благодаря этому все `@Inject` чужих модов (например `essential_commands`) продолжают срабатывать штатно.
+  - Ставит синхронные барьеры `drain()` перед загрузкой/бэкапом игрока, чтением/правкой/бэкапом/закрытием `level.dat`, ручным `/save-all`, неплановыми сохранениями, остановкой сервера и следующим автосохранением; при первой ошибке записи на диск до перезапуска переходит в синхронный режим.
+  - При установленном отдельном моде `d2save` автоматически уступает ему и отключает `asyncFiles` (`ThreadsConflicts`), а состояние показывает в `/threads` и `activeStages.autosaveAsyncFiles`.
+
+</details>
+
 ## 0.1.8 — 2026-12-08
 
 - **Targeted optimizations for `ledger` (`stages.cheap.ledgerFastLog`, `LedgerOptim`, `mixin.ledger.*`):**

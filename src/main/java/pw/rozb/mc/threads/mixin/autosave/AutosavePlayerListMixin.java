@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import pw.rozb.mc.threads.save.AsyncSave;
 import pw.rozb.mc.threads.save.SpreadPlayers;
 import pw.rozb.mc.threads.save.SpreadSave;
 
@@ -111,7 +112,12 @@ public abstract class AutosavePlayerListMixin implements SpreadSave.PlayerHost {
 			UUID id = s.poll();
 			ServerPlayer p = getPlayer(id);
 			if (p != null) {
-				save(p);
+				boolean offload = AsyncSave.beginSpreadPlayer();
+				try {
+					save(p);
+				} finally {
+					AsyncSave.endSpreadPlayer(offload);
+				}
 				rozbThreads$spreadSaved++;
 			}
 		}

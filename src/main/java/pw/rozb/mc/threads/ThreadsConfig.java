@@ -168,18 +168,25 @@ public record ThreadsConfig(
 
 	/**
 	 * Плановое автосохранение со сроком: изменённые чанки, чанки сущностей ({@code spreadEntities}) и данные игроков
-	 * ({@code spreadPlayers}) пишутся не одним тиком, а равномерно за {@code spreadSeconds} секунд. Цена — этот срок
-	 * добавляется к окну потери данных при аварийном падении сервера. Остановка, {@code /save-all}, выгрузка чанка и
-	 * выход игрока — по ванили. Смена — перезапуск (миксины ставятся только при включённых флагах).
+	 * ({@code spreadPlayers}) пишутся не одним тиком, а равномерно за {@code spreadSeconds} секунд, а запись файлов
+	 * игроков и {@code level.dat} ({@code asyncFiles}) выносится на фоновый I/O-поток. Цена — эти сроки добавляются
+	 * к окну потери данных при аварийном падении сервера. Остановка, {@code /save-all}, выгрузка чанка и выход игрока —
+	 * по ванили с барьером фоновой очереди. Смена — перезапуск (миксины ставятся только при включённых флагах).
 	 */
-	public record Autosave(boolean spread, int spreadSeconds, boolean spreadEntities, boolean spreadPlayers) {
+	public record Autosave(boolean spread, int spreadSeconds, boolean spreadEntities, boolean spreadPlayers,
+			boolean asyncFiles) {
 		public static final int SECONDS_MIN = 1, SECONDS_MAX = 240, SECONDS_DEFAULT = 30;
-		public static final Autosave OFF = new Autosave(false, SECONDS_DEFAULT);
-		public static final Autosave DEFAULT = new Autosave(true, SECONDS_DEFAULT);
+		public static final Autosave OFF = new Autosave(false, SECONDS_DEFAULT, true, true, false);
+		public static final Autosave DEFAULT = new Autosave(true, SECONDS_DEFAULT, true, true, true);
 
-		/** Совместимый конструктор: включает растяжку и сущностей, и игроков. */
+		/** Совместимый конструктор: включает растяжку сущностей, игроков и фоновую запись файлов. */
 		public Autosave(boolean spread, int spreadSeconds) {
-			this(spread, spreadSeconds, true, true);
+			this(spread, spreadSeconds, true, true, true);
+		}
+
+		/** Совместимый конструктор без {@code asyncFiles} (берёт {@code true}). */
+		public Autosave(boolean spread, int spreadSeconds, boolean spreadEntities, boolean spreadPlayers) {
+			this(spread, spreadSeconds, spreadEntities, spreadPlayers, true);
 		}
 	}
 
@@ -542,7 +549,8 @@ public record ThreadsConfig(
 		int seconds = readInt(a, "autosave.", "spreadSeconds", def.spreadSeconds(), Autosave.SECONDS_MIN, Autosave.SECONDS_MAX, w);
 		boolean spreadEntities = readBool(a, "autosave", "spreadEntities", def.spreadEntities(), w);
 		boolean spreadPlayers = readBool(a, "autosave", "spreadPlayers", def.spreadPlayers(), w);
-		return new Autosave(spread, seconds, spreadEntities, spreadPlayers);
+		boolean asyncFiles = readBool(a, "autosave", "asyncFiles", def.asyncFiles(), w);
+		return new Autosave(spread, seconds, spreadEntities, spreadPlayers, asyncFiles);
 	}
 
 	private static Fixes readFixes(JsonObject o, Fixes def, List<String> w) {
@@ -706,6 +714,7 @@ public record ThreadsConfig(
 		as.add("spreadSeconds", new JsonPrimitive(autosave.spreadSeconds()));
 		as.add("spreadEntities", new JsonPrimitive(autosave.spreadEntities()));
 		as.add("spreadPlayers", new JsonPrimitive(autosave.spreadPlayers()));
+		as.add("asyncFiles", new JsonPrimitive(autosave.asyncFiles()));
 		o.add("autosave", as);
 		// отладочная отправка пишется всегда: владелец видит "enabled": false и где её включить. Пустое имя (ещё не
 		// создано) и зарезервированный includeProfile: false не пишутся — разбор даёт то же самое

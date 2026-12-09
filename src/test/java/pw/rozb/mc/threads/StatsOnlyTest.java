@@ -77,6 +77,7 @@ class StatsOnlyTest {
 		assertFalse(c.areaOrderByTime());
 		assertEquals(ThreadsConfig.Fixes.NONE, c.fixes());
 		assertFalse(c.autosave().spread());
+		assertFalse(c.autosave().asyncFiles());
 		assertTrue(c.mainThreadEntities().isEmpty());
 		assertTrue(c.markedMods().isEmpty());
 		// числа и режимы — умолчания, не из файла

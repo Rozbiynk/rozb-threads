@@ -9,6 +9,10 @@ import net.minecraft.util.Util;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import pw.rozb.mc.threads.save.AsyncSave;
 import pw.rozb.mc.threads.save.SpreadSave;
 
 /**
@@ -32,12 +36,26 @@ public abstract class AutosaveServerMixin implements SpreadSave.ServerHook {
 	@WrapMethod(method = "autoSave", require = 1)
 	private void rozbThreads$markPlanned(Operation<Void> original) {
 		int threshold = pauseWhenEmptySeconds() * 20;
-		SpreadSave.beginAutoSave(!(threshold > 0 && emptyTicks >= threshold));
+		boolean planned = !(threshold > 0 && emptyTicks >= threshold);
+		SpreadSave.beginAutoSave(planned);
+		boolean offload = AsyncSave.beginAutoSave(planned);
 		try {
 			original.call();
 		} finally {
+			AsyncSave.endAutoSave(offload);
 			SpreadSave.endAutoSave();
 		}
+	}
+
+	@Inject(method = {"saveEverything(ZZZ)Z", "saveAllChunks(ZZZ)Z"}, at = @At("HEAD"), require = 1)
+	private void rozbThreads$manualSaveBarrier(boolean suppressLogs, boolean flush, boolean force,
+			CallbackInfoReturnable<Boolean> cir) {
+		if (!AsyncSave.inOffload()) AsyncSave.drain();
+	}
+
+	@Inject(method = "stopServer()V", at = @At("HEAD"), require = 1)
+	private void rozbThreads$stopBarrier(CallbackInfo ci) {
+		AsyncSave.drain();
 	}
 
 	@WrapOperation(method = "saveEverything",

@@ -389,14 +389,15 @@ class ThreadsConfigTest {
 		assertEquals(240, ThreadsConfig.parse("{\"autosave\":{\"spread\":true,\"spreadSeconds\":240}}").config().autosave().spreadSeconds());
 		assertTrue(d.toJsonString().contains("\"spreadEntities\": true"));
 		assertTrue(d.toJsonString().contains("\"spreadPlayers\": true"));
+		assertTrue(d.toJsonString().contains("\"asyncFiles\": true"));
 		ThreadsConfig.Result custom = ThreadsConfig.parse(
-			"{\"autosave\":{\"spread\":true,\"spreadSeconds\":30,\"spreadEntities\":false,\"spreadPlayers\":true}}");
+			"{\"autosave\":{\"spread\":true,\"spreadSeconds\":30,\"spreadEntities\":false,\"spreadPlayers\":true,\"asyncFiles\":false}}");
 		assertTrue(custom.warnings().isEmpty(), custom.warnings().toString());
-		assertEquals(new ThreadsConfig.Autosave(true, 30, false, true), custom.config().autosave());
+		assertEquals(new ThreadsConfig.Autosave(true, 30, false, true, false), custom.config().autosave());
 		assertEquals(custom.config(), ThreadsConfig.parse(custom.config().toJsonString()).config());
 		ThreadsConfig.Result noPlayers = ThreadsConfig.parse("{\"autosave\":{\"spreadPlayers\":false}}");
 		assertTrue(noPlayers.warnings().isEmpty(), noPlayers.warnings().toString());
-		assertEquals(new ThreadsConfig.Autosave(true, 30, true, false), noPlayers.config().autosave());
+		assertEquals(new ThreadsConfig.Autosave(true, 30, true, false, true), noPlayers.config().autosave());
 	}
 
 	@Test

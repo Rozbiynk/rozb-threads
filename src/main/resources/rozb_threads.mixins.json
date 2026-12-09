@@ -102,6 +102,8 @@
 		"autosave.AutosaveChunkMapMixin",
 		"autosave.AutosaveEntityManagerMixin",
 		"autosave.AutosaveLevelMixin",
+		"autosave.AutosaveLevelStorageMixin",
+		"autosave.AutosavePlayerDataMixin",
 		"autosave.AutosavePlayerListMixin",
 		"autosave.AutosaveServerMixin",
 		"ledger.LedgerActionQueueMixin",

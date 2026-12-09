@@ -22,7 +22,8 @@ import java.util.function.Predicate;
  * </ul>
  */
 public final class ThreadsConflicts {
-	public static final String ASYNC = "async", FABROLIA = "fabrolia", MOONRISE = "moonrise", PER_PLAYER_SPAWNS = "perplayerspawns";
+	public static final String ASYNC = "async", FABROLIA = "fabrolia", MOONRISE = "moonrise",
+		PER_PLAYER_SPAWNS = "perplayerspawns", D2SAVE = "d2save";
 
 	/** Конфиг, с которым мод работает, и что в нём выключено из-за модов (по строке на выключенное). */
 	public record Result(ThreadsConfig config, List<String> notes) {
@@ -70,10 +71,18 @@ public final class ThreadsConflicts {
 				+ "счётчики в состоянии спавна удвоились бы");
 		}
 		ThreadsConfig.Autosave autosave = c.autosave();
-		if (autosave.spread() && fabrolia) {
-			autosave = new ThreadsConfig.Autosave(false, autosave.spreadSeconds());
-			out.add("автосохранение со сроком (autosave.spread) не включено: загружен Fabrolia, она сама ограждает "
+		if (fabrolia && (autosave.spread() || autosave.asyncFiles())) {
+			boolean hadSpread = autosave.spread();
+			autosave = new ThreadsConfig.Autosave(false, autosave.spreadSeconds(), autosave.spreadEntities(),
+				autosave.spreadPlayers(), false);
+			if (hadSpread) out.add("автосохранение со сроком (autosave.spread) не включено: загружен Fabrolia, она сама ограждает "
 				+ "автосохранение от своих потоков");
+			else out.add("фоновая запись файлов автосохранения (autosave.asyncFiles) не включена: загружен Fabrolia");
+		} else if (autosave.asyncFiles() && loaded.test(D2SAVE)) {
+			autosave = new ThreadsConfig.Autosave(autosave.spread(), autosave.spreadSeconds(), autosave.spreadEntities(),
+				autosave.spreadPlayers(), false);
+			out.add("фоновая запись файлов автосохранения (autosave.asyncFiles) не включена: загружен D2Save, "
+				+ "записью игроков и level.dat в фоне занимается он");
 		}
 		if (out.isEmpty()) return new Result(c, List.of());
 		ThreadsConfig.Stages st = c.stages();

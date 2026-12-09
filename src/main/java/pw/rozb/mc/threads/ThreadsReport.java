@@ -74,6 +74,8 @@ public final class ThreadsReport {
 		if (invRestore != null) out.add(invRestore);
 		String ledger = ledgerLine(st.cheap().ledgerFastLog(), pw.rozb.mc.threads.ledger.LedgerOptim.snapshot());
 		if (ledger != null) out.add(ledger);
+		String asyncSave = asyncSaveLine(pw.rozb.mc.threads.save.AsyncSave.snapshot());
+		if (asyncSave != null) out.add(asyncSave);
 		out.addAll(trackerLines(st.tracker(), s.trackerMode(), s.tracker()));
 		out.add(ghostLine(s.fixes().vmpGhostViewers(), s.fixStats()));
 		out.add(farSyncLine(s.fixes().vmpFarSync(), s.fixStats()));
@@ -190,6 +192,18 @@ public final class ThreadsReport {
 					+ (ld.sqliteTuned() ? ", SQLite PRAGMA применены" : "");
 			}
 		};
+	}
+
+	/** Строка о фоновой записи файлов автосохранения ({@code autosave.asyncFiles}); {@code null}, если выключена. */
+	static String asyncSaveLine(pw.rozb.mc.threads.save.AsyncSave.Snapshot as) {
+		if (!as.configuredOn()) return null;
+		String state = as.failed()
+			? "отключена после ошибки записи (синхронный режим)"
+			: as.active() ? "активна" : "миксин не применился";
+		String s = "Фоновая запись автосохранения: " + state + "; игроков " + as.playerSaves()
+			+ ", level.dat " + as.levelSaves() + ", барьеров " + as.drains();
+		if (as.ioErrors() > 0) s += ", ошибок записи " + as.ioErrors();
+		return s;
 	}
 
 	/**

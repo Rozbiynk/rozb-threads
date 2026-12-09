@@ -247,6 +247,18 @@ class ThreadsStatusTest {
 	}
 
 	@Test
+	void asyncSaveInReport() {
+		assertEquals(null, ThreadsReport.asyncSaveLine(pw.rozb.mc.threads.save.AsyncSave.Snapshot.NONE));
+		assertEquals("Фоновая запись автосохранения: активна; игроков 14, level.dat 3, барьеров 2",
+			ThreadsReport.asyncSaveLine(new pw.rozb.mc.threads.save.AsyncSave.Snapshot(
+				true, true, false, 14, 3, 2, 0)));
+		assertEquals("Фоновая запись автосохранения: отключена после ошибки записи (синхронный режим); "
+				+ "игроков 5, level.dat 1, барьеров 4, ошибок записи 1",
+			ThreadsReport.asyncSaveLine(new pw.rozb.mc.threads.save.AsyncSave.Snapshot(
+				true, false, true, 5, 1, 4, 1)));
+	}
+
+	@Test
 	void ledgerFastLogInReport() {
 		assertEquals("Кэш Ledger: миксины применились; BlockState: дефолт 10, кэш 50, промах 2; ранних пропусков 7, проверок очереди 99, SQLite PRAGMA применены",
 			ThreadsReport.ledgerLine(true, new pw.rozb.mc.threads.ledger.LedgerOptim.Snapshot(

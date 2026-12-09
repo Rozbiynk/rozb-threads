@@ -21,6 +21,7 @@ import pw.rozb.mc.threads.tracker.TrackerRuntime;
 import pw.rozb.mc.threads.area.AreaEntities;
 import pw.rozb.mc.threads.area.AreaGate;
 import pw.rozb.mc.threads.area.AreaRuntime;
+import pw.rozb.mc.threads.save.AsyncSave;
 import pw.rozb.mc.threads.save.SpreadSave;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
 import pw.rozb.mc.threads.debugreport.DebugStatic;
@@ -384,6 +385,7 @@ public final class RozbThreads implements ModInitializer {
 		m.put("autosaveSpread", spread);
 		m.put("autosaveSpreadEntities", spreadEnt);
 		m.put("autosaveSpreadPlayers", spreadPl);
+		m.put("autosaveAsyncFiles", active && c.autosave().asyncFiles() && AsyncSave.active());
 		m.put("invRestoreCache", active && c.stages().cheap().invRestoreCache()
 			&& pw.rozb.mc.threads.save.InvRestoreCache.active());
 		m.put("ledgerFastLog", active && c.stages().cheap().ledgerFastLog()
@@ -451,6 +453,26 @@ public final class RozbThreads implements ModInitializer {
 	 */
 	private static void registerSpreadSave(ThreadsConfig c) {
 		SpreadSave.configure(c.autosave());
+		AsyncSave.configure(!c.statsOnly() && c.autosave().asyncFiles());
+		if (!c.statsOnly() && c.autosave().asyncFiles()) {
+			ServerLifecycleEvents.SERVER_STARTED.register(s -> {
+				boolean serverHook = SpreadSave.ServerHook.class.isAssignableFrom(net.minecraft.server.MinecraftServer.class);
+				boolean playerHook = AsyncSave.PlayerDataHook.class.isAssignableFrom(net.minecraft.world.level.storage.PlayerDataStorage.class);
+				boolean levelHook = AsyncSave.LevelStorageHook.class.isAssignableFrom(net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess.class);
+				boolean ok = serverHook && playerHook && levelHook;
+				AsyncSave.onServerStarted(ok);
+				if (ok) {
+					LOG.info("Фоновая запись автосохранения (autosave.asyncFiles): включена — сжатие GZIP и замена "
+						+ "файлов игроков и level.dat идут в отдельном I/O-потоке с барьерами перед загрузкой и остановкой");
+				} else {
+					LOG.warn("Фоновая запись автосохранения (autosave.asyncFiles): не встал миксин ({}{}{}); запись остаётся синхронной",
+						serverHook ? "" : "MinecraftServer ",
+						playerHook ? "" : "PlayerDataStorage ",
+						levelHook ? "" : "LevelStorageAccess");
+				}
+			});
+			ServerLifecycleEvents.SERVER_STOPPED.register(s -> AsyncSave.shutdown());
+		}
 		if (!c.autosave().spread()) return;
 		ServerTickEvents.END_SERVER_TICK.register(SpreadSave::tick);
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {

@@ -407,8 +407,14 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 				&& lazyAiCacheNeedsWrap();
 			return entities;
 		}
-		// автосохранение со сроком : без autosave.spread — ни одного миксина, сохранение ванильное
+		// автосохранение со сроком и фоновая запись файлов: миксины ставятся только при нужных флагах
 		if (mixinClassName.contains(".mixin.autosave.")) {
+			if (mixinClassName.endsWith("AutosaveServerMixin")) {
+				return config.autosave().spread() || config.autosave().asyncFiles();
+			}
+			if (mixinClassName.endsWith("AutosavePlayerDataMixin") || mixinClassName.endsWith("AutosaveLevelStorageMixin")) {
+				return config.autosave().asyncFiles();
+			}
 			if (!config.autosave().spread()) return false;
 			if (mixinClassName.endsWith("AutosaveEntityManagerMixin")) return config.autosave().spreadEntities();
 			if (mixinClassName.endsWith("AutosavePlayerListMixin")) return config.autosave().spreadPlayers();

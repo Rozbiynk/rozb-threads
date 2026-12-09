@@ -38,6 +38,7 @@ class ThreadsConflictsTest {
 		assertFalse(c.stages().cheap().createStateCache());
 		assertTrue(c.stages().cheap().axiomPermCache());
 		assertFalse(c.autosave().spread());
+		assertFalse(c.autosave().asyncFiles());
 		assertEquals(30, c.autosave().spreadSeconds());
 		// этап 2 решает AreaAsyncGuard (причина — в AreaGate), здесь он не меняется
 		assertTrue(c.stages().entities());
@@ -84,7 +85,15 @@ class ThreadsConflictsTest {
 		assertFalse(a.config().stages().tracker());
 		assertTrue(a.config().stages().cheap().createStateCache());
 		assertTrue(a.config().autosave().spread());
+		assertTrue(a.config().autosave().asyncFiles());
 		assertEquals(1, a.notes().size(), a.notes().toString());
+
+		// с D2Save выключается только asyncFiles, а растяжка spread остаётся включённой
+		ThreadsConflicts.Result d2 = ThreadsConflicts.apply(d, "d2save"::equals);
+		assertTrue(d2.config().autosave().spread());
+		assertFalse(d2.config().autosave().asyncFiles());
+		assertEquals(1, d2.notes().size(), d2.notes().toString());
+		assertTrue(d2.notes().get(0).contains("D2Save"));
 	}
 
 	@Test
