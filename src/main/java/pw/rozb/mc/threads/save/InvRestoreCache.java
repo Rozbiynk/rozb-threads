@@ -564,6 +564,7 @@ public final class InvRestoreCache {
 	}
 
 	private static void drainSlot(UUID uuid, PendingSlot slot) {
+		boolean cleanExit = false;
 		try {
 			while (true) {
 				Path file;
@@ -578,6 +579,7 @@ public final class InvRestoreCache {
 						slot.file = null;
 						slot.state = null;
 						slot.notifyAll();
+						cleanExit = true;
 						return;
 					}
 					file = slot.file;
@@ -591,12 +593,14 @@ public final class InvRestoreCache {
 				writeSync(uuid, file, format, snapshots, state, gen);
 			}
 		} finally {
-			synchronized (slot) {
-				slot.scheduled = false;
-				slot.snapshots = null;
-				slot.file = null;
-				slot.state = null;
-				slot.notifyAll();
+			if (!cleanExit) {
+				synchronized (slot) {
+					slot.scheduled = false;
+					slot.snapshots = null;
+					slot.file = null;
+					slot.state = null;
+					slot.notifyAll();
+				}
 			}
 		}
 	}
