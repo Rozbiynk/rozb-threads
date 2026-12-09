@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
@@ -124,7 +125,7 @@ public final class AreaEntities {
 		}
 	};
 
-	private static String group(Class<?> type) {
+	static String group(Class<?> type) {
 		if (ServerPlayer.class.isAssignableFrom(type)) return "игрок";
 		if (Projectile.class.isAssignableFrom(type)) return "снаряд";
 		// Вагонетки и лодки с 2026-11-29 идут в области (шаг 3), кроме двух вагонеток. Командная
@@ -142,6 +143,11 @@ public final class AreaEntities {
 		if (FallingBlockEntity.class.isAssignableFrom(type)) return "падающий блок";
 		// Динамит с 2026-11-29 идёт в области: взрыв дальше замка (сила из NBT) исполняет барьер (AreaExplosionMixin),
 		// у границы области динамит держит главный поток — полоса шире на коробку взрыва.
+		// На сервере Display.tick() почти пустой, но моды часто наследуют TextDisplay/Display для табличек и голограмм,
+		// двигая их из tick() за игроком через границу замка 3×3 (например Nameplates).
+		if (Display.class.isAssignableFrom(type)) return "дисплей";
+		// Сторонние подклассы ванильных Entity с ванильным EntityType несут свой tick() — тоже на главный поток.
+		if (!type.getName().startsWith("net.minecraft.")) return "не-ванильный класс";
 		return null;
 	}
 
@@ -173,8 +179,8 @@ public final class AreaEntities {
 
 	/**
 	 * Сущность главного потока (список — из {@code shouldTickSynchronously}
-	 * Async 0.2.5): игроки, снаряды, командная вагонетка и вагонетка с динамитом, дракон, падающие блоки, все
-	 * не-ванильные сущности и типы из конфига; пассажиры (их тикает транспорт), транспорт с игроком или с пассажиром
+	 * Async 0.2.5): игроки, снаряды, командная вагонетка и вагонетка с динамитом, дракон, падающие блоки, дисплеи
+	 * ({@code TextDisplay}/{@code ItemDisplay}/{@code BlockDisplay}), все не-ванильные сущности и подклассы, а также типы из конфига; пассажиры (их тикает транспорт), транспорт с игроком или с пассажиром
 	 * главного потока и сущности в портале (переход между мирами — работа главного потока); вагонетка-спавнер с
 	 * абсолютными координатами в данных спавна;
 	 * сущность, перенесённая между своими тиками или посреди тика и ещё несущая старое место, и транспорт с таким пассажиром

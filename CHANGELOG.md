@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.10 — 2026-12-09
+
+- **Route `Display` entities and custom subclasses of vanilla entities to the main thread (`AreaEntities`):**
+  - Routes all `Display` entities (`text_display`, `item_display`, `block_display`) to the main thread: vanilla `Display.tick()` does almost no server-side work, whereas mods (such as nameplate/hologram mods) commonly subclass `TextDisplay` and call `setPos(...)` to follow players across 3×3 area lock boundaries.
+  - Also routes any entity subclass outside `net.minecraft.*` (custom subclasses registered under a vanilla `EntityType`, which previously bypassed the `namespace != "minecraft"` check) to the main thread.
+
+<details>
+<summary>По-русски</summary>
+
+- **Перевод `Display`-сущностей и сторонних подклассов ванильных сущностей на главный поток (`AreaEntities`):**
+  - Все `Display` (`text_display`, `item_display`, `block_display`) теперь тикаются на главном потоке: на сервере ванильный `Display.tick()` почти пустой, зато моды табличек и голограмм (например `Nameplates`) часто наследуют `TextDisplay` и двигают его из `tick()` за игроком через границу замка 3×3.
+  - Заодно на главный поток уходят любые подклассы сущностей с пакетом вне `net.minecraft.*` — сторонние моды могут регистрировать свой класс под ванильным `EntityType`, из-за чего прежняя проверка по namespace типа их пропускала.
+
+</details>
+
 ## 0.1.9 — 2026-12-09
 
 - **Async disk writes for player and level autosave files (`autosave.asyncFiles`, `AsyncSave`, `AutosavePlayerDataMixin`, `AutosaveLevelStorageMixin`):**

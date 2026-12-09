@@ -147,4 +147,36 @@ class MainReasonsTest {
 		// через портал / далеко: точно вне замка
 		assertFalse(AreaEntities.vexBoundInsideLock(0, 0, 1000, -1000, 8));
 	}
+
+	private abstract static class FakeTextDisplay extends net.minecraft.world.entity.Display.TextDisplay {
+		FakeTextDisplay() {
+			super(null, null);
+		}
+	}
+
+	private abstract static class FakeArmorStand extends net.minecraft.world.entity.decoration.ArmorStand {
+		FakeArmorStand() {
+			super(null, null);
+		}
+	}
+
+	private abstract static class FakePlayer extends net.minecraft.server.level.ServerPlayer {
+		FakePlayer() {
+			super(null, null, null, null);
+		}
+	}
+
+	@Test
+	void displayAndForeignSubclassesGoToMainThread() {
+		assertEquals("дисплей", AreaEntities.group(net.minecraft.world.entity.Display.TextDisplay.class));
+		assertEquals("дисплей", AreaEntities.group(net.minecraft.world.entity.Display.ItemDisplay.class));
+		assertEquals("дисплей", AreaEntities.group(net.minecraft.world.entity.Display.BlockDisplay.class));
+		assertEquals("дисплей", AreaEntities.group(FakeTextDisplay.class));
+		assertEquals("не-ванильный класс", AreaEntities.group(FakeArmorStand.class));
+		// подкласс ServerPlayer (например Carpet bot) остаётся в группе "игрок"
+		assertEquals("игрок", AreaEntities.group(net.minecraft.server.level.ServerPlayer.class));
+		assertEquals("игрок", AreaEntities.group(FakePlayer.class));
+		// обычная ванильная сущность идёт в область
+		assertNull(AreaEntities.group(net.minecraft.world.entity.decoration.ArmorStand.class));
+	}
 }
