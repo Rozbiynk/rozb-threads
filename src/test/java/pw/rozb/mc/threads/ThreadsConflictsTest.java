@@ -94,6 +94,13 @@ class ThreadsConflictsTest {
 		assertFalse(d2.config().autosave().asyncFiles());
 		assertEquals(1, d2.notes().size(), d2.notes().toString());
 		assertTrue(d2.notes().get(0).contains("D2Save"));
+
+		// с rozb_playersave выключается только asyncFiles, а растяжка spread остаётся включённой
+		ThreadsConflicts.Result rps = ThreadsConflicts.apply(d, "rozb_playersave"::equals);
+		assertTrue(rps.config().autosave().spread());
+		assertFalse(rps.config().autosave().asyncFiles());
+		assertEquals(1, rps.notes().size(), rps.notes().toString());
+		assertTrue(rps.notes().get(0).contains("rozb-playersave"));
 	}
 
 	@Test

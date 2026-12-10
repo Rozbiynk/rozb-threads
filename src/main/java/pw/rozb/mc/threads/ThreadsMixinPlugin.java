@@ -82,6 +82,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	/** Часть имени обработчика начала проверки: Mixin переименовывает его в цели, но исходное имя оставляет в конце. */
 	static final String AXIOM_HANDLER = "rozbThreads$axiomPermHead";
 	static final String INV_RESTORE_MIXIN = "pw.rozb.mc.threads.mixin.InvRestoreStorageMixin";
+	static final String INV_RESTORE_JOIN_MIXIN = "pw.rozb.mc.threads.mixin.InvRestoreJoinMixin";
 	static final String INV_RESTORE_PLAYER_LIST_MIXIN = "pw.rozb.mc.threads.mixin.InvRestorePlayerListMixin";
 	static final String INV_RESTORE_SAVE_DESC = "(Lnet/minecraft/server/MinecraftServer;Ljava/util/UUID;Ljava/lang/Object;)Z";
 	static final String INV_RESTORE_LOAD_DESC = "(Lnet/minecraft/server/MinecraftServer;Ljava/util/UUID;)Ljava/lang/Object;";
@@ -383,7 +384,8 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		// "statsOnly": true — ни одного миксина, раньше всех остальных решений
 		ThreadsConfig config = effective();
 		if (blockedByStatsOnly(config)) return false;
-		if (INV_RESTORE_MIXIN.equals(mixinClassName) || INV_RESTORE_PLAYER_LIST_MIXIN.equals(mixinClassName)) {
+		if (INV_RESTORE_MIXIN.equals(mixinClassName) || INV_RESTORE_PLAYER_LIST_MIXIN.equals(mixinClassName)
+				|| INV_RESTORE_JOIN_MIXIN.equals(mixinClassName)) {
 			return config.stages().cheap().invRestoreCache() && FabricLoader.getInstance().isModLoaded("invrestore");
 		}
 		if (mixinClassName.contains(".mixin.ledger.")) {

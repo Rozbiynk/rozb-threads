@@ -170,8 +170,8 @@ class LedgerOptimTest {
 		FakeSqliteDataSource fake = new FakeSqliteDataSource();
 		assertTrue(LedgerOptim.tuneSqliteReflective(fake));
 		assertEquals("NORMAL", fake.synchronous);
-		assertEquals(-32768, fake.cacheSize);
-		assertEquals("MEMORY", fake.tempStore);
+		assertEquals(-8192, fake.cacheSize);
+		assertNull(fake.tempStore);
 		assertEquals(5000, fake.busyTimeout);
 
 		// Чужой DataSource через tuneSqliteDataSource не трогается

@@ -6,6 +6,7 @@
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
 		"AxiomServerMixin",
+		"InvRestoreJoinMixin",
 		"InvRestorePlayerListMixin",
 		"InvRestoreStorageMixin",
 		"area.AreaAlternateCurrentMixin",

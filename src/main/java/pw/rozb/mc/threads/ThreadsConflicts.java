@@ -23,7 +23,7 @@ import java.util.function.Predicate;
  */
 public final class ThreadsConflicts {
 	public static final String ASYNC = "async", FABROLIA = "fabrolia", MOONRISE = "moonrise",
-		PER_PLAYER_SPAWNS = "perplayerspawns", D2SAVE = "d2save";
+		PER_PLAYER_SPAWNS = "perplayerspawns", D2SAVE = "d2save", ROZB_PLAYERSAVE = "rozb_playersave";
 
 	/** Конфиг, с которым мод работает, и что в нём выключено из-за модов (по строке на выключенное). */
 	public record Result(ThreadsConfig config, List<String> notes) {
@@ -83,6 +83,11 @@ public final class ThreadsConflicts {
 				autosave.spreadPlayers(), false);
 			out.add("фоновая запись файлов автосохранения (autosave.asyncFiles) не включена: загружен D2Save, "
 				+ "записью игроков и level.dat в фоне занимается он");
+		} else if (autosave.asyncFiles() && loaded.test(ROZB_PLAYERSAVE)) {
+			autosave = new ThreadsConfig.Autosave(autosave.spread(), autosave.spreadSeconds(), autosave.spreadEntities(),
+				autosave.spreadPlayers(), false);
+			out.add("фоновая запись файлов автосохранения (autosave.asyncFiles) не включена: загружен rozb-playersave, "
+				+ "фоновой записью playerdata занимается он");
 		}
 		if (out.isEmpty()) return new Result(c, List.of());
 		ThreadsConfig.Stages st = c.stages();

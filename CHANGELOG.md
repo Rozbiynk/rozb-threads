@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.13 — 2026-12-10
+
+- **Chunked prefix compression & offline-view isolation in `InvRestoreCache` (`InvRestoreCache`, `InvRestoreJoinMixin`):**
+  - Switched `InvRestoreCache` from per-snapshot `IdentityHashMap<Snapshot, byte[]>` entries to immutable prefix chunks (up to 64 KiB raw NBT / 256 snapshots per raw-deflate chunk) keyed only by snapshot `id` strings, eliminating all strong heap references to `Snapshot`, `SnapshotItems`, `ItemStack`, and `CompoundTag` objects while compressing tens of thousands of snapshots ~15× smaller than standalone single-item deflates.
+  - Added automatic tail compaction (32+ small chunks `< 2 KiB` merged into one compressed chunk) and retained the fitting prefix when a player exceeds the 4 MiB cache budget instead of zeroing the cache and re-encoding every snapshot from scratch on each save.
+  - Added `InvRestoreJoinMixin` (`PlayerList.placeNewPlayer`) and online checks so offline lookups (`/invrestore list`) bypass the byte/LRU cache and never retain offloaded snapshots in memory.
+- **Safer SQLite native memory limits in `LedgerOptim` (`LedgerOptim`):**
+  - Reduced `SQLiteDataSource` native page cache from 32 MiB (`-32768`) to 8 MiB (`-8192`) and stopped forcing `temp_store=MEMORY` so large queries do not push container RSS beyond `-Xmx`.
+- **Telemetry registration order & `rozb-playersave` conflict guard (`RozbThreads`, `ThreadsConflicts`):**
+  - Registered `registerSpreadSave` before `registerDebugReport` so `activeStages.autosaveAsyncFiles` accurately reflects the active offload queue at startup.
+  - Added `rozb_playersave` conflict detection alongside `d2save` so `autosave.asyncFiles` automatically steps aside when `rozb-playersave` is installed.
+
+<details>
+<summary>По-русски</summary>
+
+- **Чанковое префиксное сжатие и изоляция оффлайн-просмотров в `InvRestoreCache` (`InvRestoreCache`, `InvRestoreJoinMixin`):**
+  - Вместо `IdentityHashMap<Snapshot, byte[]>` с индивидуальным сжатием каждого снапшота кэш переведён на неизменяемые чанки (до 64 КиБ сырого NBT / 256 снапшотов на чанк), хранящие только строковые `id`: из кучи полностью убраны сильные ссылки на `Snapshot`, `ItemStack` и `CompoundTag`, а десятки тысяч снапшотов занимают в ~15 раз меньше памяти за счёт общего словаря deflate.
+  - Добавлена автоматическая компактизация длинного хвоста мелких чанков (`>= 32` чанков до 2 КиБ) и удержание префикса при выходе за лимит 4 МиБ (больше нет сброса кэша в ноль и перекодировки всех старых снапшотов с нуля при каждом автосейве).
+  - Добавлен `InvRestoreJoinMixin` на `PlayerList.placeNewPlayer` и проверка онлайна: оффлайн-просмотры (`/invrestore list`) больше не заполняют кэш.
+- **Безопасные лимиты нативной памяти SQLite в `LedgerOptim`:**
+  - Уменьшен `cache_size` SQLite с 32 МиБ (`-32768`) до 8 МиБ (`-8192`) и убрано принудительное `temp_store=MEMORY`, чтобы не раздувать нативный RSS сверх `-Xmx`.
+- **Порядок старта телеметрии и защита от конфликта с `rozb-playersave` (`RozbThreads`, `ThreadsConflicts`):**
+  - `registerSpreadSave` теперь регистрируется до `registerDebugReport`, чтобы `autosaveAsyncFiles` корректно отображался в стартовой сводке.
+  - При загруженном `rozb_playersave` опция `autosave.asyncFiles` автоматически отключается, как для `d2save`.
+
+</details>
+
 ## 0.1.12 — 2026-12-10
 
 - **Carpet TIS Addition main-thread loggers & serial-mode chat warning (`AreaCarpet`, `AreaSerial`, `RozbThreads`):**

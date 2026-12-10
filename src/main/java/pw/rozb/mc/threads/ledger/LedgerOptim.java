@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *     запрещённые в {@code ledger.toml} события не тратят главный поток на сериализацию NBT сущностей, сундуков и
  *     шалкеров.</li>
  *     <li>Тюнинг {@code SQLiteDataSource} в {@code DatabaseManager.getDefaultDatasource}: {@code synchronous=NORMAL},
- *     {@code cache_size=-32768} (32 МиБ), {@code temp_store=MEMORY}, {@code busy_timeout=5000}.</li>
+ *     {@code cache_size=-8192} (8 МиБ), {@code busy_timeout=5000}.</li>
  * </ol>
  *
  * <p>Compile-time зависимости от {@code ledger}, {@code konf} и {@code sqlite-jdbc} нет.
@@ -385,8 +385,7 @@ public final class LedgerOptim {
 		if (!"org.sqlite.SQLiteDataSource".equals(ds.getClass().getName())) return;
 		if (tuneSqliteReflective(ds)) {
 			sqliteTuned = true;
-			RozbThreads.LOG.info("Кэш Ledger: для SQLite включены synchronous=NORMAL, cache_size=32 MiB, "
-				+ "temp_store=MEMORY, busy_timeout=5000");
+			RozbThreads.LOG.info("Кэш Ledger: для SQLite включены synchronous=NORMAL, cache_size=8 MiB, busy_timeout=5000");
 		}
 	}
 
@@ -394,8 +393,7 @@ public final class LedgerOptim {
 		try {
 			Class<?> cls = ds.getClass();
 			cls.getMethod("setSynchronous", String.class).invoke(ds, "NORMAL");
-			cls.getMethod("setCacheSize", int.class).invoke(ds, -32768);
-			cls.getMethod("setTempStore", String.class).invoke(ds, "MEMORY");
+			cls.getMethod("setCacheSize", int.class).invoke(ds, -8192);
 			cls.getMethod("setBusyTimeout", int.class).invoke(ds, 5000);
 			return true;
 		} catch (Throwable t) {

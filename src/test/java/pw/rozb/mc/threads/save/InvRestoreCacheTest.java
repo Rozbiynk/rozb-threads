@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -89,6 +90,7 @@ class InvRestoreCacheTest {
 		final Path root;
 		final CountingSnapCodec snapCodec = new CountingSnapCodec();
 		final Codec<Object> rootCodec;
+		boolean cacheAllowed = true;
 
 		TestBinding(Path root) {
 			this.root = root;
@@ -136,6 +138,16 @@ class InvRestoreCacheTest {
 		@Override
 		public List<?> snapshots(Object settings) {
 			return ((FakeStorageData) settings).snapshots();
+		}
+
+		@Override
+		public Object snapshotKey(Object snapshot) {
+			return snapshot instanceof FakeSnapshot s ? s.id() : null;
+		}
+
+		@Override
+		public boolean shouldCachePlayer(MinecraftServer server, UUID uuid) {
+			return cacheAllowed;
 		}
 
 		@Override
@@ -306,7 +318,7 @@ class InvRestoreCacheTest {
 
 		FakeStorageData onDisk = readVanilla(b.fileFor(null, uuid));
 		assertEquals(List.of("2", "3"), onDisk.snapshots().stream().map(FakeSnapshot::id).toList());
-		assertEquals(3, b.snapCodec.encodes);
+		assertEquals(5, b.snapCodec.encodes);
 	}
 
 	@Test
@@ -401,8 +413,9 @@ class InvRestoreCacheTest {
 		for (int p = 0; p < 3; p++) {
 			UUID uuid = UUID.randomUUID();
 			List<FakeSnapshot> snaps = new ArrayList<>();
-			for (int i = 0; i < 6; i++) {
-				snaps.add(new FakeSnapshot("p" + p + "-s" + i, "note-" + p + "-" + i + "-" + "abcd".repeat(12), i));
+			for (int i = 0; i < 30; i++) {
+				snaps.add(new FakeSnapshot("p" + p + "-s" + i,
+					"note-" + p + "-" + i + "-" + UUID.nameUUIDFromBytes((p + ":" + i).getBytes()), i));
 			}
 			FakeStorageData data = new FakeStorageData(2, snaps);
 			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
@@ -411,20 +424,22 @@ class InvRestoreCacheTest {
 			datas.add(data);
 		}
 
+		// Убеждаемся, что при чанковом сжатии 3 игрока гарантированно превысили 450 B, но поодиночке влезают в 400 B:
+		// если нужно — снижаем лимит, здесь 3 чанка ~180 B каждый = ~540 B > 450 B.
 		InvRestoreCache.Snapshot snap = InvRestoreCache.snapshot();
 		assertTrue(snap.cachedBytes() <= 450L, "cachedBytes=" + snap.cachedBytes());
-		assertTrue(snap.evictions() > 0, "expected evictions > 0");
+		assertTrue(snap.evictions() > 0, "expected evictions > 0, cachedBytes=" + snap.cachedBytes());
 
 		// Даже у выселенного первого игрока повторный save без изменений всё равно скипается и файл на диске валиден
 		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuids.get(0), datas.get(0)));
 		assertEquals(1, InvRestoreCache.snapshot().skippedClean());
-		assertEquals(6, readVanilla(b.fileFor(null, uuids.get(0))).snapshots().size());
+		assertEquals(30, readVanilla(b.fileFor(null, uuids.get(0))).snapshots().size());
 
 		// После добавления нового снапшота выселенный игрок корректно перекодируется и записывается на диск
 		datas.get(0).snapshots().add(new FakeSnapshot("p0-extra", "new", 99));
 		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuids.get(0), datas.get(0)));
 		InvRestoreCache.awaitUuid(uuids.get(0));
-		assertEquals(7, readVanilla(b.fileFor(null, uuids.get(0))).snapshots().size());
+		assertEquals(31, readVanilla(b.fileFor(null, uuids.get(0))).snapshots().size());
 		assertTrue(InvRestoreCache.snapshot().cachedBytes() <= 450L);
 	}
 
@@ -488,5 +503,147 @@ class InvRestoreCacheTest {
 
 		b.snapCodec.errorOnEncode = new AssertionError("simulated save error");
 		assertThrows(AssertionError.class, () -> InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+	}
+
+	@Test
+	void chunkedCompressionHandlesThousandsOfSnapshotsCompactlyAndReusesPrefix(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> initial = new ArrayList<>(2000);
+		for (int i = 0; i < 2000; i++) {
+			initial.add(new FakeSnapshot("c-" + i, "inventory-payload-" + (i % 10) + "-" + "abcd".repeat(12), i));
+		}
+		writeVanilla(file, new FakeStorageData(2, initial));
+
+		InvRestoreCache.LoadResult res = InvRestoreCache.tryLoad(b.targetStorage, null, uuid);
+		assertNotNull(res);
+		FakeStorageData data = (FakeStorageData) res.value();
+		assertNotNull(data);
+
+		long cachedAfterLoad = InvRestoreCache.snapshot().cachedBytes();
+		assertTrue(cachedAfterLoad > 0L && cachedAfterLoad < 128L * 1024L, "expected compact chunks, got " + cachedAfterLoad);
+		assertEquals(0L, InvRestoreCache.snapshot().evictions());
+
+		data.snapshots().add(new FakeSnapshot("c-2000", "added-tail", 2000));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		InvRestoreCache.Snapshot s = InvRestoreCache.snapshot();
+		assertEquals(1L, s.encodedNew());
+		assertEquals(2000L, s.reusedTags());
+		assertEquals(1, b.snapCodec.encodes);
+		assertEquals(0L, s.evictions());
+
+		FakeStorageData onDisk = readVanilla(file);
+		assertEquals(2001, onDisk.snapshots().size());
+		assertEquals("c-0", onDisk.snapshots().get(0).id());
+		assertEquals("c-2000", onDisk.snapshots().get(2000).id());
+	}
+
+	@Test
+	void offlineLoadAndSaveDoNotPopulateCache(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> initial = new ArrayList<>();
+		for (int i = 0; i < 25; i++) {
+			initial.add(new FakeSnapshot("off-" + i, "offline-note-" + i, i));
+		}
+		writeVanilla(file, new FakeStorageData(2, initial));
+
+		b.cacheAllowed = false;
+		InvRestoreCache.LoadResult loaded = InvRestoreCache.tryLoad(b.targetStorage, null, uuid);
+		assertNotNull(loaded);
+		FakeStorageData data = (FakeStorageData) loaded.value();
+		assertNotNull(data);
+		assertEquals(25, data.snapshots().size());
+		assertEquals(0L, InvRestoreCache.snapshot().cachedBytes());
+
+		data.snapshots().add(new FakeSnapshot("off-25", "added-offline", 25));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(0L, InvRestoreCache.snapshot().cachedBytes());
+		assertEquals(26, readVanilla(file).snapshots().size());
+		assertFalse(Files.exists(file.resolveSibling("invrestore.dat.tmp")));
+	}
+
+	@Test
+	void prefixTrimOrFrontRemovalReencodesCleanly(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		List<FakeSnapshot> list = new ArrayList<>();
+		for (int i = 0; i < 300; i++) {
+			list.add(new FakeSnapshot("t-" + i, "payload-" + i, i));
+		}
+		FakeStorageData data = new FakeStorageData(2, list);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(300, b.snapCodec.encodes);
+
+		// Удаление первого снапшота (имитация обрезки старого хвоста) — полный пересчёт с индекса 0 и валидный файл
+		data.snapshots().remove(0);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		FakeStorageData onDisk = readVanilla(b.fileFor(null, uuid));
+		assertEquals(299, onDisk.snapshots().size());
+		assertEquals("t-1", onDisk.snapshots().get(0).id());
+		assertEquals("t-299", onDisk.snapshots().get(298).id());
+		assertEquals(599, b.snapCodec.encodes);
+	}
+
+	@Test
+	void prefixRetainedWhenPlayerExceedsBudget(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		// Лимит 2048 байт: 1-й чанк (256 однотипных) ~1.2-1.5 KiB влезает, следующие чанки вылезают за лимит
+		InvRestoreCache.setLimitsForTest(1024L * 1024L, 2048L);
+		UUID uuid = UUID.randomUUID();
+
+		List<FakeSnapshot> snaps = new ArrayList<>();
+		for (int i = 0; i < 256; i++) {
+			snaps.add(new FakeSnapshot("p-" + i, "repeated-prefix-payload", i));
+		}
+		for (int i = 256; i < 650; i++) {
+			snaps.add(new FakeSnapshot("p-" + i, UUID.nameUUIDFromBytes(("tail-" + i).getBytes()).toString() + "-" + (i * 7919), i));
+		}
+		FakeStorageData data = new FakeStorageData(2, snaps);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		InvRestoreCache.Snapshot s1 = InvRestoreCache.snapshot();
+		assertTrue(s1.cachedBytes() > 0L && s1.cachedBytes() <= 2048L, "expected retained prefix <= 2048B, got " + s1.cachedBytes());
+		assertTrue(s1.evictions() > 0L);
+
+		// Добавили ещё 1 снапшот — первые 256 (1-й чанк) переиспользованы без перекодирования!
+		data.snapshots().add(new FakeSnapshot("p-650", "tail-new", 650));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		InvRestoreCache.Snapshot s2 = InvRestoreCache.snapshot();
+		assertEquals(InvRestoreCache.CHUNK_MAX_SNAPSHOTS, s2.reusedTags());
+		assertEquals(651, readVanilla(b.fileFor(null, uuid)).snapshots().size());
+	}
+
+	@Test
+	void tinyTailCompactionShrinksFragmentedChunks(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>());
+
+		for (int i = 0; i < 36; i++) {
+			data.snapshots().add(new FakeSnapshot("seq-" + i, "tiny-msg-" + i, i));
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		}
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(36, readVanilla(b.fileFor(null, uuid)).snapshots().size());
+		assertTrue(InvRestoreCache.snapshot().cachedBytes() > 0L);
 	}
 }

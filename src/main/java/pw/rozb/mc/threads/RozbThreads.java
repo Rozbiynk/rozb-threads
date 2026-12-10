@@ -117,9 +117,9 @@ public final class RozbThreads implements ModInitializer {
 			registerInvRestoreCache(c);
 			registerLedgerOptim(c);
 		}
-		registerDebugReport(c, version);
 		registerVmpFixes(c);
 		registerSpreadSave(c);
+		registerDebugReport(c, version);
 		pw.rozb.mc.threads.area.AreaHandlers.checkMarked(c.markedMods());
 		AreaRuntime.configure(c.areaSizeChunks(), c.effectivePoolThreads());
 		// при Async этап 2 не включается (AreaGate.blocked) — кэш чанков потоков с ним
