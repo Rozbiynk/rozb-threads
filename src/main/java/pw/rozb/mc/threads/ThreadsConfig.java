@@ -196,18 +196,28 @@ public record ThreadsConfig(
 	 * Ключа нет: сервер узнаём по имени {@code serverName}; нет имени — {@link ThreadsConfig#load} создаёт анонимное
 	 * {@code auto-xxxxxxxx} ({@link #needsName}). Негодное имя, вписанное владельцем, выключает отправку.
 	 * {@code includeProfile} — зарезервировано: профиль spark не собирается и не отправляется.
+	 * {@code spoolMaxMegabytes} — предел размера спула пачек на диске (0 — спул выключен), {@code spoolMaxDays} —
+	 * сколько дней пачки лежат в спуле; {@code slowTickMillis} и {@code slowAutosaveMillis} — после скольких миллисекунд
+	 * тик и автосохранение считаются медленными и попадают в отчёт.
 	 */
-	public record DebugReport(boolean enabled, String serverName, String endpoint, int periodSeconds, boolean includeProfile) {
+	public record DebugReport(boolean enabled, String serverName, String endpoint, int periodSeconds, boolean includeProfile,
+			int spoolMaxMegabytes, int spoolMaxDays, int slowTickMillis, int slowAutosaveMillis) {
 		public static final String ENDPOINT_DEFAULT = "https://threads.rozb.pw/api/report";
 		public static final int PERIOD_MIN = 60, PERIOD_MAX = 3600, PERIOD_DEFAULT = 300;
+		public static final int SPOOL_MB_MIN = 0, SPOOL_MB_MAX = 512, SPOOL_MB_DEFAULT = 32;
+		public static final int SPOOL_DAYS_MIN = 1, SPOOL_DAYS_MAX = 30, SPOOL_DAYS_DEFAULT = 7;
+		public static final int SLOW_MS_MIN = 200, SLOW_MS_MAX = 60000, SLOW_TICK_MS_DEFAULT = 500,
+			SLOW_AUTOSAVE_MS_DEFAULT = 2000;
 		public static final Pattern NAME = Pattern.compile("[A-Za-z0-9_.-]{1,40}");
 		/** Анонимное имя, которое создаёт мод: {@code auto-} и 8 случайных шестнадцатеричных знаков. */
 		public static final Pattern AUTO_NAME = Pattern.compile("auto-[0-9a-f]{8}");
 		/** Выключено ({@code "enabled": false}): ни потока, ни сети. */
-		public static final DebugReport OFF = new DebugReport(false, "", ENDPOINT_DEFAULT, PERIOD_DEFAULT, false);
+		public static final DebugReport OFF = new DebugReport(false, "", ENDPOINT_DEFAULT, PERIOD_DEFAULT, false,
+			SPOOL_MB_DEFAULT, SPOOL_DAYS_DEFAULT, SLOW_TICK_MS_DEFAULT, SLOW_AUTOSAVE_MS_DEFAULT);
 		/** Умолчание: выключено (opt-in); включается явно через {@code "enabled": true}. */
 		public static final DebugReport DEFAULT = OFF;
-		private static final Set<String> FIELDS = Set.of("enabled", "serverName", "endpoint", "periodSeconds", "includeProfile");
+		private static final Set<String> FIELDS = Set.of("enabled", "serverName", "endpoint", "periodSeconds", "includeProfile",
+			"spoolMaxMegabytes", "spoolMaxDays", "slowTickMillis", "slowAutosaveMillis");
 
 		/** Включено, но имени нет: до отправки нужно анонимное имя ({@link ThreadsConfig#load}). */
 		public boolean needsName() {
@@ -220,7 +230,8 @@ public record ThreadsConfig(
 		}
 
 		public DebugReport withName(String name) {
-			return new DebugReport(enabled, name, endpoint, periodSeconds, includeProfile);
+			return new DebugReport(enabled, name, endpoint, periodSeconds, includeProfile,
+				spoolMaxMegabytes, spoolMaxDays, slowTickMillis, slowAutosaveMillis);
 		}
 
 		/**
@@ -534,7 +545,46 @@ public record ThreadsConfig(
 			}
 		}
 		boolean profile = r.has("includeProfile") && readBool(r, "debugReport", "includeProfile", false, w);
-		return new DebugReport(enabled, name, endpoint, period, profile);
+		int spoolMb = readClampedInt(r, "spoolMaxMegabytes", def.spoolMaxMegabytes(), DebugReport.SPOOL_MB_MIN,
+			DebugReport.SPOOL_MB_MAX, w);
+		int spoolDays = readClampedInt(r, "spoolMaxDays", def.spoolMaxDays(), DebugReport.SPOOL_DAYS_MIN,
+			DebugReport.SPOOL_DAYS_MAX, w);
+		int slowTick = readClampedInt(r, "slowTickMillis", def.slowTickMillis(), DebugReport.SLOW_MS_MIN,
+			DebugReport.SLOW_MS_MAX, w);
+		int slowAutosave = readClampedInt(r, "slowAutosaveMillis", def.slowAutosaveMillis(), DebugReport.SLOW_MS_MIN,
+			DebugReport.SLOW_MS_MAX, w);
+		return new DebugReport(enabled, name, endpoint, period, profile, spoolMb, spoolDays, slowTick, slowAutosave);
+	}
+
+	/**
+	 * Целое число из {@code debugReport} по образцу {@code periodSeconds}: не целое или не число — умолчание; меньше
+	 * минимума или больше максимума — граница. Поле не задано — умолчание без предупреждения; в текстах предупреждений
+	 * значения из файла не подставляются, только границы и умолчание.
+	 */
+	private static int readClampedInt(JsonObject r, String field, int def, int min, int max, List<String> w) {
+		if (!r.has(field)) return def;
+		JsonElement e = r.get(field);
+		Integer v = null;
+		if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) {
+			try {
+				v = new BigDecimal(e.getAsString()).intValueExact();
+			} catch (NumberFormatException | ArithmeticException ignored) {
+				// не целое или не влезает в int — ниже общее сообщение
+			}
+		}
+		if (v == null) {
+			w.add("поле debugReport." + field + " не целое число, взято " + def);
+			return def;
+		}
+		if (v < min) {
+			w.add("поле debugReport." + field + " меньше " + min + ", взято " + min);
+			return min;
+		}
+		if (v > max) {
+			w.add("поле debugReport." + field + " больше " + max + ", взято " + max);
+			return max;
+		}
+		return v;
 	}
 
 	private static Autosave readAutosave(JsonObject o, Autosave def, List<String> w) {
@@ -723,6 +773,10 @@ public record ThreadsConfig(
 		if (!debugReport.serverName().isEmpty()) dr.add("serverName", new JsonPrimitive(debugReport.serverName()));
 		dr.add("endpoint", new JsonPrimitive(debugReport.endpoint()));
 		dr.add("periodSeconds", new JsonPrimitive(debugReport.periodSeconds()));
+		dr.add("spoolMaxMegabytes", new JsonPrimitive(debugReport.spoolMaxMegabytes()));
+		dr.add("spoolMaxDays", new JsonPrimitive(debugReport.spoolMaxDays()));
+		dr.add("slowTickMillis", new JsonPrimitive(debugReport.slowTickMillis()));
+		dr.add("slowAutosaveMillis", new JsonPrimitive(debugReport.slowAutosaveMillis()));
 		if (debugReport.includeProfile()) dr.add("includeProfile", new JsonPrimitive(true));
 		o.add("debugReport", dr);
 		return o;

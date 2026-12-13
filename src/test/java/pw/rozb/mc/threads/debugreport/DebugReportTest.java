@@ -76,7 +76,9 @@ class DebugReportTest {
 	}
 
 	private static ThreadsConfig.DebugReport cfg(String endpoint, int period) {
-		return new ThreadsConfig.DebugReport(true, "friend-1", endpoint, period, false);
+		return new ThreadsConfig.DebugReport(true, "friend-1", endpoint, period, false,
+			ThreadsConfig.DebugReport.SPOOL_MB_DEFAULT, ThreadsConfig.DebugReport.SPOOL_DAYS_DEFAULT,
+			ThreadsConfig.DebugReport.SLOW_TICK_MS_DEFAULT, ThreadsConfig.DebugReport.SLOW_AUTOSAVE_MS_DEFAULT);
 	}
 
 	private static DebugStatic.Base base() {
@@ -140,7 +142,9 @@ class DebugReportTest {
 		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"Friend_srv.1\","
 			+ "\"endpoint\":\"https://example.org/x\",\"periodSeconds\":120,\"includeProfile\":true}}");
 		ThreadsConfig.DebugReport d = r.config().debugReport();
-		assertEquals(new ThreadsConfig.DebugReport(true, "Friend_srv.1", "https://example.org/x", 120, true), d);
+		assertEquals(new ThreadsConfig.DebugReport(true, "Friend_srv.1", "https://example.org/x", 120, true,
+				ThreadsConfig.DebugReport.SPOOL_MB_DEFAULT, ThreadsConfig.DebugReport.SPOOL_DAYS_DEFAULT,
+				ThreadsConfig.DebugReport.SLOW_TICK_MS_DEFAULT, ThreadsConfig.DebugReport.SLOW_AUTOSAVE_MS_DEFAULT), d);
 		assertTrue(r.warnings().stream().noneMatch(w -> w.contains("debugReport")), r.warnings().toString());
 		assertEquals(d, ThreadsConfig.parse(r.config().toJsonString()).config().debugReport());
 	}
@@ -187,6 +191,107 @@ class DebugReportTest {
 	}
 
 	@Test
+	void configSpoolAndSlowDefaults() {
+		// умолчания четырёх новых полей: спул 32 МБ на 7 дней, медленный тик от 500 мс, медленное автосохранение от 2 с
+		ThreadsConfig.DebugReport d = ThreadsConfig.DebugReport.DEFAULT;
+		assertEquals(32, d.spoolMaxMegabytes());
+		assertEquals(7, d.spoolMaxDays());
+		assertEquals(500, d.slowTickMillis());
+		assertEquals(2000, d.slowAutosaveMillis());
+		assertEquals(d, ThreadsConfig.DebugReport.OFF);
+		// в файле нет полей — берутся умолчания, без предупреждений
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"x\"}}");
+		assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+		ThreadsConfig.DebugReport rd = r.config().debugReport();
+		assertEquals(32, rd.spoolMaxMegabytes());
+		assertEquals(7, rd.spoolMaxDays());
+		assertEquals(500, rd.slowTickMillis());
+		assertEquals(2000, rd.slowAutosaveMillis());
+	}
+
+	@Test
+	void configSpoolAndSlowAreRead() {
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"s\","
+			+ "\"spoolMaxMegabytes\":128,\"spoolMaxDays\":14,\"slowTickMillis\":1000,\"slowAutosaveMillis\":500}}");
+		assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+		ThreadsConfig.DebugReport d = r.config().debugReport();
+		assertEquals(128, d.spoolMaxMegabytes());
+		assertEquals(14, d.spoolMaxDays());
+		assertEquals(1000, d.slowTickMillis());
+		assertEquals(500, d.slowAutosaveMillis());
+		// запись и чтение: те же значения переживают круг
+		assertEquals(d, ThreadsConfig.parse(r.config().toJsonString()).config().debugReport());
+	}
+
+	@Test
+	void configSpoolAndSlowAreClampedWithWarning() {
+		// меньше минимума — граница с предупреждением
+		ThreadsConfig.Result low = ThreadsConfig.parse("{\"debugReport\":{\"spoolMaxMegabytes\":-5,\"spoolMaxDays\":0,"
+			+ "\"slowTickMillis\":1,\"slowAutosaveMillis\":50}}");
+		ThreadsConfig.DebugReport ld = low.config().debugReport();
+		assertEquals(0, ld.spoolMaxMegabytes());
+		assertEquals(1, ld.spoolMaxDays());
+		assertEquals(200, ld.slowTickMillis());
+		assertEquals(200, ld.slowAutosaveMillis());
+		assertTrue(low.warnings().stream().anyMatch(w -> w.contains("spoolMaxMegabytes") && w.contains("меньше 0")),
+			low.warnings().toString());
+		assertTrue(low.warnings().stream().anyMatch(w -> w.contains("spoolMaxDays") && w.contains("меньше 1")),
+			low.warnings().toString());
+		assertTrue(low.warnings().stream().anyMatch(w -> w.contains("slowTickMillis") && w.contains("меньше 200")),
+			low.warnings().toString());
+		assertTrue(low.warnings().stream().anyMatch(w -> w.contains("slowAutosaveMillis") && w.contains("меньше 200")),
+			low.warnings().toString());
+		// больше максимума — граница с предупреждением
+		ThreadsConfig.Result high = ThreadsConfig.parse("{\"debugReport\":{\"spoolMaxMegabytes\":9999,\"spoolMaxDays\":365,"
+			+ "\"slowTickMillis\":999999,\"slowAutosaveMillis\":999999}}");
+		ThreadsConfig.DebugReport hd = high.config().debugReport();
+		assertEquals(512, hd.spoolMaxMegabytes());
+		assertEquals(30, hd.spoolMaxDays());
+		assertEquals(60000, hd.slowTickMillis());
+		assertEquals(60000, hd.slowAutosaveMillis());
+		assertTrue(high.warnings().stream().anyMatch(w -> w.contains("spoolMaxMegabytes") && w.contains("больше 512")),
+			high.warnings().toString());
+		assertTrue(high.warnings().stream().anyMatch(w -> w.contains("spoolMaxDays") && w.contains("больше 30")),
+			high.warnings().toString());
+		assertTrue(high.warnings().stream().anyMatch(w -> w.contains("slowTickMillis") && w.contains("больше 60000")),
+			high.warnings().toString());
+		assertTrue(high.warnings().stream().anyMatch(w -> w.contains("slowAutosaveMillis") && w.contains("больше 60000")),
+			high.warnings().toString());
+	}
+
+	@Test
+	void configSpoolAndSlowNonIntegerOrNonNumericFallBackWithWarning() {
+		for (String v : new String[] {"1.5", "\"много\"", "true", "null", "{}"}) {
+			for (String field : new String[] {"spoolMaxMegabytes", "spoolMaxDays", "slowTickMillis", "slowAutosaveMillis"}) {
+				ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"" + field + "\":" + v + "}}");
+				ThreadsConfig.DebugReport d = r.config().debugReport();
+				assertEquals(ThreadsConfig.DebugReport.DEFAULT.spoolMaxMegabytes(), d.spoolMaxMegabytes(), field + "=" + v);
+				assertEquals(ThreadsConfig.DebugReport.DEFAULT.spoolMaxDays(), d.spoolMaxDays(), field + "=" + v);
+				assertEquals(ThreadsConfig.DebugReport.DEFAULT.slowTickMillis(), d.slowTickMillis(), field + "=" + v);
+				assertEquals(ThreadsConfig.DebugReport.DEFAULT.slowAutosaveMillis(), d.slowAutosaveMillis(), field + "=" + v);
+				assertTrue(r.warnings().stream().anyMatch(w -> w.contains("debugReport." + field)
+					&& w.contains("не целое число")), field + "=" + v + ": " + r.warnings());
+			}
+		}
+	}
+
+	@Test
+	void configSpoolZeroIsAllowedAndMeansSpoolOff() {
+		// 0 — допустимая граница: спул выключен, без предупреждения
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"s\","
+			+ "\"spoolMaxMegabytes\":0}}");
+		assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+		assertEquals(0, r.config().debugReport().spoolMaxMegabytes());
+	}
+
+	@Test
+	void configUnknownFieldStillWarned() {
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"s\",\"странное\":1}}");
+		assertTrue(r.warnings().stream().anyMatch(w -> w.contains("неизвестные поля") && w.contains("странное")),
+			r.warnings().toString());
+	}
+
+	@Test
 	void configWarningsDoNotLeakValues() {
 		ThreadsConfig.Result r = ThreadsConfig.parse("{\"debugReport\":{\"enabled\":true,\"serverName\":\"секрет имя\","
 			+ "\"endpoint\":\"https://токен@host\"}}");
@@ -199,7 +304,9 @@ class DebugReportTest {
 	@Test
 	void offMeansNoThreadNoNetworkNoBuffer() throws Exception {
 		try (Receiver rx = new Receiver()) {
-			ThreadsConfig.DebugReport off = new ThreadsConfig.DebugReport(false, "friend", rx.url(), 60, false);
+			ThreadsConfig.DebugReport off = new ThreadsConfig.DebugReport(false, "friend", rx.url(), 60, false,
+				ThreadsConfig.DebugReport.SPOOL_MB_DEFAULT, ThreadsConfig.DebugReport.SPOOL_DAYS_DEFAULT,
+				ThreadsConfig.DebugReport.SLOW_TICK_MS_DEFAULT, ThreadsConfig.DebugReport.SLOW_AUTOSAVE_MS_DEFAULT);
 			assertNull(DebugReporter.start(off, "soft", base(), "v", null));
 			assertNull(DebugReporter.start(ThreadsConfig.DebugReport.OFF, "soft", base(), "v", null));
 			assertFalse(DebugReporter.on());
@@ -711,14 +818,14 @@ class DebugReportTest {
 		r.checkStall();
 		assertEquals(1, r.buffer.eventCount());
 		DebugReporter.tickEnd();
-		// после cooldown 60 с без контекста порог 5 с: 4 с не срабатывает, 6 с снимает
+		// после cooldown 60 с без контекста порог 500 мс: 400 мс не срабатывает, ещё 200 мс (всего 600 мс) снимает
 		nowMs.addAndGet(40_000L);
 		DebugReporter.stallContext(() -> null);
 		DebugReporter.tickStart();
-		nowNs.addAndGet(4_000_000_000L);
+		nowNs.addAndGet(400_000_000L);
 		r.checkStall();
 		assertEquals(1, r.buffer.eventCount());
-		nowNs.addAndGet(2_000_000_000L);
+		nowNs.addAndGet(200_000_000L);
 		r.checkStall();
 		DebugBuffer.Snapshot snap = r.buffer.take(true, nowMs.get());
 		assertEquals(2, snap.events().size());
@@ -728,8 +835,48 @@ class DebugReportTest {
 		assertFalse(e1.stack().isEmpty());
 		DebugBuffer.Event e2 = snap.events().get(1);
 		assertEquals("slowTick", e2.type());
-		assertTrue(e2.msg().contains("дольше 5 с"), e2.msg());
+		assertTrue(e2.msg().contains("дольше 500 мс"), e2.msg());
 		assertFalse(e2.msg().contains("autoSave"), e2.msg());
+	}
+
+	@Test
+	void slowTickUsesConfiguredThresholdAndCapturesBusyWorker() throws Exception {
+		AtomicLong nowMs = new AtomicLong(1_000_000L);
+		AtomicLong nowNs = new AtomicLong(10_000_000_000L);
+		ThreadsConfig.DebugReport c = new ThreadsConfig.DebugReport(true, "friend-1", "http://127.0.0.1:1/x", 60, false,
+			ThreadsConfig.DebugReport.SPOOL_MB_DEFAULT, ThreadsConfig.DebugReport.SPOOL_DAYS_DEFAULT, 300,
+			ThreadsConfig.DebugReport.SLOW_AUTOSAVE_MS_DEFAULT);
+		DebugReporter r = DebugReporter.install(new DebugReporter(c, "soft", base(), "v", nowMs::get, nowNs::get, null));
+		DebugReporter.stallContext(() -> null);
+		java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+		Thread worker = new Thread(() -> {
+			long x = 0;
+			while (!stop.get()) x += System.nanoTime() & 1;
+			if (x < 0) System.out.println(x);
+		}, "rozb-threads-test-worker");
+		worker.setDaemon(true);
+		worker.start();
+		try {
+			Thread.sleep(100);
+			DebugReporter.tickStart();
+			// порог 300 мс из конфига: 200 мс тихо, 400 мс — снимок главного потока и занятого рабочего потока
+			nowNs.addAndGet(200_000_000L);
+			r.checkStall();
+			assertEquals(0, r.buffer.eventCount());
+			nowNs.addAndGet(200_000_000L);
+			r.checkStall();
+			DebugBuffer.Snapshot snap = r.buffer.take(true, nowMs.get());
+			assertEquals(2, snap.events().size(), snap.events().toString());
+			assertTrue(snap.events().get(0).msg().contains("дольше 300 мс"), snap.events().get(0).msg());
+			DebugBuffer.Event w = snap.events().get(1);
+			assertEquals("slowTick", w.type());
+			assertTrue(w.msg().contains("рабочий поток"), w.msg());
+			assertFalse(w.stack().isEmpty());
+		} finally {
+			stop.set(true);
+			worker.join(2000);
+			DebugReporter.tickEnd();
+		}
 	}
 
 	@Test

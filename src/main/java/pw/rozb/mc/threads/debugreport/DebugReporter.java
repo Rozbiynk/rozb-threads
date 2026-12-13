@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import org.slf4j.Logger;
 import pw.rozb.mc.threads.ThreadsConfig;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -25,10 +26,8 @@ import java.util.function.Supplier;
 public final class DebugReporter {
 	/** Промежуток сводки тика. */
 	public static final long SUMMARY_MILLIS = 30_000L;
-	/** Тик главного потока идёт дольше — обезличенный снимок стека главного потока в обычный буфер (без пачки сбоя). */
-	public static final long SLOW_TICK_NANOS = 5_000_000_000L;
-	/** Порог снимка стека внутри {@code autoSave}: ловит даже 2-секундные стопоры автосохранения. */
-	public static final long SLOW_AUTOSAVE_NANOS = 2_000_000_000L;
+	/** Не больше стеков рабочих потоков областей в одном событии {@code slowTick}. */
+	static final int MAX_WORKER_STACKS = 2;
 	/** Минимальный перерыв между снимками {@code slowTick}, чтобы не забивать буфер при серии длинных тиков. */
 	public static final long SLOW_TICK_COOLDOWN_MILLIS = 60_000L;
 	/** Тик главного потока идёт дольше — событие со стеком главного потока и пачка сбоя (ванильный сторож ждёт 60 с). */
@@ -43,6 +42,9 @@ public final class DebugReporter {
 	final DebugSender sender;
 	private final LongSupplier clock;
 	private final LongSupplier nanoClock;
+	/** Порог медленного тика и порог внутри {@code autoSave} (из конфига, в наносекундах). */
+	private final long slowTickNanos;
+	private final long slowAutosaveNanos;
 	private final String mode;
 	private final DebugStatic.Base base;
 	private volatile JsonObject statics;
@@ -72,6 +74,8 @@ public final class DebugReporter {
 			LongSupplier clock, LongSupplier nanoClock, Logger log) {
 		this.clock = clock;
 		this.nanoClock = nanoClock;
+		this.slowTickNanos = cfg.slowTickMillis() * 1_000_000L;
+		this.slowAutosaveNanos = cfg.slowAutosaveMillis() * 1_000_000L;
 		this.mode = violationMode;
 		this.base = base;
 		this.statics = base == null ? null : DebugStatic.json(base, null);
@@ -317,7 +321,7 @@ public final class DebugReporter {
 			sender.requestCrash();
 			return;
 		}
-		if (elapsed >= SLOW_AUTOSAVE_NANOS && start != slowTickReported) {
+		if (elapsed >= Math.min(slowAutosaveNanos, slowTickNanos) && start != slowTickReported) {
 			Supplier<String> ctxFn = stallContext;
 			String ctx = null;
 			if (ctxFn != null) {
@@ -327,15 +331,42 @@ public final class DebugReporter {
 				}
 			}
 			boolean hasCtx = ctx != null && !ctx.isEmpty();
-			long threshold = hasCtx ? SLOW_AUTOSAVE_NANOS : SLOW_TICK_NANOS;
+			long threshold = hasCtx ? slowAutosaveNanos : slowTickNanos;
 			if (elapsed < threshold) return;
 			long nowMs = clock.getAsLong();
 			if (nowMs - lastSlowTickMs < SLOW_TICK_COOLDOWN_MILLIS) return;
 			slowTickReported = start;
 			lastSlowTickMs = nowMs;
-			String msg = "тик главного потока идёт дольше " + threshold / 1_000_000_000L + " с"
+			String msg = "тик главного потока идёт дольше " + millisText(threshold / 1_000_000L)
 				+ (hasCtx ? " (" + ctx + ")" : "");
 			buffer.addEvent(nowMs, "slowTick", 1, msg, DebugText.stack(main.getStackTrace()), null, null, null, null);
+			// главный поток в фазе областей только ждёт: настоящий виновник — занятый рабочий поток области
+			for (Map.Entry<Thread, StackTraceElement[]> w : busyWorkers(MAX_WORKER_STACKS)) {
+				buffer.addEvent(nowMs, "slowTick", 1, "рабочий поток областей занят дольше порога: "
+					+ DebugText.scrub(w.getKey().getName()), DebugText.stack(w.getValue()), null, null, null, null);
+			}
 		}
+	}
+
+	private static String millisText(long ms) {
+		return ms % 1000 == 0 ? ms / 1000 + " с" : ms + " мс";
+	}
+
+	/**
+	 * Рабочие потоки областей ({@code rozb-threads-*}), которые сейчас что-то считают: не спят в парковке и не ждут
+	 * задач. Не больше {@code max}.
+	 */
+	static List<Map.Entry<Thread, StackTraceElement[]>> busyWorkers(int max) {
+		List<Map.Entry<Thread, StackTraceElement[]>> out = new ArrayList<>();
+		for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+			Thread t = e.getKey();
+			StackTraceElement[] st = e.getValue();
+			if (t == Thread.currentThread() || !t.getName().startsWith("rozb-threads-") || t.getState() != Thread.State.RUNNABLE || st.length == 0) continue;
+			String top = st[0].getMethodName();
+			if (top.equals("park") || top.equals("wait") || top.equals("parkNanos")) continue;
+			out.add(e);
+			if (out.size() >= max) break;
+		}
+		return out;
 	}
 }

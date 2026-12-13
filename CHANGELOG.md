@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.14 — 2026-12-13
+
+- **Slow-tick diagnostics (`DebugReporter`, `DebugSender`, `ThreadsConfig`):**
+  - The slow-tick snapshot threshold is now configurable: `debugReport.slowTickMillis` (default 500, was a fixed 5000) and `debugReport.slowAutosaveMillis` (default 2000), range 200–60000 ms. `debugReport.spoolMaxMegabytes` and `debugReport.spoolMaxDays` are accepted and validated.
+  - The stall check now wakes every 250 ms instead of once per second, so ticks from 200 ms are actually caught.
+  - A `slowTick` event also carries the stacks of up to two busy `rozb-threads-*` worker threads. During the area phase the main thread only waits, so its own stack never showed what was slow.
+  - Covered by unit tests and by the real-server stand `slowtick-stand.sh` (4096 pigs in one spot, threshold 300 ms).
+
 ## 0.1.13 — 2026-12-10
 
 - **Chunked prefix compression & offline-view isolation in `InvRestoreCache` (`InvRestoreCache`, `InvRestoreJoinMixin`):**

@@ -87,7 +87,9 @@ class StatsOnlyTest {
 		assertEquals(d.violationMode(), c.violationMode());
 		assertEquals(d.trackerMode(), c.trackerMode());
 		// отладочная отправка — как в файле
-		assertEquals(new ThreadsConfig.DebugReport(true, "friend-srv", ThreadsConfig.DebugReport.ENDPOINT_DEFAULT, 120, false),
+		assertEquals(new ThreadsConfig.DebugReport(true, "friend-srv", ThreadsConfig.DebugReport.ENDPOINT_DEFAULT, 120, false,
+				ThreadsConfig.DebugReport.SPOOL_MB_DEFAULT, ThreadsConfig.DebugReport.SPOOL_DAYS_DEFAULT,
+				ThreadsConfig.DebugReport.SLOW_TICK_MS_DEFAULT, ThreadsConfig.DebugReport.SLOW_AUTOSAVE_MS_DEFAULT),
 			c.debugReport());
 		assertEquals(ThreadsConfig.statsOnlyConfig(c.debugReport()), c);
 		// запись и чтение: тот же конфиг

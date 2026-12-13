@@ -118,6 +118,9 @@ public final class DebugSender {
 		return !t.isAlive();
 	}
 
+	/** Как часто просыпается поток: медленный тик ловится по порогу от 200 мс, раз в секунду его пропускали бы. */
+	static final long WAKE_MILLIS = 250L;
+
 	private void loop() {
 		long next = clock.getAsLong() + periodMillis;
 		while (true) {
@@ -126,7 +129,7 @@ public final class DebugSender {
 				// сбой ждёт своей минуты так же, раз в секунду: без ожидания поток крутился бы вхолостую
 				if (!stopping && !(crashPending && clock.getAsLong() - lastCrash >= CRASH_GAP_MILLIS)) {
 					try {
-						lock.wait(1000);
+						lock.wait(WAKE_MILLIS);
 					} catch (InterruptedException e) {
 						return;
 					}
