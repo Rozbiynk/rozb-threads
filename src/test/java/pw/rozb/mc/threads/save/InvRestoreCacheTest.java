@@ -5,21 +5,35 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.nbt.ByteArrayTag;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.FloatTag;
+import net.minecraft.nbt.IntArrayTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongArrayTag;
+import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.ShortTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -621,13 +635,14 @@ class InvRestoreCacheTest {
 		assertTrue(s1.cachedBytes() > 0L && s1.cachedBytes() <= 2048L, "expected retained prefix <= 2048B, got " + s1.cachedBytes());
 		assertTrue(s1.evictions() > 0L);
 
-		// Добавили ещё 1 снапшот — первые 256 (1-й чанк) переиспользованы без перекодирования!
+		// Добавили ещё 1 снапшот — все 650 префиксных снапшотов берутся поточно с диска без перекодирования!
 		data.snapshots().add(new FakeSnapshot("p-650", "tail-new", 650));
 		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
 		InvRestoreCache.awaitUuid(uuid);
 
 		InvRestoreCache.Snapshot s2 = InvRestoreCache.snapshot();
-		assertEquals(InvRestoreCache.CHUNK_MAX_SNAPSHOTS, s2.reusedTags());
+		assertEquals(650L, s2.reusedTags());
+		assertEquals(651, b.snapCodec.encodes);
 		assertEquals(651, readVanilla(b.fileFor(null, uuid)).snapshots().size());
 	}
 
@@ -645,5 +660,226 @@ class InvRestoreCacheTest {
 		InvRestoreCache.awaitUuid(uuid);
 		assertEquals(36, readVanilla(b.fileFor(null, uuid)).snapshots().size());
 		assertTrue(InvRestoreCache.snapshot().cachedBytes() > 0L);
+	}
+
+	@Test
+	void oversizedDiskPrefixAppendsWithoutReencodingTail(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		InvRestoreCache.setLimitsForTest(1024L * 1024L, 120L);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> snaps = new ArrayList<>(652);
+		for (int i = 0; i < 650; i++) {
+			snaps.add(new FakeSnapshot("o-" + i, "long-note-" + i + "-" + "xyzw".repeat(25), i));
+		}
+		FakeStorageData data = new FakeStorageData(2, snaps);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(650, b.snapCodec.encodes);
+		assertEquals(0L, InvRestoreCache.snapshot().cachedBytes());
+
+		data.snapshots().add(new FakeSnapshot("o-650", "tail-650", 650));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		data.snapshots().add(new FakeSnapshot("o-651", "tail-651", 651));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		InvRestoreCache.Snapshot s = InvRestoreCache.snapshot();
+		assertEquals(652, b.snapCodec.encodes);
+		assertEquals(650L + 651L, s.reusedTags());
+		assertEquals(0L, s.ioErrors());
+		assertEquals(0L, s.cachedBytes());
+
+		FakeStorageData onDisk = readVanilla(file);
+		assertEquals(652, onDisk.snapshots().size());
+		assertEquals("o-0", onDisk.snapshots().get(0).id());
+		assertEquals("o-651", onDisk.snapshots().get(651).id());
+	}
+
+	@Test
+	void coalescesRapidSavesOverDiskPrefix(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		InvRestoreCache.setLimitsForTest(1024L * 1024L, 120L);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> snaps = new ArrayList<>(660);
+		for (int i = 0; i < 650; i++) {
+			snaps.add(new FakeSnapshot("c-" + i, "long-note-" + i + "-" + "mnop".repeat(25), i));
+		}
+		FakeStorageData data = new FakeStorageData(2, snaps);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(650, b.snapCodec.encodes);
+
+		for (int i = 650; i < 660; i++) {
+			data.snapshots().add(new FakeSnapshot("c-" + i, "rapid-" + i, i));
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		}
+		InvRestoreCache.awaitUuid(uuid);
+
+		assertEquals(660, b.snapCodec.encodes);
+		assertEquals(0L, InvRestoreCache.snapshot().ioErrors());
+		FakeStorageData onDisk = readVanilla(file);
+		assertEquals(660, onDisk.snapshots().size());
+		for (int i = 0; i < 660; i++) {
+			assertEquals("c-" + i, onDisk.snapshots().get(i).id());
+		}
+	}
+
+	@Test
+	void streamingCopyHandlesAllNbtTypesAndAlternateRootLayouts(@TempDir Path dir) throws Exception {
+		CompoundTag extra = new CompoundTag();
+		extra.putByte("b", (byte) 7);
+		extra.putShort("s", (short) -1234);
+		extra.putInt("i", 987654);
+		extra.putLong("l", 1234567890123L);
+		extra.putFloat("f", 3.25f);
+		extra.putDouble("d", -6.5);
+		extra.putByteArray("ba", new byte[] {1, 2, -3, 127});
+		extra.putString("str", "привет-мир-🚀");
+		extra.put("emptyList", new ListTag());
+		ListTag ints = new ListTag();
+		ints.add(IntTag.valueOf(11));
+		ints.add(IntTag.valueOf(22));
+		extra.put("ints", ints);
+		CompoundTag nested = new CompoundTag();
+		nested.putString("k", "вложено");
+		extra.put("nested", nested);
+		extra.putIntArray("ia", new int[] {10, -20, 30});
+		extra.putLongArray("la", new long[] {100L, -200L});
+
+		ListTag snapsList = new ListTag();
+		CompoundTag snap0 = new CompoundTag();
+		snap0.putString("id", "a0");
+		snap0.put("payload", extra.copy());
+		snapsList.add(snap0);
+		CompoundTag snap1 = new CompoundTag();
+		snap1.putString("id", "a1");
+		snap1.putInt("cnt", 42);
+		snapsList.add(snap1);
+		CompoundTag snap2 = new CompoundTag();
+		snap2.putString("id", "a2");
+		snap2.putLong("ts", 999999L);
+		snapsList.add(snap2);
+
+		CompoundTag inner = new CompoundTag();
+		// Все 12 типов до "snapshots" — проверяют skipTagPayload; сама обёртка "" — альтернативную корневую структуру.
+		inner.put("aaa_skipped_all_types", extra.copy());
+		inner.putByte("skip_b", (byte) 1);
+		inner.putShort("skip_s", (short) 2);
+		inner.putInt("skip_i", 3);
+		inner.putLong("skip_l", 4L);
+		inner.putFloat("skip_f", 1.5f);
+		inner.putDouble("skip_d", 2.5);
+		inner.putByteArray("skip_ba", new byte[] {9, 8});
+		inner.putString("skip_str", "строка-utf8-юникод");
+		inner.put("skip_empty", new ListTag());
+		inner.putIntArray("skip_ia", new int[] {7, 8});
+		inner.putLongArray("skip_la", new long[] {9L, 10L});
+		inner.putInt("format_version", 2);
+		inner.put("snapshots", snapsList);
+
+		CompoundTag root = new CompoundTag();
+		root.put("", inner);
+		Path src = dir.resolve("src.dat");
+		NbtIo.writeCompressed(root, src);
+
+		Path dst = dir.resolve("dst.dat");
+		try (DataOutputStream dos = new DataOutputStream(
+				new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(dst), 8192), 8192))) {
+			dos.writeByte(Tag.TAG_COMPOUND);
+			dos.writeUTF("");
+			dos.writeByte(Tag.TAG_INT);
+			dos.writeUTF("format_version");
+			dos.writeInt(2);
+			dos.writeByte(Tag.TAG_LIST);
+			dos.writeUTF("snapshots");
+			dos.writeByte(Tag.TAG_COMPOUND);
+			dos.writeInt(3);
+			assertTrue(InvRestoreCache.copyNbtSnapshotsPrefix(src, 3, dos));
+			dos.writeByte(Tag.TAG_END);
+		}
+
+		CompoundTag decoded = NbtIo.readCompressed(dst, NbtAccounter.unlimitedHeap());
+		assertEquals(snapsList, decoded.get("snapshots"));
+	}
+
+	@Test
+	void diskPrefixFailureResetsStateAndRecoversOnNextSave(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		InvRestoreCache.setLimitsForTest(1024L * 1024L, 64L);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> snaps = new ArrayList<>(42);
+		for (int i = 0; i < 40; i++) {
+			snaps.add(new FakeSnapshot("f-" + i, "long-note-" + i + "-" + "abcd".repeat(25), i));
+		}
+		FakeStorageData data = new FakeStorageData(2, snaps);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(40, b.snapCodec.encodes);
+		assertEquals(0L, InvRestoreCache.snapshot().ioErrors());
+
+		Files.delete(file);
+
+		// Пропавший файл ломает поточную копию с диска: сбрасывает diskPrefixValid и savedOnDisk.
+		data.snapshots().add(new FakeSnapshot("f-40", "fail-40", 40));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(1L, InvRestoreCache.snapshot().ioErrors());
+
+		// На следующем сохранении перекодирует всё с нуля и восстанавливает валидный файл.
+		data.snapshots().add(new FakeSnapshot("f-41", "recover-41", 41));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		assertEquals(40 + 1 + 42, b.snapCodec.encodes);
+		assertEquals(1L, InvRestoreCache.snapshot().ioErrors());
+		assertEquals(42, readVanilla(file).snapshots().size());
+	}
+
+	@Test
+	void largeLoadCapsMainThreadWarmupAndUsesDiskPrefixOnSave(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> initial = new ArrayList<>(450);
+		String pad = "-pad-".repeat(320);
+		for (int i = 0; i < 450; i++) {
+			initial.add(new FakeSnapshot("l-" + i, UUID.nameUUIDFromBytes(("seed-" + i).getBytes()) + pad, i));
+		}
+		writeVanilla(file, new FakeStorageData(2, initial));
+
+		InvRestoreCache.LoadResult res = InvRestoreCache.tryLoad(b.targetStorage, null, uuid);
+		assertNotNull(res);
+		FakeStorageData data = (FakeStorageData) res.value();
+		assertNotNull(data);
+		assertEquals(450, data.snapshots().size());
+		assertEquals(0, b.snapCodec.encodes);
+
+		InvRestoreCache.Snapshot sLoad = InvRestoreCache.snapshot();
+		assertEquals(0L, sLoad.evictions());
+		assertTrue(sLoad.cachedBytes() > 0L);
+
+		data.snapshots().add(new FakeSnapshot("l-450", "new-tail", 450));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		InvRestoreCache.Snapshot sSave = InvRestoreCache.snapshot();
+		assertEquals(1, b.snapCodec.encodes);
+		assertEquals(450L, sSave.reusedTags());
+		assertEquals(0L, sSave.evictions());
+		assertEquals(0L, sSave.ioErrors());
+		assertEquals(451, readVanilla(file).snapshots().size());
 	}
 }

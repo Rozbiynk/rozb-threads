@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.15 — 2026-12-13
+
+- **Background NBT disk streaming in `InvRestoreCache` (`InvRestoreCache`):**
+  - Removed all `Deflater` compression and >4 MiB tail re-encoding from the main server thread. `trySave` now encodes only newly appended snapshots to raw NBT bytes and hands a `WriteTask` to `rozb-threads-invrestore-io`.
+  - Added streaming NBT prefix copy (`copyNbtSnapshotsPrefix`) on the background I/O thread so unchanged prefix snapshots on disk (`committedDiskKeys`) are copied directly from `invrestore.dat` with only the new tail appended.
+  - Capped synchronous `tryLoad` RAM warm-up to 512 KiB raw while tracking all committed snapshot keys on disk so heavy players log in, autosave, and disconnect without main-thread stalls.
+  - Covered by 5 new tests in `InvRestoreCacheTest` and the `features-stand.sh` stand test with an incompressible >4.5 MiB compressed `invrestore.dat`.
+
 ## 0.1.14 — 2026-12-13
 
 - **Slow-tick diagnostics (`DebugReporter`, `DebugSender`, `ThreadsConfig`):**
