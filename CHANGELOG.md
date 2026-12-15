@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.16 — 2026-12-15
+
+- **3×3 area-lock guards in `PathNavigation` (`AreaNavigationGuard`, `AreaPathNavigationMixin`):**
+  - During `PathNavigation.recomputePath()`, mobs in the outer ring of the worker's 3×3 area lock (e.g., woken up via `sendBlockUpdated` on leaf decay or block updates) now defer via `hasDelayedRecomputation = true` instead of immediately constructing a `PathNavigationRegion` across the outer 3×3 boundary, and mobs outside the 3×3 lock are skipped. Mobs in the central 1×1 area still recompute immediately.
+  - During `PathNavigation.getGroundY(Vec3)`, blocks below next-node positions outside the worker's 3×3 area lock are no longer read (`pos.y` is returned directly, matching `WaterBoundPathNavigation` / `AmphibiousPathNavigation`).
+  - Covered by unit tests (`AreaNavigationGuardTest`) and verified under `strict` area-lock mode on the real-server stand.
+
+<details>
+<summary>По-русски</summary>
+
+- **Защита замка 3×3 в `PathNavigation` (`AreaNavigationGuard`, `AreaPathNavigationMixin`):**
+  - В `PathNavigation.recomputePath()` мобы из внешнего кольца замка 3×3 (например, при `sendBlockUpdated` от опадающей листвы или смены блоков) больше не строят `PathNavigationRegion` за границей замка — им выставляется отложенный пересчёт (`hasDelayedRecomputation = true`), чтобы путь пересчитался в тике их собственной области; мобы вне замка 3×3 пропускаются. Мобы в центральной области 1×1 по-прежнему пересчитывают путь сразу.
+  - В `PathNavigation.getGroundY(Vec3)` чтение блока под точкой пути за пределами замка 3×3 заменено возвратом `pos.y`.
+  - Покрыто юнит-тестами (`AreaNavigationGuardTest`) и проверено на стенде в режиме `strict`.
+
+</details>
+
 ## 0.1.15 — 2026-12-13
 
 - **Background NBT disk streaming in `InvRestoreCache` (`InvRestoreCache`):**

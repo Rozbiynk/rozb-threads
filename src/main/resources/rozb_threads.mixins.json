@@ -98,6 +98,7 @@
 		"area.AreaLevelRandValueMixin",
 		"area.AreaServerLevelMixin",
 		"area.AreaGroundNavigationMixin",
+		"area.AreaPathNavigationMixin",
 		"area.AreaTamableTeleportMixin",
 		"area.AreaTeamsMixin",
 		"area.AreaVillagerPoiMixin",
