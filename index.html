@@ -23,7 +23,7 @@
 <header class="top">
   <div class="top-in">
     <a class="brand" href="#main"><img src="icon.svg" alt="" width="24" height="24"><span>Рубильник · потоки</span></a>
-    <span class="asof"><span class="asof-prefix">состояние на </span>06.12.2026</span>
+    <span class="asof"><span class="asof-prefix">состояние на </span>17.12.2026</span>
   </div>
 </header>
 
@@ -34,8 +34,8 @@
   <h1 id="h-hero">Как Рубильник считает мир в&nbsp;несколько потоков</h1>
   <p class="lead">Обычный сервер Minecraft считает почти весь мир одним ядром процессора, даже если ядер шесть. Наш мод делит мир на квадраты и считает их одновременно на нескольких ядрах, а там, где одновременно нельзя, — по очереди. Ниже по шагам: как это устроено, что изменится для игрока и чем это отличается от Folia и Fabrolia.</p>
   <ul class="status-strip" aria-label="Где сейчас мод">
-    <li class="st st-live"><b>На живом сервере</b> этапы 0, 1 и 2.2, трекер в пуле, ускорения, свои моды без замка и автосохранение по частям</li>
-    <li class="st st-check"><b>Ждет замера</b> досылка позиций VMP (<code>fixes.vmpFarSync</code> — в коде, выключена)</li>
+    <li class="st st-live"><b>Актуально · v0.1.16</b> этапы 0, 1 и 2.2, трекер в пуле, оптимизации 0.1.1–0.1.3, автосохранение по частям + фоновый I/O, кэши Ledger и InvRestore, защита <code>PathNavigation</code></li>
+    <li class="st st-check"><b>Ждет замера</b> досылка позиций VMP (<code>fixes.vmpFarSync</code> — в коде, выключена по умолчанию)</li>
     <li class="st st-next"><b>Не будет</b> этап 3 (блоки у главного потока), область 4×4, дробление горячей области и <code>areaOrderByTime</code> (проверено — без прироста)</li>
   </ul>
   <div class="hero-actions">
@@ -60,7 +60,7 @@
   <ul class="ticks">
     <li><b>Что делает мод.</b> Мир делится на квадраты 8×8 чанков: мобов, спавн, случайные тики, предметы и транспорт в разных квадратах считают разные ядра, а блоки, редстоун и игроков — главный поток.</li>
     <li><b>Правила те же.</b> Мод меняет не то, что считается, а кто и когда это считает. Фермы и механизмы проверяются на 14 <a class="term" href="#t-etalon">эталонах</a>; отличия собраны на <a href="https://wiki.rozb.pw/otlichiya/">вики</a>.</li>
-    <li><b>Что это дает.</b> На хостинге с ботами вразброс держит до <b>93 ботов</b> против 68 у Async и 50 у Fabrolia (из коробки). На стенде (50 сетевых ботов) в <b>2,2×</b> быстрее базового Fabric, в <b>3×</b> — настроенного Purpur и в <b>4,3×</b> — Paper и Purpur из коробки. Это боты для сравнения модов, не обещание числа людей — <a href="#zamery">подробные замеры</a>.</li>
+    <li><b>Что это дает.</b> На хостинге в единых условиях (50 сетевых ботов вразброс) <code>rozb-threads 0.1.16</code> держит <b>20 TPS</b> при медиане <b>22,0&nbsp;мс</b>: в <b>2,9×</b> быстрее Async (63,3&nbsp;мс), в <b>3,0×</b> — базового Fabric (66,4&nbsp;мс), в <b>3,9×</b> — настроенного Purpur (84,8&nbsp;мс) и в <b>4,8–5,0×</b> — Purpur и Paper из коробки (106–110&nbsp;мс). При росте нагрузки базовый Fabric держит до 33 ботов, Async — до 38, а <code>rozb-threads</code> укладывается в 20 TPS до проверенных <b>145 ботов</b> (42,0&nbsp;мс). Это боты для сравнения модов, не обещание числа людей — <a href="#zamery">подробные замеры</a>.</li>
     <li><b>Ограничения.</b> Выигрыш начинается с 3 потоков процессора (на двух — ничья с Async). Когда все стоят кучно на одной базе, выигрыша меньше: соседние области идут по очереди.</li>
     <li><b>Безопасность.</b> У каждого этапа свой выключатель в конфиге; при сбое этап отключается, и сервер работает как обычно. Инструкция для чужих серверов — в разделе <a href="#svoy">«Если хотите поставить себе»</a>.</li>
   </ul>
@@ -88,12 +88,12 @@
     <p class="verdict" id="sec-verdict" aria-live="polite">TPS 20 — тик укладывается в 50&nbsp;мс, остаток секунды сервер отдыхает.</p>
   </figure>
 
-  <p>Куда уходит время, видно по профилю. Ниже — свежий профиль хостинга от 1 декабря (90 ботов вразброс, 6 потоков, медиана 45,9&nbsp;мс уже с rozb-threads). Нажмите на кусок полосы.</p>
+  <p>Куда уходит время, видно по профилю. Ниже — разбор тика на хостинге от 1 декабря для ранней версии <code>0.1.0</code> (90 ботов вразброс, 6 потоков, медиана 45,9&nbsp;мс; после оптимизаций до <code>0.1.16</code> на 90 сетевых ботах медиана снизилась до 37,6&nbsp;мс). Нажмите на кусок полосы.</p>
 
   <figure class="fig" id="fig-profile" aria-labelledby="cap-profile">
     <figcaption id="cap-profile" class="fig-head">
       <span class="fig-title">На что уходит тик главного потока</span>
-      <span class="fig-sub">Профиль spark 01.12, хостинг, 90 ботов. Блок-сущности занимают всего 5% тика.</span>
+      <span class="fig-sub">Профиль spark 01.12 (версия 0.1.0), хостинг, 90 ботов. Блок-сущности занимают всего 5% тика.</span>
     </figcaption>
     <div class="stack" id="prof-bar" role="group" aria-label="Доли тика, выберите кусок"></div>
     <div class="prof-info" id="prof-info" aria-live="polite"></div>
@@ -486,83 +486,151 @@
 <!-- 7а. Замеры -->
 <section id="zamery" class="sec" aria-labelledby="h-zamery">
   <h2 id="h-zamery">Сколько игроков держит сервер</h2>
-  <p class="lead">Мы сравнили три мода на одном железе в одном мире: сколько ботов выдерживает сервер, пока медиана тика не превысила 50&nbsp;мс. Рядом с Async и нашим модом поставили Fabrolia: это мод Fabric с похожей идеей, и сравнивать с ней полезно.</p>
+  <p class="lead">Свели восемь конфигураций (Minecraft 26.3) на одном и том же хостинге в одних и тех же условиях: чистая копия одного предгенерированного мира перед каждым прогоном, одинаковая дальность и настоящие сетевые клиенты. Критерий «держит 20&nbsp;TPS» — медиана тика <code>P50 ≤ 50&nbsp;мс</code>.</p>
 
   <div class="callout">
-    <h3>Условия замера</h3>
+    <h3>Единые условия замера (16–17 декабря 2026)</h3>
     <ul class="dashes">
-      <li><b>Боты Carpet вразброс:</b> 4 из 5 двигаются и открывают чанки. Цифры сравнивают моды между собой, а не обещают число живых людей.</li>
-      <li><b>Критерий:</b> «держит» — медиана тика за 300&nbsp;с не выше 50&nbsp;мс; шаг поиска границы — 6–7 ботов, по одному прогону на ступень.</li>
-      <li><b>Равные условия:</b> одинаковый набор модов, дальность 12, динамическая подстройка ServerCore выключена.</li>
+      <li><b>Железо и JVM:</b> хостинг bisquit (тариф «Пыж», Москва), AMD Ryzen&nbsp;9 9950X, 8&nbsp;vCPU, 24&nbsp;ГБ&nbsp;RAM (куча 19,6&nbsp;ГБ), Java&nbsp;25, Aikar's Flags (G1GC). У <code>rozb-threads</code> пул по умолчанию — 6 потоков.</li>
+      <li><b>Один мир и настройки:</b> предгенерированный мир 26.3 (сид <code>1234567890</code>, радиус 3200 блоков — 160&nbsp;801 чанк, 196 регионов), разворачивается из чистого архива перед каждым запуском. <code>view-distance=12</code>, <code>simulation-distance=6</code>, <code>difficulty=easy</code>, порог сжатия 256&nbsp;Б; динамическая подстройка ServerCore выключена.</li>
+      <li><b>Один базовый набор Fabric:</b> Fabric API&nbsp;0.166.2, C2ME&nbsp;0.4.2, Lithium&nbsp;0.26.4, VMP&nbsp;0.2.0, FerriteCore&nbsp;9.0, Krypton&nbsp;0.3.2, ModernFix&nbsp;5.27, ScalableLux&nbsp;0.3.0, ServerCore&nbsp;1.5.21, Alternate Current&nbsp;1.9.0, Debugify&nbsp;26.3. Поверх него ставился один сравниваемый мод (<code>Async 0.2.6-hotfix</code>, <code>Fabrolia alpha 3.2.6</code> с дефолтным конфигом, <code>rozb-threads 0.1.16</code>) либо ничего («Fabric&nbsp;+&nbsp;C2ME»).</li>
+      <li><b>Сетевые клиенты:</b> настоящие боты по протоколу игры через локальный ViaProxy, без серверного мода Carpet — так ваниль, Paper и Purpur шли без лишних модов. Боты расставлены по кругу радиусом 2700 блоков (сид <code>rozb-bench-1</code>): 4 из 5 летят в creative (~4,5&nbsp;блока/с), 1 из 5 стоит.</li>
+      <li><b>Окно и метрики:</b> 90&nbsp;с разгона + 150&nbsp;с замера; каждые 5&nbsp;с снимались <code>/tick query</code> и CPU/RAM (30 сэмплов на прогон). У Fabrolia общего тика нет — каждые 10&nbsp;с снимался самый медленный остров командой <code>fabrolia regions</code> (15 сэмплов).</li>
     </ul>
   </div>
 
   <figure class="fig" id="fig-cap" aria-labelledby="cap-cap">
     <figcaption id="cap-cap" class="fig-head">
-      <span class="fig-title" id="cap-cap-t">Потолок на хостинге <span class="tag-env">Хостинг · Carpet</span></span>
-      <span class="fig-sub">Боты вразброс на «природе»: сплошная часть — число ботов, которое сервер держит, светлая — до первой ступени, где уже не держит.</span>
+      <span class="fig-title" id="cap-cap-t">Длина тика при 50 сетевых ботах <span class="tag-env">Хостинг · 16–17.12</span></span>
+      <span class="fig-sub">Медиана P50, мс (меньше — лучше). Всё, что правее линии 50&nbsp;мс, уже не держит 20&nbsp;TPS.</span>
     </figcaption>
-<svg class="bars" viewBox="0 0 360 128" role="img" aria-label="Потолок на хостинге, число ботов, при котором медиана тика не больше 50 мс: Fabrolia 50, не держит 56; Async 68, не держит 75; rozb-threads 93, не держит 100.">
-<line class="grid" x1="100" y1="8" x2="100" y2="100"/>
-<text class="ax" x="100" y="118" text-anchor="middle">0</text>
-<line class="grid" x1="150" y1="8" x2="150" y2="100"/>
-<text class="ax" x="150" y="118" text-anchor="middle">25</text>
-<line class="grid" x1="200" y1="8" x2="200" y2="100"/>
-<text class="ax" x="200" y="118" text-anchor="middle">50</text>
-<line class="grid" x1="250" y1="8" x2="250" y2="100"/>
-<text class="ax" x="250" y="118" text-anchor="middle">75</text>
-<line class="grid" x1="300" y1="8" x2="300" y2="100"/>
-<text class="ax" x="300" y="118" text-anchor="middle">100</text>
-<text class="lb" x="0" y="28">Fabrolia</text>
-<rect class="bar-f" x="100" y="14" width="100" height="20" rx="4"/>
-<rect class="bar-t bar-f" x="200" y="14" width="12" height="20" rx="4"/>
-<text class="val" x="218" y="28">50 / 56</text>
-<text class="lb" x="0" y="58">Async</text>
-<rect class="bar-a" x="100" y="44" width="136" height="20" rx="4"/>
-<rect class="bar-t bar-a" x="236" y="44" width="14" height="20" rx="4"/>
-<text class="val" x="256" y="58">68 / 75</text>
-<text class="lb" x="0" y="88">rozb-threads</text>
-<rect class="bar-r" x="100" y="74" width="186" height="20" rx="4"/>
-<rect class="bar-t bar-r" x="286" y="74" width="14" height="20" rx="4"/>
-<text class="val" x="306" y="88">93 / 100</text>
+<svg class="bars" viewBox="0 0 360 198" role="img" aria-label="Медиана тика при 50 сетевых ботах на хостинге: rozb-threads 0.1.16 — 22,0 мс; Async — 63,3 мс; Fabric + C2ME — 66,4 мс; Purpur с тюнингом — 84,8 мс; самый медленный остров Fabrolia — 100,5 мс; Purpur — 106,1 мс; Paper — 110,4 мс.">
+<line class="grid" x1="106" y1="20" x2="106" y2="176"/>
+<text class="ax" x="106" y="191" text-anchor="middle">0</text>
+<line class="grid" x1="148.5" y1="20" x2="148.5" y2="176"/>
+<text class="ax" x="148.5" y="191" text-anchor="middle">25</text>
+<line class="limit" x1="191" y1="16" x2="191" y2="176"/>
+<text class="limit-t" x="191" y="11" text-anchor="middle">50 мс</text>
+<line class="grid" x1="233.5" y1="20" x2="233.5" y2="176"/>
+<text class="ax" x="233.5" y="191" text-anchor="middle">75</text>
+<line class="grid" x1="276" y1="20" x2="276" y2="176"/>
+<text class="ax" x="276" y="191" text-anchor="middle">100</text>
+<text class="lb" x="0" y="34">rozb-threads 0.1.16</text>
+<rect class="bar-r" x="106" y="22" width="37.4" height="16" rx="4"/>
+<text class="val sm" x="149" y="34">22,0 мс</text>
+<text class="lb" x="0" y="56">Async 0.2.6</text>
+<rect class="bar-a" x="106" y="44" width="107.6" height="16" rx="4"/>
+<text class="val sm" x="220" y="56">63,3 мс</text>
+<text class="lb" x="0" y="78">Fabric + C2ME</text>
+<rect class="bar-a" x="106" y="66" width="112.8" height="16" rx="4"/>
+<text class="val sm" x="225" y="78">66,4 мс</text>
+<text class="lb" x="0" y="100">Purpur тюнинг</text>
+<rect class="bar-a" x="106" y="88" width="144.2" height="16" rx="4"/>
+<text class="val sm" x="256" y="100">84,8 мс</text>
+<text class="lb" x="0" y="122">Fabrolia (остров)*</text>
+<rect class="bar-f" x="106" y="110" width="170.9" height="16" rx="4"/>
+<text class="val sm" x="283" y="122">100,5 мс</text>
+<text class="lb" x="0" y="144">Purpur 26.3</text>
+<rect class="bar-a" x="106" y="132" width="180.4" height="16" rx="4"/>
+<text class="val sm" x="292" y="144">106,1 мс</text>
+<text class="lb" x="0" y="166">Paper 26.3</text>
+<rect class="bar-a" x="106" y="154" width="187.6" height="16" rx="4"/>
+<text class="val sm" x="300" y="166">110,4 мс</text>
 </svg>
-    <p class="verdict"><b>Fabrolia</b> alpha 3.2.6 — 50 ботов, <b>Async</b> 0.2.6 — 68, <b>rozb-threads</b> — 93. У Fabrolia взят конфиг по умолчанию и одна серия: размер региона и порог слияния островов мы не подбирали, поэтому ее цифру стоит читать как «из коробки», а не как предел мода. Хостинг: Ryzen 9 9950X, 8 потоков.</p>
+    <p class="verdict">При 50 ботах только <b>rozb-threads</b> держит 20&nbsp;TPS (<b>22,0&nbsp;мс</b>): в <b>2,9×</b> быстрее Async (63,3&nbsp;мс), в <b>3,0×</b> — базового Fabric (66,4&nbsp;мс), в <b>3,9×</b> — настроенного Purpur (84,8&nbsp;мс) и в <b>4,8–5,0×</b> — Purpur и Paper из коробки. Чистая ваниль показала 49,8&nbsp;мс, но без асинхронной загрузки отдала клиентам в <b>3,2 раза меньше чанков</b> и удержала почти вдвое меньше мобов (подробности ниже).</p>
   </figure>
 
-  <h3>Тик на каждой ступени</h3>
-  <p>Медиана тика в миллисекундах. У Fabrolia — тик самого медленного острова (команда <code>fabrolia regions</code>, раз в 12&nbsp;с, медиана за окно), потому что общего тика у нее нет. Пустая ячейка — ступень не мерили, <span class="over">оранжевым</span> отмечено, где сервер уже не держит.</p>
+  <h3>Тик по ступеням (от 25 до 145 ботов)</h3>
+  <p>Медиана длины тика (P50, миллисекунды) в единых условиях на хостинге bisquit. Для Fabrolia* указан тик самого медленного острова (<code>fabrolia regions</code>), потому что общего тика мира у нее нет. Пустая ячейка — ступень не мерилась, <span class="over">оранжевым</span> отмечено превышение бюджета 50&nbsp;мс.</p>
   <div class="tbl-wrap">
-    <table class="cmp nums">
+    <table class="cmp nums wide">
       <thead>
-        <tr><th scope="col">Ботов</th><th scope="col">Fabrolia</th><th scope="col">Async</th><th scope="col">rozb-threads</th></tr>
+        <tr>
+          <th scope="col">Ботов</th>
+          <th scope="col">Ваниль*</th>
+          <th scope="col">Paper</th>
+          <th scope="col">Purpur</th>
+          <th scope="col">Purpur тюн.</th>
+          <th scope="col">Fabric+C2ME</th>
+          <th scope="col">Fabrolia*</th>
+          <th scope="col">Async</th>
+          <th scope="col">rozb-threads</th>
+        </tr>
       </thead>
       <tbody>
-        <tr><th scope="row">25 ботов</th><td data-label="Fabrolia">12,5</td><td data-label="Async">23,1</td><td data-label="rozb-threads">16,8</td></tr>
-        <tr><th scope="row">50 ботов</th><td data-label="Fabrolia">48,6</td><td data-label="Async">40,9</td><td data-label="rozb-threads">32,6</td></tr>
-        <tr><th scope="row">56 ботов</th><td data-label="Fabrolia"><span class="over">71,9</span></td><td class="na" data-label="Async">—</td><td class="na" data-label="rozb-threads">—</td></tr>
-        <tr><th scope="row">62 ботов</th><td data-label="Fabrolia"><span class="over">84,8</span></td><td data-label="Async">47,6</td><td class="na" data-label="rozb-threads">—</td></tr>
-        <tr><th scope="row">68 ботов</th><td class="na" data-label="Fabrolia">—</td><td data-label="Async">49,0</td><td class="na" data-label="rozb-threads">—</td></tr>
-        <tr><th scope="row">75 ботов</th><td data-label="Fabrolia"><span class="over">102,5</span></td><td data-label="Async"><span class="over">53,9</span></td><td data-label="rozb-threads">43,9</td></tr>
-        <tr><th scope="row">87 ботов</th><td class="na" data-label="Fabrolia">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads">44,8</td></tr>
-        <tr><th scope="row">93 ботов</th><td class="na" data-label="Fabrolia">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads">47,0</td></tr>
-        <tr><th scope="row">100 ботов</th><td class="na" data-label="Fabrolia">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><span class="over">54,0</span></td></tr>
+        <tr><th scope="row">25</th><td data-label="Ваниль*">45,4*</td><td data-label="Paper">48,3</td><td data-label="Purpur"><span class="over">51,5</span></td><td data-label="Purpur тюн.">42,1</td><td data-label="Fabric+C2ME">42,3</td><td data-label="Fabrolia*">12,9</td><td data-label="Async">34,1</td><td data-label="rozb-threads"><b>12,5</b></td></tr>
+        <tr><th scope="row">33</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td data-label="Fabric+C2ME">49,9</td><td data-label="Fabrolia*">21,4</td><td class="na" data-label="Async">—</td><td class="na" data-label="rozb-threads">—</td></tr>
+        <tr><th scope="row">38</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td data-label="Fabrolia*"><span class="over">57,7</span></td><td data-label="Async">49,6</td><td class="na" data-label="rozb-threads">—</td></tr>
+        <tr><th scope="row">50</th><td data-label="Ваниль*">49,8*</td><td data-label="Paper"><span class="over">110,4</span></td><td data-label="Purpur"><span class="over">106,1</span></td><td data-label="Purpur тюн."><span class="over">84,8</span></td><td data-label="Fabric+C2ME"><span class="over">66,4</span></td><td data-label="Fabrolia*"><span class="over">100,5</span></td><td data-label="Async"><span class="over">63,3</span></td><td data-label="rozb-threads"><b>22,0</b></td></tr>
+        <tr><th scope="row">75</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td data-label="Fabric+C2ME"><span class="over">80,4</span></td><td data-label="Fabrolia*"><span class="over">157,9</span></td><td data-label="Async"><span class="over">71,9</span></td><td data-label="rozb-threads"><b>32,6</b></td></tr>
+        <tr><th scope="row">90</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td class="na" data-label="Fabrolia*">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><b>37,6</b></td></tr>
+        <tr><th scope="row">100</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td class="na" data-label="Fabrolia*">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><b>42,9</b></td></tr>
+        <tr><th scope="row">110</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td class="na" data-label="Fabrolia*">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><b>43,0</b></td></tr>
+        <tr><th scope="row">120</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td class="na" data-label="Fabrolia*">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><b>41,8</b></td></tr>
+        <tr><th scope="row">130</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td class="na" data-label="Fabrolia*">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><b>41,6</b></td></tr>
+        <tr><th scope="row">145</th><td class="na" data-label="Ваниль*">—</td><td class="na" data-label="Paper">—</td><td class="na" data-label="Purpur">—</td><td class="na" data-label="Purpur тюн.">—</td><td class="na" data-label="Fabric+C2ME">—</td><td class="na" data-label="Fabrolia*">—</td><td class="na" data-label="Async">—</td><td data-label="rozb-threads"><b>42,0</b></td></tr>
       </tbody>
     </table>
   </div>
   <ul class="dashes">
-    <li><b>Разбросанные игроки — сильная сторона Fabrolia.</b> На 25 ботах она быстрее всех (12,5&nbsp;мс против 16,8 у нас): каждый остров считает свой поток по своим часам, и главный поток их не ждет.</li>
-    <li><b>С ростом числа игроков острова срастаются.</b> На 25 ботах в этой расстановке было 8 островов, на 50 — 5, на 75 — один: весь мир стал одним островом, который считает один поток (загрузка процессора около 1,5 ядра). Наши области неподвижны и параллелятся и тогда, когда игроки разбросаны по всему миру, но платят за это общим барьером и главным потоком.</li>
-    <li><b>Что значат проценты.</b> 93 против 68 — на 37% больше ботов, чем у Async, и в 1,9 раза больше, чем у Fabrolia при настройках по умолчанию. На конкретных ступенях разница с Async в тике — около 8&nbsp;мс на 50 ботах и 10&nbsp;мс на 75.</li>
+    <li><b>Paper, Purpur и базовый Fabric.</b> Purpur из коробки переваливает за 50&nbsp;мс уже на 25 ботах (51,5&nbsp;мс), Paper — на границе при 25 ботах (48,3&nbsp;мс); к 50 ботам оба проседают до 9,0–9,3&nbsp;TPS. Тюнинг спавна и радиусов активации в Purpur снижает тик на 25 ботах (42,1&nbsp;мс), но 50 ботов не вытягивает (84,8&nbsp;мс, 11,7&nbsp;TPS). Базовый Fabric + C2ME без многопоточности тика упирается в 50&nbsp;мс ровно на <b>33 ботах</b> (49,9&nbsp;мс).</li>
+    <li><b>Async и Fabrolia.</b> <code>Async 0.2.6</code> держит 20&nbsp;TPS до <b>38 ботов</b> (49,6&nbsp;мс), а на 50 и 75 ботах проседает до 15,6 и 13,6&nbsp;TPS. <code>Fabrolia alpha 3.2.6</code> (конфиг по умолчанию) при 25–33 ботах быстрее однопоточных (12,9 и 21,4&nbsp;мс по самому медленному острову), но по мере роста онлайна острова срастаются: 20&nbsp;→&nbsp;9&nbsp;→&nbsp;6&nbsp;→&nbsp;2&nbsp;→&nbsp;1. На 38 ботах самый тяжелый остров падает до 57,7&nbsp;мс (15,2&nbsp;TPS), на 50 — до 100,5&nbsp;мс (9,0&nbsp;TPS), на 75 весь мир склеивается в один остров на одном потоке (157,9&nbsp;мс, 6,0&nbsp;TPS и 67,6&nbsp;тыс. откатов движения). К тому же на 25 ботах при Fabrolia в мире жило вдвое меньше сущностей (2&nbsp;090 против 5&nbsp;073) и дошло вдвое меньше чанков (43&nbsp;тыс. против 80&nbsp;тыс.).</li>
+    <li><b>* Чистая ваниль 26.3</b> без асинхронной загрузки чанков не успевает отдавать мир летящим ботам: на 25 ботах клиенты получили лишь 27,9&nbsp;тыс. чанков (против 80,4&nbsp;тыс. у Fabric), на 50 — 45,7&nbsp;тыс. против 146,5&nbsp;тыс. (в 3,2× меньше), и мобов в мире держалось вдвое меньше (4&nbsp;855 против 9&nbsp;031). Тик главного потока при этом остается около 45–50&nbsp;мс только потому, что мир вокруг ботов не догружен.</li>
+    <li><b>Почему на 100–145 ботах у rozb-threads плато 41,6–43,0&nbsp;мс.</b> Во всех замерах боты летают внутри одного круга радиусом 2700 блоков. После ~110 ботов их зоны симуляции (6 чанков) начинают плотно перекрываться: число мобов в мире выходит на плато (18,6–19,9&nbsp;тыс. от 120 до 145 ботов), хотя объем переданных чанков и дальше растет линейно (298,6&nbsp;тыс. на 100 ботах → 438,0&nbsp;тыс. на 145 ботах). Пул из 6 потоков берет 4,2–4,8 ядра из 8, и на всех 10 прогонах (от 25 до 145 ботов) нарушений замка 3×3 — <b>ноль</b>.</li>
   </ul>
 
-  <h3>Сколько ядер нужно <span class="tag-env">ПК · Carpet</span></h3>
+  <details class="steps-more">
+    <summary>Полная таблица всех 30 замеров на хостинге (P50, P95, P99, TPS, CPU, RAM, сущности, чанки)</summary>
+    <div class="tbl-wrap">
+      <table class="cmp nums wide">
+        <thead>
+          <tr><th scope="col">Вариант</th><th scope="col">Ботов</th><th scope="col">P50, мс</th><th scope="col">P95 / гл.</th><th scope="col">P99 / остр.</th><th scope="col">TPS</th><th scope="col">CPU, яд.</th><th scope="col">RAM, ГБ</th><th scope="col">Сущностей</th><th scope="col">Чанков</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Ваниль 26.3*</th><td data-label="Ботов">25</td><td data-label="P50, мс">45,4</td><td data-label="P95 / гл.">51,0</td><td data-label="P99 / остр.">55,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,25</td><td data-label="RAM, ГБ">3,2</td><td data-label="Сущностей">3&nbsp;641</td><td data-label="Чанков">27&nbsp;922*</td></tr>
+          <tr><th scope="row">Paper 26.3</th><td data-label="Ботов">25</td><td data-label="P50, мс">48,3</td><td data-label="P95 / гл.">53,7</td><td data-label="P99 / остр.">64,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,22</td><td data-label="RAM, ГБ">7,4</td><td data-label="Сущностей">5&nbsp;951</td><td data-label="Чанков">64&nbsp;769</td></tr>
+          <tr><th scope="row">Purpur 26.3</th><td data-label="Ботов">25</td><td data-label="P50, мс"><span class="over">51,5</span></td><td data-label="P95 / гл.">57,5</td><td data-label="P99 / остр.">72,2</td><td data-label="TPS"><span class="over">19,2</span></td><td data-label="CPU, яд.">1,20</td><td data-label="RAM, ГБ">7,4</td><td data-label="Сущностей">6&nbsp;029</td><td data-label="Чанков">64&nbsp;182</td></tr>
+          <tr><th scope="row">Purpur тюнинг</th><td data-label="Ботов">25</td><td data-label="P50, мс">42,1</td><td data-label="P95 / гл.">47,8</td><td data-label="P99 / остр.">61,5</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,30</td><td data-label="RAM, ГБ">7,6</td><td data-label="Сущностей">5&nbsp;188</td><td data-label="Чанков">67&nbsp;545</td></tr>
+          <tr><th scope="row">Fabric + C2ME</th><td data-label="Ботов">25</td><td data-label="P50, мс">42,3</td><td data-label="P95 / гл.">48,6</td><td data-label="P99 / остр.">63,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,29</td><td data-label="RAM, ГБ">9,3</td><td data-label="Сущностей">5&nbsp;085</td><td data-label="Чанков">81&nbsp;073</td></tr>
+          <tr><th scope="row">Fabrolia alpha 3.2.6*</th><td data-label="Ботов">25</td><td data-label="P50, мс">12,9</td><td data-label="P95 / гл.">6,1 (гл.)</td><td data-label="P99 / остр.">20&nbsp;остр.</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">2,09</td><td data-label="RAM, ГБ">8,2</td><td data-label="Сущностей">2&nbsp;090</td><td data-label="Чанков">43&nbsp;072</td></tr>
+          <tr><th scope="row">Async 0.2.6</th><td data-label="Ботов">25</td><td data-label="P50, мс">34,1</td><td data-label="P95 / гл.">41,5</td><td data-label="P99 / остр.">48,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,39</td><td data-label="RAM, ГБ">8,6</td><td data-label="Сущностей">5&nbsp;098</td><td data-label="Чанков">80&nbsp;280</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">25</td><td data-label="P50, мс">12,5</td><td data-label="P95 / гл.">17,6</td><td data-label="P99 / остр.">23,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">2,32</td><td data-label="RAM, ГБ">9,0</td><td data-label="Сущностей">5&nbsp;073</td><td data-label="Чанков">80&nbsp;357</td></tr>
+          <tr><th scope="row">Fabric + C2ME</th><td data-label="Ботов">33</td><td data-label="P50, мс">49,9</td><td data-label="P95 / гл.">57,3</td><td data-label="P99 / остр.">63,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,30</td><td data-label="RAM, ГБ">8,5</td><td data-label="Сущностей">5&nbsp;840</td><td data-label="Чанков">100&nbsp;941</td></tr>
+          <tr><th scope="row">Fabrolia alpha 3.2.6*</th><td data-label="Ботов">33</td><td data-label="P50, мс">21,4</td><td data-label="P95 / гл.">3,1 (гл.)</td><td data-label="P99 / остр.">9&nbsp;остр.</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,94</td><td data-label="RAM, ГБ">11,0</td><td data-label="Сущностей">5&nbsp;720</td><td data-label="Чанков">99&nbsp;689</td></tr>
+          <tr><th scope="row">Fabrolia alpha 3.2.6*</th><td data-label="Ботов">38</td><td data-label="P50, мс"><span class="over">57,7</span></td><td data-label="P95 / гл.">3,8 (гл.)</td><td data-label="P99 / остр.">6&nbsp;остр.</td><td data-label="TPS"><span class="over">15,2</span></td><td data-label="CPU, яд.">2,18</td><td data-label="RAM, ГБ">12,9</td><td data-label="Сущностей">6&nbsp;239</td><td data-label="Чанков">117&nbsp;817</td></tr>
+          <tr><th scope="row">Async 0.2.6</th><td data-label="Ботов">38</td><td data-label="P50, мс">49,6</td><td data-label="P95 / гл.">59,7</td><td data-label="P99 / остр.">70,0</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,89</td><td data-label="RAM, ГБ">9,7</td><td data-label="Сущностей">6&nbsp;170</td><td data-label="Чанков">120&nbsp;075</td></tr>
+          <tr><th scope="row">Ваниль 26.3*</th><td data-label="Ботов">50</td><td data-label="P50, мс">49,8</td><td data-label="P95 / гл.">58,3</td><td data-label="P99 / остр.">65,3</td><td data-label="TPS">19,6</td><td data-label="CPU, яд.">1,61</td><td data-label="RAM, ГБ">5,1</td><td data-label="Сущностей">4&nbsp;855</td><td data-label="Чанков">45&nbsp;681*</td></tr>
+          <tr><th scope="row">Paper 26.3</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">110,4</span></td><td data-label="P95 / гл.">118,6</td><td data-label="P99 / остр.">150,1</td><td data-label="TPS"><span class="over">9,0</span></td><td data-label="CPU, яд.">1,46</td><td data-label="RAM, ГБ">14,1</td><td data-label="Сущностей">10&nbsp;150</td><td data-label="Чанков">134&nbsp;827</td></tr>
+          <tr><th scope="row">Purpur 26.3</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">106,1</span></td><td data-label="P95 / гл.">115,2</td><td data-label="P99 / остр.">145,5</td><td data-label="TPS"><span class="over">9,3</span></td><td data-label="CPU, яд.">1,24</td><td data-label="RAM, ГБ">11,9</td><td data-label="Сущностей">10&nbsp;298</td><td data-label="Чанков">129&nbsp;073</td></tr>
+          <tr><th scope="row">Purpur тюнинг</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">84,8</span></td><td data-label="P95 / гл.">95,9</td><td data-label="P99 / остр.">115,8</td><td data-label="TPS"><span class="over">11,7</span></td><td data-label="CPU, яд.">1,28</td><td data-label="RAM, ГБ">12,5</td><td data-label="Сущностей">8&nbsp;809</td><td data-label="Чанков">145&nbsp;927</td></tr>
+          <tr><th scope="row">Fabric + C2ME</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">66,4</span></td><td data-label="P95 / гл.">76,9</td><td data-label="P99 / остр.">99,1</td><td data-label="TPS"><span class="over">15,0</span></td><td data-label="CPU, яд.">1,38</td><td data-label="RAM, ГБ">9,9</td><td data-label="Сущностей">8&nbsp;340</td><td data-label="Чанков">146&nbsp;492</td></tr>
+          <tr><th scope="row">Fabrolia alpha 3.2.6*</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">100,5</span></td><td data-label="P95 / гл.">5,5 (гл.)</td><td data-label="P99 / остр.">2&nbsp;остр.</td><td data-label="TPS"><span class="over">9,0</span></td><td data-label="CPU, яд.">1,91</td><td data-label="RAM, ГБ">13,5</td><td data-label="Сущностей">8&nbsp;598</td><td data-label="Чанков">133&nbsp;757</td></tr>
+          <tr><th scope="row">Async 0.2.6</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">63,3</span></td><td data-label="P95 / гл.">77,2</td><td data-label="P99 / остр.">115,8</td><td data-label="TPS"><span class="over">15,6</span></td><td data-label="CPU, яд.">2,37</td><td data-label="RAM, ГБ">9,8</td><td data-label="Сущностей">8&nbsp;656</td><td data-label="Чанков">146&nbsp;747</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">50</td><td data-label="P50, мс">22,0</td><td data-label="P95 / гл.">33,2</td><td data-label="P99 / остр.">45,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">3,80</td><td data-label="RAM, ГБ">11,9</td><td data-label="Сущностей">9&nbsp;031</td><td data-label="Чанков">146&nbsp;547</td></tr>
+          <tr><th scope="row">Fabric + C2ME</th><td data-label="Ботов">75</td><td data-label="P50, мс"><span class="over">80,4</span></td><td data-label="P95 / гл.">93,5</td><td data-label="P99 / остр.">109,2</td><td data-label="TPS"><span class="over">12,4</span></td><td data-label="CPU, яд.">1,59</td><td data-label="RAM, ГБ">11,6</td><td data-label="Сущностей">11&nbsp;231</td><td data-label="Чанков">229&nbsp;056</td></tr>
+          <tr><th scope="row">Fabrolia alpha 3.2.6*</th><td data-label="Ботов">75</td><td data-label="P50, мс"><span class="over">157,9</span></td><td data-label="P95 / гл.">6,5 (гл.)</td><td data-label="P99 / остр.">1&nbsp;остр.</td><td data-label="TPS"><span class="over">6,0</span></td><td data-label="CPU, яд.">1,90</td><td data-label="RAM, ГБ">18,1</td><td data-label="Сущностей">12&nbsp;671</td><td data-label="Чанков">126&nbsp;865</td></tr>
+          <tr><th scope="row">Async 0.2.6</th><td data-label="Ботов">75</td><td data-label="P50, мс"><span class="over">71,9</span></td><td data-label="P95 / гл.">89,0</td><td data-label="P99 / остр.">135,4</td><td data-label="TPS"><span class="over">13,6</span></td><td data-label="CPU, яд.">2,39</td><td data-label="RAM, ГБ">11,9</td><td data-label="Сущностей">11&nbsp;501</td><td data-label="Чанков">228&nbsp;560</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">75</td><td data-label="P50, мс">32,6</td><td data-label="P95 / гл.">51,7</td><td data-label="P99 / остр.">63,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,83</td><td data-label="RAM, ГБ">13,8</td><td data-label="Сущностей">12&nbsp;768</td><td data-label="Чанков">229&nbsp;828</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">90</td><td data-label="P50, мс">37,6</td><td data-label="P95 / гл.">58,9</td><td data-label="P99 / остр.">68,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">3,98</td><td data-label="RAM, ГБ">13,5</td><td data-label="Сущностей">14&nbsp;886</td><td data-label="Чанков">274&nbsp;222</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">100</td><td data-label="P50, мс">42,9</td><td data-label="P95 / гл.">67,5</td><td data-label="P99 / остр.">94,8</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,65</td><td data-label="RAM, ГБ">13,2</td><td data-label="Сущностей">16&nbsp;034</td><td data-label="Чанков">298&nbsp;607</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">110</td><td data-label="P50, мс">43,0</td><td data-label="P95 / гл.">67,3</td><td data-label="P99 / остр.">90,3</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,61</td><td data-label="RAM, ГБ">13,6</td><td data-label="Сущностей">18&nbsp;156</td><td data-label="Чанков">323&nbsp;012</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">120</td><td data-label="P50, мс">41,8</td><td data-label="P95 / гл.">66,3</td><td data-label="P99 / остр.">83,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,61</td><td data-label="RAM, ГБ">14,6</td><td data-label="Сущностей">18&nbsp;602</td><td data-label="Чанков">358&nbsp;465</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">130</td><td data-label="P50, мс">41,6</td><td data-label="P95 / гл.">65,6</td><td data-label="P99 / остр.">92,2</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,67</td><td data-label="RAM, ГБ">13,9</td><td data-label="Сущностей">19&nbsp;229</td><td data-label="Чанков">387&nbsp;749</td></tr>
+          <tr><th scope="row" data-c="rozb">rozb-threads 0.1.16</th><td data-label="Ботов">145</td><td data-label="P50, мс">42,0</td><td data-label="P95 / гл.">65,6</td><td data-label="P99 / остр.">93,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,23</td><td data-label="RAM, ГБ">14,4</td><td data-label="Сущностей">19&nbsp;859</td><td data-label="Чанков">438&nbsp;012</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">По одному полному прогону (30 сэмплов, 100% онлайн без обрывов) на строку. Для Fabrolia в колонке «P50» и «TPS» указан самый медленный остров, в «P95 / гл.» — медиана главного потока, в «P99 / остр.» — число островов. * Чистая ваниль отдала в 2,9–3,2 раза меньше чанков.</p>
+  </details>
+
+  <h3>Сколько ядер нужно <span class="tag-env">Доп. стенд · ПК · Carpet</span></h3>
   <figure class="fig" id="fig-cores" aria-labelledby="cap-cores">
     <figcaption id="cap-cores" class="fig-head">
       <span class="fig-title">Число ботов, которое держит сервер, при разном числе потоков процессора</span>
-      <span class="fig-sub">Стенд на ПК, «природа»: вся Java-машина ограничена нужным числом потоков. Сплошная часть — держит, светлая — до первой ступени, где не держит.</span>
+      <span class="fig-sub">Отдельный замер от 1 декабря на ПК (боты Carpet вразброс): число потоков JVM ограничено через <code>taskset</code>, так как на хостинге фиксированные 8&nbsp;vCPU. Сплошная часть — держит, светлая — до первой ступени, где уже не держит.</span>
     </figcaption>
-    <div class="legend" aria-hidden="true"><span><i class="sw sw-a"></i>Async</span><span><i class="sw sw-r"></i>rozb-threads</span></div>
-<svg class="bars" viewBox="0 0 360 282" role="img" aria-label="Сколько ботов держит сервер на стенде при разном числе потоков процессора. Async и rozb-threads: 2 потока 40 и 40; 3 потока 70 и 80; 4 потока на двух ядрах 70 и 70; 4 отдельных ядра 80 и 80; 5 потоков 75 и 85; 6 потоков 80 и 90; 8 потоков 90 и 100.">
+    <div class="legend" aria-hidden="true"><span><i class="sw sw-a"></i>Async</span><span><i class="sw sw-r"></i>rozb-threads (v0.1.0)</span></div>
+<svg class="bars" viewBox="0 0 360 282" role="img" aria-label="Сколько ботов держит сервер на стенде ПК при разном числе потоков процессора. Async и rozb-threads: 2 потока 40 и 40; 3 потока 70 и 80; 4 потока на двух ядрах 70 и 70; 4 отдельных ядра 80 и 80; 5 потоков 75 и 85; 6 потоков 80 и 90; 8 потоков 90 и 100.">
 <line class="grid" x1="104" y1="4" x2="104" y2="260"/>
 <text class="ax" x="104" y="276" text-anchor="middle">0</text>
 <line class="grid" x1="138" y1="4" x2="138" y2="260"/>
@@ -623,71 +691,31 @@
 <rect class="bar-t bar-r" x="274" y="239" width="17" height="12" rx="3"/>
 <text class="val sm" x="296" y="249">100 / 110</text>
 </svg>
-    <p class="verdict">Выигрыш начинается с <b>трех потоков</b>: на трех потоках мы держим на 10 ботов больше Async (80 против 70), на шести — тоже на 10 (90 против 80), на восьми — 100 против 90. На <b>двух потоках</b> оба мода держат 40 и не держат 50: ничья. Там у нас на 50 ботах тик 50,6&nbsp;мс — чуть выше границы.</p>
+    <p class="verdict">Выигрыш начинается с <b>трех потоков</b>: на трех потоках <code>rozb-threads</code> держал на 10 ботов больше Async (80 против 70), на шести — 90 против 80, на восьми — 100 против 90. На <b>двух потоках</b> оба держали 40 и не держали 50: ничья (50,6&nbsp;мс на 50 ботах).</p>
   </figure>
   <ul class="dashes">
-    <li><b>Четыре потока — два разных случая.</b> Четыре потока на двух физических ядрах (каждое ядро показывает два потока, SMT) — Async держит 70 неустойчиво (тик 48–56&nbsp;мс), мы держим 70 и не держим 80 (50,7–50,9&nbsp;мс на 80). На четырех отдельных ядрах оба держат 80: у Async 48,2&nbsp;мс, у нас 46,0&nbsp;мс. Верхнюю границу там не искали.</li>
-    <li><b>Пять потоков:</b> Async 75 / 80, мы 85 / 90.</li>
-    <li><b>Почему на двух потоках нет разницы.</b> Параллелить почти нечего: часть потоков занимают главный поток, сборщик мусора и загрузка чанков, а накладные расходы областей остаются. Нашему моду нужны хотя бы три потока, чтобы они окупились.</li>
-    <li><b>Что это значит для хостинга.</b> У хостинга 8 потоков, и стенд с таким числом даёт ту же картину: 100 ботов против 90. Абсолютные числа на стенде и хостинге разные (другой процессор), но порядок тот же.</li>
-    <li><b>Память — отдельное ограничение.</b> Замеры выше шли при куче от 12&nbsp;ГБ. На 10&nbsp;ГБ при 85 ботах свыше 100&nbsp;тыс. загруженных чанков и их свет сами по себе занимают ~8&nbsp;ГБ (классов самого мода в топе памяти нет), поэтому куча упирается в сборщик мусора раньше CPU. Оптимизации в <code>v0.1.1</code> (пулинг буферов, плоские массивы раскладки, кэш скорости мобов) на 10&nbsp;ГБ сократили число полных сборок почти вдвое (13&nbsp;→&nbsp;7), сумму GC-пауз на 35% (40,5&nbsp;→&nbsp;26,2&nbsp;с) и P99 с&nbsp;153,8 до&nbsp;111,2&nbsp;мс (−28%).</li>
+    <li><b>Четыре потока — два разных случая.</b> Четыре потока на двух физических ядрах (SMT) — Async держал 70 неустойчиво (48–56&nbsp;мс), у нас 70 и не держит 80 (50,7–50,9&nbsp;мс). На четырех отдельных ядрах оба держали 80 (Async 48,2&nbsp;мс, мы 46,0&nbsp;мс).</li>
+    <li><b>Почему на двух потоках нет разницы.</b> Часть потоков занимают главный поток, сборщик мусора и загрузка чанков, а накладные расходы областей остаются. Моду нужны хотя бы три потока, чтобы они окупились.</li>
+    <li><b>Память — отдельное ограничение.</b> При куче 10&nbsp;ГБ на 85+ ботах свыше 100&nbsp;тыс. загруженных чанков и свет сами занимают ~8&nbsp;ГБ, и сервер упирается в сборщик мусора раньше CPU. Оптимизации в <code>v0.1.1</code> на 10&nbsp;ГБ сократили полные сборки почти вдвое (13&nbsp;→&nbsp;7), сумму GC-пауз на 35% (40,5&nbsp;→&nbsp;26,2&nbsp;с) и P99 с&nbsp;153,8 до&nbsp;111,2&nbsp;мс (−28%). На хостинге при 19,6&nbsp;ГБ кучи на 145 ботах RSS не превышал 14,4&nbsp;ГБ.</li>
   </ul>
-
-  <h3 id="vs-paper">Против ванили, базового Fabric, Paper и Purpur <span class="tag-env">ПК · сетевые клиенты</span></h3>
-  <p>Чтобы сравнить мод не только с Async и Fabrolia, но и с обычными однопоточными ядрами, 5 декабря провели отдельную серию на стенде ПК (8 потоков, Java 25, предгенерированный мир «природы», дальность 12, симуляция 6, окно 180&nbsp;с, замер ванильной командой <code>/tick query</code>). Вместо ботов Carpet подключались настоящие сетевые клиенты — так чистая ваниль, Paper и Purpur шли вообще без модов и плагинов.</p>
-  <ul class="dashes">
-    <li><b>Paper и Purpur (26.3) из коробки</b> ведут себя почти одинаково: на 25 ботах тик уже у границы 50&nbsp;мс (около 42&nbsp;мс), на 50 ботах оба проседают до 8,6–8,8&nbsp;TPS (113–116&nbsp;мс) — Moonrise быстро грузит чанки, но сам тик мира идет на одном ядре, а мобов много (около 8 тыс.). Увеличение кучи с 10 до 16&nbsp;ГБ картину почти не меняет.</li>
-    <li><b>Purpur с тюнингом</b> (интервал спавна монстров 2, <code>ambient: 5</code>, <code>mob-spawn-range: 6</code>, уменьшенные <code>entity-activation-range</code>) заметно легче: на 25 ботах тик падает до 31&nbsp;мс (чуть быстрее базового Fabric), на 50 ботах — до 80&nbsp;мс, но 20&nbsp;TPS на 50 ботах всё равно не держит (12,4&nbsp;TPS).</li>
-    <li><b>Базовый Fabric с C2ME без параллельности тика</b> (Lithium, VMP, FerriteCore, Krypton, ModernFix, ScalableLux, ServerCore без динамики) на 50 ботах быстрее настроенного Purpur (59&nbsp;мс, 16,4&nbsp;TPS), но тоже теряет 20&nbsp;TPS между 25 и 50 ботами и на 75 ботах проседает до 74&nbsp;мс (13,2&nbsp;TPS).</li>
-    <li><b>Чистая ваниль (26.3)</b> без асинхронной загрузки чанков не успевает отдавать мир движущимся ботам — клиенты получают в 3–3,8 раза меньше чанков, боты летят над недогруженной местностью и сущностей вдвое меньше, но главный поток всё равно упирается в 41–46&nbsp;мс.</li>
-    <li><b>rozb-threads 0.1.0</b> поверх того же базового Fabric при том же объеме доставленных чанков и большем числе мобов быстрее базового Fabric в <b>2–2,7 раза</b>, настроенного Purpur на 50 ботах — в <b>3 раза</b> (26,4 против 79,8&nbsp;мс), а Paper и Purpur из коробки — в <b>4,3 раза</b> (26,4 против 113–116&nbsp;мс). При 90 ботах и 12,2 тыс. сущностей на куче 16&nbsp;ГБ мод держит 20&nbsp;TPS (39,8&nbsp;мс) — быстрее, чем дефолтные Paper и Purpur на 25 ботах. Нарушений замка во всех прогонах ноль.</li>
-  </ul>
-  <details class="steps-more">
-    <summary>Подробные результаты серии (25, 50, 75 и 90 ботов)</summary>
-    <div class="tbl-wrap">
-      <table class="cmp nums">
-        <thead>
-          <tr><th scope="col">Вариант</th><th scope="col">Ботов</th><th scope="col">P50, мс</th><th scope="col">P95, мс</th><th scope="col">TPS</th><th scope="col">CPU, яд.</th><th scope="col">Сущностей</th><th scope="col">Чанков</th></tr>
-        </thead>
-        <tbody>
-          <tr><th scope="row">Ваниль 26.3 (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">41,0</td><td data-label="P95, мс">47,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,26</td><td data-label="Сущностей">3023</td><td data-label="Чанков">29&nbsp;413*</td></tr>
-          <tr><th scope="row">Paper 26.3 (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">42,0</td><td data-label="P95, мс">50,8</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,28</td><td data-label="Сущностей">4625</td><td data-label="Чанков">71&nbsp;154</td></tr>
-          <tr><th scope="row">Purpur 26.3 (16&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">42,4</td><td data-label="P95, мс">50,3</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,28</td><td data-label="Сущностей">4646</td><td data-label="Чанков">71&nbsp;559</td></tr>
-          <tr><th scope="row">Fabric + C2ME (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">34,4</td><td data-label="P95, мс">45,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,38</td><td data-label="Сущностей">3761</td><td data-label="Чанков">87&nbsp;694</td></tr>
-          <tr><th scope="row">Purpur тюнинг (16&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">30,9</td><td data-label="P95, мс">38,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,00</td><td data-label="Сущностей">3716</td><td data-label="Чанков">71&nbsp;338</td></tr>
-          <tr><th scope="row" data-c="rozb">rozb-threads (10&nbsp;ГБ)</th><td data-label="Ботов">25</td><td data-label="P50, мс">12,8</td><td data-label="P95, мс">22,2</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,68</td><td data-label="Сущностей">4094</td><td data-label="Чанков">88&nbsp;092</td></tr>
-          <tr><th scope="row">Ваниль 26.3 (10&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс">46,0</td><td data-label="P95, мс">53,9</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">1,28</td><td data-label="Сущностей">4130</td><td data-label="Чанков">44&nbsp;905*</td></tr>
-          <tr><th scope="row">Purpur 26.3 (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">115,9</span></td><td data-label="P95, мс">131,2</td><td data-label="TPS"><span class="over">8,6</span></td><td data-label="CPU, яд.">1,49</td><td data-label="Сущностей">8261</td><td data-label="Чанков">150&nbsp;872</td></tr>
-          <tr><th scope="row">Paper 26.3 (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">112,7</span></td><td data-label="P95, мс">126,7</td><td data-label="TPS"><span class="over">8,8</span></td><td data-label="CPU, яд.">1,51</td><td data-label="Сущностей">7985</td><td data-label="Чанков">152&nbsp;623</td></tr>
-          <tr><th scope="row">Purpur тюнинг (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">79,8</span></td><td data-label="P95, мс">93,7</td><td data-label="TPS"><span class="over">12,4</span></td><td data-label="CPU, яд.">1,52</td><td data-label="Сущностей">6619</td><td data-label="Чанков">151&nbsp;788</td></tr>
-          <tr><th scope="row">Fabric + C2ME (10&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс"><span class="over">59,4</span></td><td data-label="P95, мс">73,5</td><td data-label="TPS"><span class="over">16,4</span></td><td data-label="CPU, яд.">1,88</td><td data-label="Сущностей">6520</td><td data-label="Чанков">170&nbsp;462</td></tr>
-          <tr><th scope="row" data-c="rozb">rozb-threads (16&nbsp;ГБ)</th><td data-label="Ботов">50</td><td data-label="P50, мс">26,4</td><td data-label="P95, мс">40,6</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">3,36</td><td data-label="Сущностей">7922</td><td data-label="Чанков">170&nbsp;778</td></tr>
-          <tr><th scope="row">Fabric + C2ME (10&nbsp;ГБ)</th><td data-label="Ботов">75</td><td data-label="P50, мс"><span class="over">73,8</span></td><td data-label="P95, мс">92,4</td><td data-label="TPS"><span class="over">13,2</span></td><td data-label="CPU, яд.">2,59</td><td data-label="Сущностей">8436</td><td data-label="Чанков">248&nbsp;290</td></tr>
-          <tr><th scope="row" data-c="rozb">rozb-threads (10&nbsp;ГБ)</th><td data-label="Ботов">75</td><td data-label="P50, мс">41,0</td><td data-label="P95, мс">60,7</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">5,50</td><td data-label="Сущностей">10&nbsp;353</td><td data-label="Чанков">248&nbsp;832</td></tr>
-          <tr><th scope="row" data-c="rozb">rozb-threads (16&nbsp;ГБ)</th><td data-label="Ботов">90</td><td data-label="P50, мс">39,8</td><td data-label="P95, мс">54,8</td><td data-label="TPS">20,0</td><td data-label="CPU, яд.">4,78</td><td data-label="Сущностей">12&nbsp;242</td><td data-label="Чанков">299&nbsp;928</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p class="note">* Чистая ваниль без асинхронной загрузки чанков доставила клиентам в 3–3,8 раза меньше чанков, чем Fabric. По одному прогону на строку; Paper на 10&nbsp;ГБ при 50 ботах показал 116,3&nbsp;мс, rozb-threads на 10&nbsp;ГБ — 27,6&nbsp;мс (50 ботов) и 44,7&nbsp;мс (90 ботов).</p>
-  </details>
 </section>
 
 <!-- 8. Этапы -->
 <section id="etapy" class="sec" aria-labelledby="h-etapy">
   <h2 id="h-etapy">Этапы и где мы сейчас</h2>
-  <p>Мод делался этапами по росту риска. У каждого этапа свой выключатель в конфиге: если что-то пойдет не так, этап выключается и сервер работает как раньше. Перед каждым включением — бэкап мира на хостинге.</p>
+  <p>Мод делался этапами по росту риска и продолжает дорабатываться под реальные серверы. У каждого этапа и оптимизации свой выключатель в конфиге: если что-то пойдет не так, часть отключается без потери совместимости с миром.</p>
   <ol class="stages">
     <li class="stage" data-s="live">
-      <div class="stage-head"><span class="pill pill-live">на живом · 25.11–01.12</span><h3>Что работает на сервере сейчас</h3></div>
-      <p>Включены все три рабочих этапа: кэши и пересчет спавна раз в два тика (этап 0), многопоточный трекер поверх VMP в общем пуле (этап 1), параллельные сущности, спавн и случайные тики по областям 8×8 с пулом в 6 потоков (этап 2.2). В областях также работают предметы, транспорт, динамит, шалкеры, сферы опыта, фантомы и пчелы; автосохранение мира растянуто на 30 секунд, свои моды вызываются без общего замка, а Async убран с сервера и из кода.</p>
+      <div class="stage-head"><span class="pill pill-live">актуально · v0.1.16 (до 15.12)</span><h3>Что работает на сервере сейчас</h3></div>
+      <p>Включены этапы 0, 1 и 2.2 (пул 6 потоков, свои моды без замка, Async убран), оптимизации горячих путей и битовых масок (<code>v0.1.1–0.1.3</code>), растянутое на 30&nbsp;с автосохранение чанков, POI, сущностей и игроков с фоновой I/O-записью <code>autosave.asyncFiles</code>, ускорения <code>invrestore</code> и <code>ledger</code>, защита границ для <code>Display</code> и <code>PathNavigation</code>, логгеры Carpet TIS на главном потоке с оповещением в чат и разбор долгих тиков от 500&nbsp;мс со стеками рабочих потоков.</p>
     </li>
     <li class="stage" data-s="next">
-      <div class="stage-head"><span class="pill pill-next">ждет замера</span><h3>Досылка позиций VMP и правки 6 декабря</h3></div>
-      <p>Ключ <code>fixes.vmpFarSync</code> (исправление VMP, из-за которого далекие сущности залипают у клиента) в коде и выключен до проверки. Ключ <code>areaOrderByTime</code> проверили парной серией на «базах» (50 ботов): медиана 8,82&nbsp;мс против 8,53&nbsp;мс без него — выигрыша в пределах шума нет, остается выключенным. В коде 6&nbsp;декабря также добавлены ускорения аллокаций, кэш скорости мобов, перенос неизменных staging-трекеров в пул и опциональный <code>globalMobCap</code> (на 10&nbsp;ГБ: Full&nbsp;GC −46%, P99 −28%; на 16&nbsp;ГБ: трекер −10%, откатов в 4,3 раза меньше).</p>
+      <div class="stage-head"><span class="pill pill-next">ждет замера</span><h3>Досылка позиций VMP (<code>fixes.vmpFarSync</code>)</h3></div>
+      <p>Исправление <code>fixes.vmpFarSync</code> (для сущностей вне дальности симуляции, чья позиция у клиента отстала от серверной) в коде и выключено до проверки. Проверенный 6 декабря <code>areaOrderByTime</code> (сортировка областей по прошлому тику) в парном тесте прироста не дал (8,82&nbsp;мс против 8,53&nbsp;мс) и остается выключенным.</p>
     </li>
   </ol>
   <details class="steps-more">
-    <summary>Подробная хроника этапов и отмененные идеи (13 пунктов)</summary>
+    <summary>Подробная хроника этапов, релизов и отмененных идей (18 пунктов)</summary>
     <ol class="stages">
       <li class="stage" data-s="live">
         <div class="stage-head"><span class="pill pill-live">на живом с 25.11</span><h3>Этап 0. Дешевые правки в один поток</h3></div>
@@ -721,6 +749,26 @@
       <li class="stage" data-s="live">
         <div class="stage-head"><span class="pill pill-live">на живом с 01.12</span><h3>Шалкеры, сферы опыта, пределы и свои моды</h3></div>
         <p>Шалкеры и сферы опыта перешли в потоки областей: сдвиг игрока шалкером уходит на барьер того же тика, эталоны на них совпали, нарушений ноль. Значения из команд и данных ограничены под размер замка: дальность преследования моба — 120 блоков, дальность спавнера — 80 (подробности — на <a href="https://wiki.rozb.pw/otlichiya/">странице вики «Известные отличия»</a>). Все наши моды (лавки, кланы, ядро и остальные) помечены как проверенные: их обработчики событий вызываются из потоков областей напрямую, без общего замка. Строгий режим на стенде дополнен проверкой инвариантов после каждого барьера: на «базах» 2,9 миллиарда сверенных объектов и ноль нарушений. Кроме того, починена памятка списка мобов для спавна: на 26.3 она с 30 ноября молча не срабатывала, теперь цели всех миксинов автоматически сверяются тестом с байткодом игры и VMP в сборках 26.3 и 26.2, а при запуске мод пишет в журнал о каждой вставке, которая не встала.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релизы v0.1.1–v0.1.4 · 06.12</span><h3>Битовые маски, JFR-ускорения и POI</h3></div>
+        <p>По результатам JFR- и spark-профилей сократили аллокации и паузы GC: добавили пулинг корзин и CSR-раскладки, кэш скорости мобов, битовые маски тикающих секций чанка (убрали промахи кэша L3 по пустым и каменным секциям — проверка в 10× дешевле) и флагов <code>GoalSelector</code>, lock-free индекс колонок секций, кэш чанков 64×64 и примитивные очереди планировщика областей. На 90 ботах (16&nbsp;ГБ) паузы G1 снизились еще на 11,6%, на 10&nbsp;ГБ Full&nbsp;GC сократились почти вдвое (13→7), а P99 упал на 28%. Также перенесли сброс POI в порции растянутого автосохранения, сделали <code>debugReport</code> opt-in по умолчанию и добавили опцию <code>globalMobCap</code>.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релизы v0.1.5–v0.1.8 · 08.12</span><h3>Полное растянутое автосохранение, InvRestore и Ledger</h3></div>
+        <p>Растяжку автосохранения на 30&nbsp;с расширили на чанки сущностей (<code>spreadEntities</code>) и файлы игроков (<code>spreadPlayers</code>) в общем бюджете 10&nbsp;мс/тик, добавили пошаговый замер стадий автосохранения и закрыли редкое нарушение замка 3×3 у <code>Vex</code> с далёкой привязкой. Также добавили точечные ускорения сторонних модов без компиляционных зависимостей: инкрементальный кэш и фоновую GZIP-запись для <code>invrestore</code> (<code>invRestoreCache</code>) и кэш свойств <code>BlockState</code> + O(1) чёрный список до сериализации NBT + PRAGMA WAL/SQLite для <code>ledger</code> (<code>ledgerFastLog</code>).</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релизы v0.1.9–v0.1.12 · 09–10.12</span><h3>Фоновая запись файлов, Display и логгеры TIS</h3></div>
+        <p>Вынесли сжатие GZIP и атомарную замену <code>&lt;uuid&gt;.dat</code> и <code>level.dat</code> на отдельный I/O-поток (<code>autosave.asyncFiles</code>, с барьерами перед загрузкой и <code>/save-all</code>; уступает <code>d2save</code>). Перевели <code>Display</code>-сущности (<code>text_display</code>, <code>item_display</code>, <code>block_display</code>) и любые сторонние подклассы ванильных сущностей на главный поток. Вывели безопасные логгеры Carpet TIS (<code>mobcapsLocal</code>, <code>phantom</code>, <code>wanderingTrader</code>) с одного потока, добавили чат-оповещение всем игрокам при откате мира в один поток и обратно, а в <code>v0.1.11</code> перевели <code>InvRestoreCache</code> на компактные <code>byte[]</code> и потоковый GZIP с лимитами 32&nbsp;МиБ / 4&nbsp;МиБ и очисткой при выходе.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релизы v0.1.13–v0.1.15 · 10–13.12</span><h3>Чанковый InvRestoreCache, SQLite и долгие тики</h3></div>
+        <p>Перевели <code>InvRestoreCache</code> на чанковое префиксное сжатие (убраны сильные ссылки на NBT-деревья, история сжимается ~15× плотнее), изолировали оффлайн-просмотры <code>/invrestore list</code> и унесли чтение префикса с диска при сохранении в фоновый поток <code>rozb-threads-invrestore-io</code> — «тяжелые» игроки перестали фризить вход и автосейв. В <code>LedgerOptim</code> ограничили нативный кэш SQLite 8&nbsp;МиБ без раздувания RSS сверх <code>-Xmx</code>, добавили отступ <code>asyncFiles</code> при установленном <code>rozb-playersave</code> и сделали настраиваемый порог снимка долгих тиков (<code>slowTickMillis</code> по умолчанию 500&nbsp;мс, опрос раз в 250&nbsp;мс) со стеками до двух занятых рабочих потоков.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релиз v0.1.16 · 15.12</span><h3>Защита замка 3×3 в PathNavigation</h3></div>
+        <p>При обновлении блоков во внешнем кольце замка 3×3 (например, при опадающей листве) мобы в кольце больше не пересчитывают <code>PathNavigationRegion</code> за границей замка сразу, а откладывают пересчет до тика своей области (<code>hasDelayedRecomputation = true</code>). За пределами замка в <code>getGroundY</code> не читается блок под точкой пути. Покрыто юнит-тестами и проверено в строгом режиме на стенде.</p>
       </li>
       <li class="stage" data-s="live">
         <div class="stage-head"><span class="pill pill-live">на живом с 27.11</span><h3>Этап 2.3. Уборка после Async</h3></div>
@@ -766,9 +814,9 @@
   <p class="lead">Исходники открыты (лицензия GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>. Готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases/tag/v0.1.16">v0.1.16</a> со сборками под 26.3 и 26.2 собирается и проверяется в GitHub Actions. Мод делался под наш сервер и наш набор модов, поэтому честно о границах.</p>
   <div class="cards cards-2">
     <div class="card"><h4>Что нужно</h4><p>Fabric, Minecraft 26.3 (<code>rozb-threads-0.1.16.jar</code>) или 26.2 (<code>rozb-threads-0.1.16+26.2.jar</code> — цели миксинов сверены тестом, но на живом стенде 26.2 сборка еще не гонялась), Fabric API, Java 25. Клиентам мод не нужен. Для этапа 1 нужен VMP (проверен на <code>0.2.0+beta.7.238</code> для 26.3 и <code>0.2.0+beta.7.236</code> для 26.2; совместимость проверяется по реальным классам и миксинам VMP с предупреждением при другой версии). Железо — выигрыш с 3 потоков процессора, лучше 4 и больше; на двух выигрыша нет.</p></div>
-    <div class="card"><h4>Память и лимит мобов</h4><p>Куче нужен запас: на 85 ботах свыше 100&nbsp;тысяч загруженных чанков и их свет сами по себе занимают ~8&nbsp;ГБ. Оптимизации в <code>v0.1.1</code> сократили число полных сборок мусора на 10&nbsp;ГБ почти вдвое (13&nbsp;→&nbsp;7) и P99 на 28%. Если нужен строгий ванильный общий лимит мобов на мир поверх лимитов областей и игроков, есть переключатель <code>"globalMobCap": true</code> (по умолчанию выключен).</p></div>
-    <div class="card"><h4>Что несовместимо</h4><p>Async и Fabrolia занимают те же места тика: мод сам проверяет их при запуске и не включает конфликтующее, сервер при этом стартует, причина — строка в журнале и в команде <code>/threads</code>. То же с Moonrise и fabric-per-player-spawns. Ставьте что-то одно.</p></div>
-    <div class="card"><h4>Осторожно</h4><p>Этап 2 запускает чужой код в нескольких потоках, а проверен он только на нашем наборе модов. Перед первым запуском — бэкап мира; любую часть выключает один ключ в конфиге. Растянутое автосохранение (<code>autosave.spread</code>) убирает рывки, но при аварийном падении увеличивает окно потери блоков на <code>spreadSeconds</code> секунд. Умолчания едины: включено то, что дало прирост на замерах.</p></div>
+    <div class="card"><h4>Память и лимит мобов</h4><p>Куче нужен запас: на 85 ботах свыше 100&nbsp;тысяч загруженных чанков и их свет сами по себе занимают ~8&nbsp;ГБ (на хостинге при куче 19,6&nbsp;ГБ и 145 ботах с 438&nbsp;тыс. чанков RSS доходит до 14,4&nbsp;ГБ). Оптимизации <code>v0.1.1–0.1.3</code> снизили нагрузку на сборщик мусора, <code>InvRestoreCache</code> ограничен 32&nbsp;МиБ на сервер / 4&nbsp;МиБ на игрока со стримингом на диск, а кэш SQLite в <code>LedgerOptim</code> ограничен 8&nbsp;МиБ. Для ванильного лимита мобов на весь мир есть ключ <code>"globalMobCap": true</code> (по умолчанию выключен).</p></div>
+    <div class="card"><h4>Что несовместимо</h4><p>Async и Fabrolia занимают те же места тика: мод сам проверяет их при запуске и не включает конфликтующее, сервер при этом стартует, причина — строка в журнале и в команде <code>/threads</code>. То же с Moonrise и fabric-per-player-spawns. Фоновая запись <code>autosave.asyncFiles</code> автоматически уступает место модам <code>d2save</code> и <code>rozb-playersave</code>, если они установлены.</p></div>
+    <div class="card"><h4>Осторожно</h4><p>Этап 2 запускает чужой код в нескольких потоках, а проверен он только на нашем наборе модов. Перед первым запуском — бэкап мира; любую часть выключает один ключ в конфиге. Растянутое автосохранение чанков, сущностей и игроков (<code>autosave.spread</code>) с фоновой записью убирает рывки, но при аварийном падении увеличивает окно потери данных на <code>spreadSeconds</code> секунд (на <code>/save-all</code>, выход игрока и штатную остановку стоят синхронные барьеры).</p></div>
     <div class="card"><h4>Замер «до»</h4><p>Ключ <code>statsOnly</code>: мод не ставит миксины, ничего не меняет в игре и только считает время тика, сущности и игроков. Так можно неделю собрать картину «до», потом снять ключ и сравнить — имя сервера в <code>.instance-id</code> останется тем же.</p></div>
     <div class="card"><h4>Отладочная отправка</h4><p>С версии <code>v0.1.1</code> выключена по умолчанию: без <code>"debugReport": {"enabled": true}</code> мод не делает ни одного сетевого запроса. При включении раз в 5 минут уходит анонимная сводка (тики, фазы, нарушения, конфиг, железо; без ников, UUID, IP, MOTD и координат) под случайным ID из файла <code>.instance-id</code> — ваш <code>config.json</code> мод не перезаписывает.</p></div>
   </div>
@@ -797,7 +845,7 @@
 </main>
 
 <footer class="foot">
-  <p>Рубильник · rozb-threads · страница для игроков, состояние на 6 декабря 2026. Цифры — из замеров на стендах; где цифр нет, их нет и здесь.</p>
+  <p>Рубильник · rozb-threads · страница для игроков, состояние на 17 декабря 2026. Цифры — из единых замеров на хостинге и доп. стенда ПК; где цифр нет, их нет и здесь.</p>
   <p><a href="#main">Наверх</a></p>
 </footer>
 </body>

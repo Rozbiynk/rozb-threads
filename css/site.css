@@ -349,6 +349,8 @@ table.cmp td{color:var(--color-ink-2)}
 .bars .bar-a{fill:var(--main)}
 .bars .bar-r{fill:var(--t1)}
 .bars .bar-t{fill-opacity:.32}
+.bars .limit{stroke:var(--color-wait);stroke-width:1.5;stroke-dasharray:4 3}
+.bars .limit-t{font:600 10px var(--font-body);fill:var(--color-wait)}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .sw-a{background:var(--main)}
 .sw-r{background:var(--t1)}
@@ -356,6 +358,7 @@ table.cmp td{color:var(--color-ink-2)}
 table.nums td{font-variant-numeric:tabular-nums}
 table.nums tbody th{font-variant-numeric:tabular-nums}
 table.nums td.na{color:var(--color-muted)}
+@media (min-width:761px){table.nums.wide th,table.nums.wide td{padding:8px 6px;font-size:var(--text-xs)}table.nums.wide tbody th{font-size:var(--text-sm)}}
 @media (max-width:760px){table.nums td.na{display:none}}
 
 /* словарик */
