@@ -7,8 +7,10 @@
   - Replaced stream/TimSort allocations in `NearestItemSensor` and `NearestLivingEntitySensor` with a zero-allocation (up to 256 elements) thread-local snapshot and stable distance-key sorting (`AreaSensorSort` — insertion, bottom-up merge, and 8-bit LSD radix with canonicalized `Double.doubleToLongBits`), preserving exact vanilla tie-breaking order.
 - **`fabric-per-player-spawns` compatibility (`PerPlayerCountTable`, `PerPlayerMobCountMapMixin`, `PerPlayerDistanceMapMixin`, `PerPlayerSpawnsBridge`):**
   - Added full Stage 2 and `createStateCache` compatibility for `fabric-per-player-spawns` (`3.2.2` on MC 26.3, `3.2.1` on MC 26.2): thread-safe `VarHandle`-backed `PerPlayerCountTable`, unlocked worker reads on `PlayerDistanceMap`, binding `SpawnState` area copies to the chunk manager and sharing global counts, resetting cached counts before `createState` reuse, and disabling `ThreadsConflicts` blocks on Stage 2 and `createStateCache`.
+- **`InvRestoreCache` async drain fix (`InvRestoreCache`):**
+  - Restored the `cleanExit` guard in `InvRestoreCache.drainSlot` so a worker thread exiting its `finally` block cannot clear `slot.scheduled` after waking `awaitUuid` and allowing a new write task to enqueue on the same slot.
 - **Verification:**
-  - Covered by new unit tests (`BrainFlatSnapshotTest`, `AreaSensorSortTest`, `PerPlayerCountTableTest`) and `MixinTargetsTest` bytecode verification against both MC 26.3 (`perplayerspawns 3.2.2`) and MC 26.2 (`perplayerspawns 3.2.1`).
+  - Covered by new unit tests (`BrainFlatSnapshotTest`, `AreaSensorSortTest`, `PerPlayerCountTableTest`, and `InvRestoreCacheTest` drain race test) and `MixinTargetsTest` bytecode verification against both MC 26.3 (`perplayerspawns 3.2.2`) and MC 26.2 (`perplayerspawns 3.2.1`).
   - Verified on real MC 26.3 servers with and without Lithium and alongside `fabric-per-player-spawns 3.2.2` under `strict` area-lock checks.
 
 <details>
@@ -19,8 +21,10 @@
   - В `NearestItemSensor` и `NearestLivingEntitySensor` ванильный `TimSort` и стримы заменены переиспользуемым буфером потока (до 256 кандидатов) и стабильной сортировкой (`AreaSensorSort`: вставки, слияние и 8-битный LSD radix по `Double.doubleToLongBits`), сохраняющей ванильный порядок при равных расстояниях.
 - **Совместимость с `fabric-per-player-spawns` (`PerPlayerCountTable`, `PerPlayerMobCountMapMixin`, `PerPlayerDistanceMapMixin`, `PerPlayerSpawnsBridge`):**
   - Этап 2 и кэш `createState` теперь работают рядом с `fabric-per-player-spawns` (`3.2.2` для MC 26.3, `3.2.1` для MC 26.2): счётчики игроков вынесены в потокобезопасную таблицу на `VarHandle`, потоки областей читают карту расстояний без лишней блокировки, состояния областей привязываются к менеджеру чанков и делят таблицу мира, а кэш сбрасывает счётчики перед переиспользованием.
+- **Фикс фоновой очереди `InvRestoreCache` (`InvRestoreCache`):**
+  - Возвращён флаг `cleanExit` в `InvRestoreCache.drainSlot`, чтобы блок `finally` у завершающегося потока не сбрасывал `slot.scheduled` поверх новой задачи после пробуждения `awaitUuid`.
 - **Проверка:**
-  - Покрыто юнит-тестами (`BrainFlatSnapshotTest`, `AreaSensorSortTest`, `PerPlayerCountTableTest`) и проверкой байткода `MixinTargetsTest` для MC 26.3 и 26.2.
+  - Покрыто юнит-тестами (`BrainFlatSnapshotTest`, `AreaSensorSortTest`, `PerPlayerCountTableTest`, регрессионным тестом в `InvRestoreCacheTest`) и проверкой байткода `MixinTargetsTest` для MC 26.3 и 26.2.
   - Проверено на реальном сервере MC 26.3 с Lithium, без Lithium и с `fabric-per-player-spawns 3.2.2` в режиме `strict`.
 
 </details>

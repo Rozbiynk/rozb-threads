@@ -757,6 +757,7 @@ public final class InvRestoreCache {
 	}
 
 	private static void drainSlot(UUID uuid, PendingSlot slot) {
+		boolean cleanExit = false;
 		try {
 			while (true) {
 				WriteTask task;
@@ -765,6 +766,7 @@ public final class InvRestoreCache {
 					if (task == null) {
 						slot.scheduled = false;
 						slot.notifyAll();
+						cleanExit = true;
 						return;
 					}
 					slot.task = null;
@@ -772,9 +774,12 @@ public final class InvRestoreCache {
 				writeSync(uuid, task);
 			}
 		} finally {
-			synchronized (slot) {
-				slot.scheduled = false;
-				slot.notifyAll();
+			if (!cleanExit) {
+				synchronized (slot) {
+					slot.scheduled = false;
+					slot.task = null;
+					slot.notifyAll();
+				}
 			}
 		}
 	}

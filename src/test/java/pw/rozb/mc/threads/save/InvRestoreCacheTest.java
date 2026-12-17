@@ -882,4 +882,35 @@ class InvRestoreCacheTest {
 		assertEquals(0L, sSave.ioErrors());
 		assertEquals(451, readVanilla(file).snapshots().size());
 	}
+
+	@Test
+	void sequentialAwaitAndSaveDoesNotRaceWithDrainSlotExit(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		InvRestoreCache.setLimitsForTest(1024L * 1024L, 64L);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		FakeSnapshot base = new FakeSnapshot("base", "base-" + UUID.randomUUID() + "-" + "xyzw".repeat(25), 0);
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(base)));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		for (int i = 0; i < 400; i++) {
+			if ((i & 1) == 0) {
+				data.snapshots().add(new FakeSnapshot("race-" + i, "payload-" + i, i));
+			} else {
+				data.snapshots().remove(1);
+			}
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+			InvRestoreCache.awaitUuid(uuid);
+			List<FakeSnapshot> onDisk = readVanilla(file).snapshots();
+			int expectedSize = (i & 1) == 0 ? 2 : 1;
+			assertEquals(expectedSize, onDisk.size(), "size mismatch after await at i=" + i);
+			if (expectedSize == 2) {
+				assertEquals("race-" + i, onDisk.get(1).id(), "tail mismatch after await at i=" + i);
+			}
+		}
+		assertEquals(0L, InvRestoreCache.snapshot().ioErrors());
+	}
 }
