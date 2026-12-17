@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.17 — 2026-12-17
+
+- **`Brain` flat behavior snapshot & fast sensor sorting (`BrainFlatSnapshot`, `AreaBrainMixin`, `AreaSensorSort`, `AreaNearestItemSensorMixin`, `AreaNearestLivingEntitySensorMixin`):**
+  - Flattened `Brain.availableBehaviorsByPriority` into a lazy `[activity, behaviors[], ...]` array in `AreaBrainMixin`, removing nested `TreeMap → Map → LinkedHashSet` iterators during `startEachNonRunningBehavior` and `tickEachRunningBehavior` while preserving exact vanilla priority and insertion order. Automatically disabled when `lithium` is loaded to avoid colliding with Lithium's `ai.task.launch.BrainMixin`.
+  - Replaced stream/TimSort allocations in `NearestItemSensor` and `NearestLivingEntitySensor` with a zero-allocation (up to 256 elements) thread-local snapshot and stable distance-key sorting (`AreaSensorSort` — insertion, bottom-up merge, and 8-bit LSD radix with canonicalized `Double.doubleToLongBits`), preserving exact vanilla tie-breaking order.
+- **`fabric-per-player-spawns` compatibility (`PerPlayerCountTable`, `PerPlayerMobCountMapMixin`, `PerPlayerDistanceMapMixin`, `PerPlayerSpawnsBridge`):**
+  - Added full Stage 2 and `createStateCache` compatibility for `fabric-per-player-spawns` (`3.2.2` on MC 26.3, `3.2.1` on MC 26.2): thread-safe `VarHandle`-backed `PerPlayerCountTable`, unlocked worker reads on `PlayerDistanceMap`, binding `SpawnState` area copies to the chunk manager and sharing global counts, resetting cached counts before `createState` reuse, and disabling `ThreadsConflicts` blocks on Stage 2 and `createStateCache`.
+- **Verification:**
+  - Covered by new unit tests (`BrainFlatSnapshotTest`, `AreaSensorSortTest`, `PerPlayerCountTableTest`) and `MixinTargetsTest` bytecode verification against both MC 26.3 (`perplayerspawns 3.2.2`) and MC 26.2 (`perplayerspawns 3.2.1`).
+  - Verified on real MC 26.3 servers with and without Lithium and alongside `fabric-per-player-spawns 3.2.2` under `strict` area-lock checks.
+
+<details>
+<summary>По-русски</summary>
+
+- **Плоский снимок `Brain` и быстрая сортировка сенсоров (`BrainFlatSnapshot`, `AreaBrainMixin`, `AreaSensorSort`, `AreaNearestItemSensorMixin`, `AreaNearestLivingEntitySensorMixin`):**
+  - Карта поведений `Brain.availableBehaviorsByPriority` разворачивается в ленивый плоский массив `[activity, behaviors[], ...]` без вложенных итераторов в `startEachNonRunningBehavior` и `tickEachRunningBehavior` с сохранением точного ванильного порядка; при загруженном Lithium `AreaBrainMixin` автоматически отключается, не конфликтуя с `ai.task.launch.BrainMixin`.
+  - В `NearestItemSensor` и `NearestLivingEntitySensor` ванильный `TimSort` и стримы заменены переиспользуемым буфером потока (до 256 кандидатов) и стабильной сортировкой (`AreaSensorSort`: вставки, слияние и 8-битный LSD radix по `Double.doubleToLongBits`), сохраняющей ванильный порядок при равных расстояниях.
+- **Совместимость с `fabric-per-player-spawns` (`PerPlayerCountTable`, `PerPlayerMobCountMapMixin`, `PerPlayerDistanceMapMixin`, `PerPlayerSpawnsBridge`):**
+  - Этап 2 и кэш `createState` теперь работают рядом с `fabric-per-player-spawns` (`3.2.2` для MC 26.3, `3.2.1` для MC 26.2): счётчики игроков вынесены в потокобезопасную таблицу на `VarHandle`, потоки областей читают карту расстояний без лишней блокировки, состояния областей привязываются к менеджеру чанков и делят таблицу мира, а кэш сбрасывает счётчики перед переиспользованием.
+- **Проверка:**
+  - Покрыто юнит-тестами (`BrainFlatSnapshotTest`, `AreaSensorSortTest`, `PerPlayerCountTableTest`) и проверкой байткода `MixinTargetsTest` для MC 26.3 и 26.2.
+  - Проверено на реальном сервере MC 26.3 с Lithium, без Lithium и с `fabric-per-player-spawns 3.2.2` в режиме `strict`.
+
+</details>
+
 ## 0.1.16 — 2026-12-15
 
 - **3×3 area-lock guards in `PathNavigation` (`AreaNavigationGuard`, `AreaPathNavigationMixin`):**

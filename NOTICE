@@ -70,7 +70,8 @@ contain code copied from them; the approaches below were reimplemented from scra
     dragon, non-vanilla entities and so on); guarding Lithium's interner and game event dispatcher storage with a
     monitor; scoreboard team changes from worker threads (Async issue #194).
   - Fabrolia (DUzzL; based on Async), GPL-3.0 — https://github.com/DUzzL/fabrolia
-    Per-area mob cap accounting shared between neighbouring areas.
+    Per-area mob cap accounting shared between neighbouring areas; flat Brain behavior snapshot and reusable
+    sensor candidate buffers with stable distance-bit sorting (ideas reimplemented from scratch).
 
 ==========================================================================================================================
 3. Compatibility with other mods (no code from these projects is included)
@@ -90,6 +91,9 @@ optional at runtime.
   - Alternate Current (Space Walker), MIT — wire handler per area thread.
   - lazy-ai (PixelIndieDev), GPL-3.0 — thread-safe access to its cache.
   - Ledger (QuiltServerTools), LGPL-3.0 — thread-safe access to a copper golem map.
+  - Per Player Spawns (`fabric-per-player-spawns`, lambdacraft / vlad2305m), GPL-3.0 — thread-safe per-player
+    count table, unlocked worker reads on PlayerDistanceMap, and Stage 2 / createStateCache compatibility
+    (compile-only dependency).
   - Axiom (Moulberry), proprietary ("All Rights Reserved") — a cache for the result of its permission check
     (stages.cheap.axiomPermCache). Only Axiom's method names are referenced; nothing of Axiom is included.
   - LuckPerms API (lucko), MIT — cache invalidation events (compile-only dependency).

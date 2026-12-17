@@ -17,8 +17,8 @@ import java.util.function.Predicate;
  * что лезет в тик: этапы 1 и 2, кэш {@code createState}, автосохранение со сроком.</li>
  * <li>Moonrise ({@code moonrise}) — переписывает чанковую систему; вставка этапа 2 в POI при нём не встаёт
  * ({@code } «Один поток, Async, Moonrise») — этап 2 не включается.</li>
- * <li>fabric-per-player-spawns ({@code perplayerspawns}) — на этапе 2 NPE в потоке области и снятый лимит на
- * область, с кэшем {@code createState} его счётчики удваиваются ({@code } §5).</li>
+ * <li>fabric-per-player-spawns ({@code perplayerspawns}) — совместим: счётчики мода защищены отдельной таблицей и
+ * привязываются к состояниям областей, кэш {@code createState} сбрасывает счётчики перед переиспользованием.</li>
  * </ul>
  */
 public final class ThreadsConflicts {
@@ -40,8 +40,6 @@ public final class ThreadsConflicts {
 		if (loaded.test(ASYNC)) why.add("загружен мод Async ");
 		if (loaded.test(FABROLIA)) why.add("загружен мод Fabrolia (он сам тикает сущности по своим регионам)");
 		if (loaded.test(MOONRISE)) why.add("загружен Moonrise (переписывает чанковую систему, вставки этапа в POI не встают)");
-		if (loaded.test(PER_PLAYER_SPAWNS)) why.add("загружен fabric-per-player-spawns (падение в потоке области, лимит мобов на "
-			+ "область снимается)");
 		return why.isEmpty() ? null : String.join("; ", why);
 	}
 
@@ -65,10 +63,6 @@ public final class ThreadsConflicts {
 		if (cache && fabrolia) {
 			cache = false;
 			out.add("кэш createState (stages.cheap.createStateCache) не включён: загружен Fabrolia, спавн идёт в её потоках");
-		} else if (cache && loaded.test(PER_PLAYER_SPAWNS)) {
-			cache = false;
-			out.add("кэш createState (stages.cheap.createStateCache) не включён: загружен fabric-per-player-spawns, его "
-				+ "счётчики в состоянии спавна удвоились бы");
 		}
 		ThreadsConfig.Autosave autosave = c.autosave();
 		if (fabrolia && (autosave.spread() || autosave.asyncFiles())) {

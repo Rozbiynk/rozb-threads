@@ -51,12 +51,14 @@ class ThreadsConflictsTest {
 	}
 
 	@Test
-	void perPlayerSpawnsTurnsOffStateCacheOnly() {
+	void perPlayerSpawnsKeepsStage2AndStateCache() {
 		ThreadsConflicts.Result r = ThreadsConflicts.apply(allOn(), "perplayerspawns"::equals);
-		assertFalse(r.config().stages().cheap().createStateCache());
+		assertTrue(r.config().stages().cheap().createStateCache());
 		assertTrue(r.config().stages().tracker());
+		assertTrue(r.config().stages().entities());
 		assertTrue(r.config().autosave().spread());
-		assertEquals(1, r.notes().size());
+		assertTrue(r.notes().isEmpty());
+		assertNull(ThreadsConflicts.entities("perplayerspawns"::equals));
 	}
 
 	@Test
@@ -77,9 +79,10 @@ class ThreadsConflictsTest {
 		assertFalse(r.config().stages().cheap().createStateCache());
 		assertFalse(r.config().autosave().spread());
 		assertEquals(3, r.notes().size(), r.notes().toString());
-		for (String id : new String[] {"async", "fabrolia", "moonrise", "perplayerspawns"}) {
+		for (String id : new String[] {"async", "fabrolia", "moonrise"}) {
 			assertTrue(AreaAsyncGuard.conflict(d.stages().entities(), id::equals) != null, id);
 		}
+		assertNull(AreaAsyncGuard.conflict(d.stages().entities(), "perplayerspawns"::equals));
 		// с Async снимаются этап 2 (AreaAsyncGuard) и фаза трекера , остальное — как в умолчаниях
 		ThreadsConflicts.Result a = ThreadsConflicts.apply(d, "async"::equals);
 		assertFalse(a.config().stages().tracker());
@@ -107,6 +110,6 @@ class ThreadsConflictsTest {
 	void entitiesReason() {
 		assertNull(ThreadsConflicts.entities(id -> false));
 		assertTrue(ThreadsConflicts.entities("moonrise"::equals).contains("Moonrise"));
-		assertTrue(ThreadsConflicts.entities("perplayerspawns"::equals).contains("per-player-spawns"));
+		assertNull(ThreadsConflicts.entities("perplayerspawns"::equals));
 	}
 }

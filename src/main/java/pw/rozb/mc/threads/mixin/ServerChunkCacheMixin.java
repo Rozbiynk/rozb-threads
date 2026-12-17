@@ -17,6 +17,7 @@ import pw.rozb.mc.threads.PhaseTimer;
 import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.area.AreaChunks;
+import pw.rozb.mc.threads.area.PerPlayerSpawnsBridge;
 
 /**
  * Кэш {@code NaturalSpawner.createState} (этап 0, п. 0.7). Ванильный {@code tickChunks} каждый тик заново обходит
@@ -86,6 +87,7 @@ public abstract class ServerChunkCacheMixin {
 		stats.count(d);
 		if (!d.recompute()) {
 			NaturalSpawner.SpawnState s = cache.state();
+			PerPlayerSpawnsBridge.beforeReuse(s);
 			timer.record(phases[1], timer.now() - t);
 			return s;
 		}

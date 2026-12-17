@@ -69,12 +69,13 @@ public final class AreaChunks {
 			java.util.Arrays.fill(this.globalAdded, 0);
 		}
 
-		NaturalSpawner.SpawnState state(long area) {
+		NaturalSpawner.SpawnState state(long area, ServerChunkCache cache) {
 			NaturalSpawner.SpawnState s = states.get(area);
 			if (s == null) {
 				Object2IntOpenHashMap<MobCategory> c = counts.get(area);
 				s = new NaturalSpawner.SpawnState(global.getSpawnableChunkCount(), c != null ? c : new Object2IntOpenHashMap<>(),
 					new AreaPotential(global.spawnPotential), global.localMobCapCalculator);
+				PerPlayerSpawnsBridge.attach(cache, global, s);
 				states.put(area, s);
 			}
 			return s;
@@ -558,7 +559,7 @@ public final class AreaChunks {
 			}
 			activeSpawn = ls;
 			boolean spawnPersistent = level.getGameTime() % 400L == 0L;
-			if (globalMobCap) {
+			if (globalMobCap && !PerPlayerSpawnsBridge.active()) {
 				List<MobCategory> base = NaturalSpawner.getFilteredSpawningCategories(global, spawnEnemies, spawnPersistent);
 				globalCats = AreaGlobalCap.filter(base, Enum::ordinal, c -> global.getMobCategoryCounts().getInt(c),
 					ls.globalAdded, MobCategory::getMaxInstancesPerChunk, global.getSpawnableChunkCount());
@@ -566,7 +567,7 @@ public final class AreaChunks {
 				if (trackGlobalCap) java.util.Arrays.fill(beforeGlobal, 0);
 				for (int k = 0; k < areaCount; k++) {
 					if (layout.spawnCount(k) == 0) continue;
-					NaturalSpawner.SpawnState st = ls.state(layout.area(k));
+					NaturalSpawner.SpawnState st = ls.state(layout.area(k), cache);
 					states[k] = st;
 					cats[k] = globalCats;
 					if (trackGlobalCap) {
@@ -580,7 +581,7 @@ public final class AreaChunks {
 			} else {
 				for (int k = 0; k < areaCount; k++) {
 					if (layout.spawnCount(k) == 0) continue;
-					NaturalSpawner.SpawnState st = ls.state(layout.area(k));
+					NaturalSpawner.SpawnState st = ls.state(layout.area(k), cache);
 					states[k] = st;
 					// отбор категорий — главным потоком: в нём стоят вставки ServerCore
 					cats[k] = NaturalSpawner.getFilteredSpawningCategories(st, spawnEnemies, spawnPersistent);

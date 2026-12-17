@@ -17,11 +17,12 @@ class AreaAsyncGuardTest {
 
 	@Test
 	void otherConflictingModsRefuseToo() {
-		for (String id : new String[] {"async", "fabrolia", "moonrise", "perplayerspawns"}) {
+		for (String id : new String[] {"async", "fabrolia", "moonrise"}) {
 			assertNotNull(AreaAsyncGuard.conflict(true, id::equals), id);
 			assertNull(AreaAsyncGuard.conflict(false, id::equals), id);
 		}
-		assertNull(AreaAsyncGuard.conflict(true, id -> id.equals("lithium") || id.equals("c2me") || id.equals("vmp")));
+		assertNull(AreaAsyncGuard.conflict(true, id -> id.equals("lithium") || id.equals("c2me")
+			|| id.equals("vmp") || id.equals("perplayerspawns")));
 		String both = AreaAsyncGuard.conflict(true, id -> id.equals("async") || id.equals("fabrolia"));
 		assertTrue(both.contains("Async") && both.contains("Fabrolia"), both);
 	}

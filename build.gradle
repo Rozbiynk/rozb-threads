@@ -34,6 +34,9 @@ dependencies {
 	compileOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"
 	// MixinTargetsTest verifies tracker and VMP-fix mixin targets against VMP's bytecode (classes are only read).
 	testRuntimeOnly "maven.modrinth:vmp-fabric:${project.vmp_version}"
+	// Optional: fabric-per-player-spawns compatibility (thread-safe counts & createState cache integration).
+	compileOnly "maven.modrinth:fabric-per-player-spawns:${project.per_player_spawns_version}"
+	testRuntimeOnly "maven.modrinth:fabric-per-player-spawns:${project.per_player_spawns_version}"
 
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

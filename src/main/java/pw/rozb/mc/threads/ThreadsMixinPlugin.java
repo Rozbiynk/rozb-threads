@@ -91,6 +91,8 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String LEDGER_NBT_MIXIN = "pw.rozb.mc.threads.mixin.ledger.LedgerNbtUtilsMixin";
 	static final String LEDGER_NBT_DESC = "(Lnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/nbt/CompoundTag;";
 	static final String LEDGER_NBT_HANDLER = "rozbThreads$fastBlockStateProperties";
+	static final String PER_PLAYER_MOB_COUNT_MIXIN = "pw.rozb.mc.threads.mixin.perplayer.PerPlayerMobCountMapMixin";
+	static final String PER_PLAYER_DISTANCE_MIXIN = "pw.rozb.mc.threads.mixin.perplayer.PerPlayerDistanceMapMixin";
 
 	/** Есть ли в классе метод {@code name}/{@code desc}. */
 	static boolean has(ClassNode cls, String name, String desc) {
@@ -191,6 +193,23 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			pw.rozb.mc.threads.ledger.LedgerOptim.mixinApplied(ok);
 			if (!ok) LOG.warn("Кэш Ledger: миксин не применился — в NbtUtils.blockStateToProperties нет вызова "
 				+ "обработчика (другая версия Ledger?); оптимизация Ledger выключена");
+			return;
+		}
+		if (PER_PLAYER_MOB_COUNT_MIXIN.equals(mixinClassName)) {
+			boolean ok = has(targetClass, "getPlayerMobCount", "(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/entity/MobCategory;)I")
+				&& has(targetClass, "incrementPlayerMobCount", "(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/entity/MobCategory;)V");
+			if (ok) {
+				pw.rozb.mc.threads.area.PerPlayerSpawnsBridge.activate();
+				LOG.info("Совместимость с fabric-per-player-spawns: потокобезопасные счётчики и кэш createState включены");
+			} else {
+				LOG.warn("Совместимость с fabric-per-player-spawns: миксин в PlayerMobCountMap не применился (другая версия мода?)");
+			}
+			return;
+		}
+		if (PER_PLAYER_DISTANCE_MIXIN.equals(mixinClassName)) {
+			if (!has(targetClass, "getPlayersInRange", "(J)Ldev/lambdacraft/perplayerspawns/util/PooledHashSets$PooledObjectLinkedOpenHashSet;")) {
+				LOG.warn("Совместимость с fabric-per-player-spawns: миксин в PlayerDistanceMap не применился (другая версия мода?)");
+			}
 			return;
 		}
 		if (GHOST_MIXIN.equals(mixinClassName)) {
@@ -391,6 +410,10 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		if (mixinClassName.contains(".mixin.ledger.")) {
 			return config.stages().cheap().ledgerFastLog() && FabricLoader.getInstance().isModLoaded("ledger");
 		}
+		if (mixinClassName.contains(".mixin.perplayer.")) {
+			return FabricLoader.getInstance().isModLoaded(ThreadsConflicts.PER_PLAYER_SPAWNS)
+				&& (config.stages().cheap().createStateCache() || AreaAsyncGuard.entities(config.stages().entities()));
+		}
 		// исправления VMP: каждое — своим выключателем fixes.*, без VMP не ставится
 		if (mixinClassName.contains(".mixin.vmpfix.")) {
 			return VmpFixes.apply(config.fixes(), mixinClassName, FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID));
@@ -408,6 +431,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			if (mixinClassName.contains("AreaCarpet")) return entities && FabricLoader.getInstance().isModLoaded("carpet");
 			if (mixinClassName.contains("AreaLazyAi")) return entities && FabricLoader.getInstance().isModLoaded("lazy_ai_pixelindiedev")
 				&& lazyAiCacheNeedsWrap();
+			if (mixinClassName.endsWith("AreaBrainMixin")) return entities && !FabricLoader.getInstance().isModLoaded("lithium");
 			return entities;
 		}
 		// автосохранение со сроком и фоновая запись файлов: миксины ставятся только при нужных флагах
