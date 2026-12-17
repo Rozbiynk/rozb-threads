@@ -93,6 +93,10 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String LEDGER_NBT_HANDLER = "rozbThreads$fastBlockStateProperties";
 	static final String PER_PLAYER_MOB_COUNT_MIXIN = "pw.rozb.mc.threads.mixin.perplayer.PerPlayerMobCountMapMixin";
 	static final String PER_PLAYER_DISTANCE_MIXIN = "pw.rozb.mc.threads.mixin.perplayer.PerPlayerDistanceMapMixin";
+	static final String COLLECTIVE_DROPS_MIXIN = "pw.rozb.mc.threads.mixin.area.AreaCollectiveDropsMixin";
+	static final String COLLECTIVE_START_DESC = "(Lnet/minecraft/world/entity/LivingEntity;)V";
+	static final String COLLECTIVE_STOP_DESC = "(Lnet/minecraft/world/entity/LivingEntity;)Ljava/util/List;";
+	static final String COLLECTIVE_ADD_DESC = "(Lnet/minecraft/world/entity/Entity;)V";
 
 	/** Есть ли в классе метод {@code name}/{@code desc}. */
 	static boolean has(ClassNode cls, String name, String desc) {
@@ -210,6 +214,17 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			if (!has(targetClass, "getPlayersInRange", "(J)Ldev/lambdacraft/perplayerspawns/util/PooledHashSets$PooledObjectLinkedOpenHashSet;")) {
 				LOG.warn("Совместимость с fabric-per-player-spawns: миксин в PlayerDistanceMap не применился (другая версия мода?)");
 			}
+			return;
+		}
+		if (COLLECTIVE_DROPS_MIXIN.equals(mixinClassName)) {
+			boolean ok = callsContaining(targetClass, "onLivingEntityStartsDroppingLoot", COLLECTIVE_START_DESC,
+					targetClass.name, "rozbThreads$startDroppingLoot")
+				&& callsContaining(targetClass, "onLivingEntityStopsDroppingLoot", COLLECTIVE_STOP_DESC,
+					targetClass.name, "rozbThreads$stopDroppingLoot")
+				&& callsContaining(targetClass, "onEntityAddedToLevel", COLLECTIVE_ADD_DESC,
+					targetClass.name, "rozbThreads$entityAddedToLevel");
+			if (ok) LOG.info("Совместимость с Collective: перехват дропа при смерти переведён на ThreadLocal");
+			else LOG.warn("Совместимость с Collective: миксин в CollectiveFabricEvents не применился (другая версия мода?)");
 			return;
 		}
 		if (GHOST_MIXIN.equals(mixinClassName)) {
@@ -429,6 +444,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			if (mixinClassName.contains("AreaLithium")) return entities && FabricLoader.getInstance().isModLoaded("lithium");
 			if (mixinClassName.contains("AreaAlternateCurrent")) return entities && FabricLoader.getInstance().isModLoaded("alternate-current");
 			if (mixinClassName.contains("AreaCarpet")) return entities && FabricLoader.getInstance().isModLoaded("carpet");
+			if (mixinClassName.contains("AreaCollective")) return entities && FabricLoader.getInstance().isModLoaded("collective");
 			if (mixinClassName.contains("AreaLazyAi")) return entities && FabricLoader.getInstance().isModLoaded("lazy_ai_pixelindiedev")
 				&& lazyAiCacheNeedsWrap();
 			if (mixinClassName.endsWith("AreaBrainMixin")) return entities && !FabricLoader.getInstance().isModLoaded("lithium");

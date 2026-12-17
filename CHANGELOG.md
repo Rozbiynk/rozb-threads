@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.18 — 2026-12-17
+
+- **Collective death-drop thread-safety (`CollectiveDropCapture`, `AreaCollectiveDropsMixin`):**
+  - Replaced `CollectiveFabricEvents`'s shared unsynchronized static `ArrayDeque<LivingEntity>` and `WeakHashMap<LivingEntity, ArrayList<ItemEntity>>` with per-thread `ThreadLocal` capture (`CollectiveDropCapture`), preventing cross-area `ArrayIndexOutOfBoundsException` / concurrent mutation crashes when mobs die in one area while items spawn in another (e.g., zombie gear pickup/swap). Automatically enabled when `collective` and Stage 2 are active.
+- **`ChunkMap` tracking guard & diagnostic (`ChunkMapTrackingGuard`, `AreaChunkMapTrackingMixin`):**
+  - Added a barrier-defer guard on `ChunkMap.addEntity` / `removeEntity` if called directly from an area worker thread bypassing `EntityCallbacks`, plus rate-limited stack logging and debug-report events (`MAX_REPORTS = 8`) when a foreign background thread mutates entity tracking off the server thread.
+- **Verification:**
+  - Covered by new unit tests (`CollectiveDropCaptureTest`, `ChunkMapTrackingGuardTest`) and `MixinTargetsTest` bytecode verification against Collective (`26.3.0-8.87` / `26.2.0-8.67`).
+  - Verified on a live MC 26.3 server alongside Collective `8.87`, Lithium, VMP, and C2ME under `strict` area-lock checks during simultaneous combat death drops and zombie item swaps across separate areas.
+
+<details>
+<summary>По-русски</summary>
+
+- **Потокобезопасный перехват дропа Collective (`CollectiveDropCapture`, `AreaCollectiveDropsMixin`):**
+  - Переведены общие статические непотокобезопасные `ArrayDeque` и `WeakHashMap<..., ArrayList>` из `CollectiveFabricEvents` на `ThreadLocal` (`CollectiveDropCapture`): параллельная смерть моба в одной области и спавн предмета (например, подбор/смена экипировки зомби) в другой больше не бьют чужой список (`ArrayIndexOutOfBoundsException`). Включается автоматически при установленном `collective` и активном этапе 2.
+- **Страховка и диагностика `ChunkMap` (`ChunkMapTrackingGuard`, `AreaChunkMapTrackingMixin`):**
+  - На входе `ChunkMap.addEntity` и `removeEntity` прямой вызов из потока области (в обход `EntityCallbacks`) откладывается на барьер, а внепотоковый вызов из стороннего асинхронного потока логируется со стеком и отправляется в отчёт (лимит 8 раз за запуск).
+- **Проверка:**
+  - Покрыто юнит-тестами (`CollectiveDropCaptureTest`, `ChunkMapTrackingGuardTest`) и проверкой байткода `MixinTargetsTest` против `collective` на MC 26.3 и 26.2.
+  - Проверено на живом сервере MC 26.3 вместе с `Collective 8.87`, Lithium, VMP и C2ME в режиме `strict` при одновременном дропе лута и подборе предметов зомби в разных областях.
+
+</details>
+
 ## 0.1.17 — 2026-12-17
 
 - **`Brain` flat behavior snapshot & fast sensor sorting (`BrainFlatSnapshot`, `AreaBrainMixin`, `AreaSensorSort`, `AreaNearestItemSensorMixin`, `AreaNearestLivingEntitySensorMixin`):**

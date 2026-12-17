@@ -37,6 +37,8 @@ dependencies {
 	// Optional: fabric-per-player-spawns compatibility (thread-safe counts & createState cache integration).
 	compileOnly "maven.modrinth:fabric-per-player-spawns:${project.per_player_spawns_version}"
 	testRuntimeOnly "maven.modrinth:fabric-per-player-spawns:${project.per_player_spawns_version}"
+	// Optional: Collective death-drop capture compatibility (verified by MixinTargetsTest).
+	testRuntimeOnly "maven.modrinth:collective:${project.collective_version}"
 
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
