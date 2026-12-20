@@ -23,7 +23,7 @@
 <header class="top">
   <div class="top-in">
     <a class="brand" href="#main"><img src="icon.svg" alt="" width="24" height="24"><span>Рубильник · потоки</span></a>
-    <span class="asof"><span class="asof-prefix">состояние на </span>17.12.2026</span>
+    <span class="asof"><span class="asof-prefix">состояние на </span>20.12.2026</span>
   </div>
 </header>
 
@@ -34,12 +34,12 @@
   <h1 id="h-hero">Как Рубильник считает мир в&nbsp;несколько потоков</h1>
   <p class="lead">Обычный сервер Minecraft считает почти весь мир одним ядром процессора, даже если ядер шесть. Наш мод делит мир на квадраты и считает их одновременно на нескольких ядрах, а там, где одновременно нельзя, — по очереди. Ниже по шагам: как это устроено, что изменится для игрока и чем это отличается от Folia и Fabrolia.</p>
   <ul class="status-strip" aria-label="Где сейчас мод">
-    <li class="st st-live"><b>Актуально · v0.1.16</b> этапы 0, 1 и 2.2, трекер в пуле, оптимизации 0.1.1–0.1.3, автосохранение по частям + фоновый I/O, кэши Ledger и InvRestore, защита <code>PathNavigation</code></li>
+    <li class="st st-live"><b>Актуально · v0.1.19</b> этапы 0, 1 и 2.2, трекер в пуле, оптимизации 0.1.1–0.1.3, автосохранение по частям + фоновый I/O, кэши Ledger и InvRestore (+ фикс гонки <code>drainSlot</code>), защита <code>PathNavigation</code>, плоский снимок <code>Brain</code> и сортировка сенсоров, совместимость с <code>fabric-per-player-spawns</code> и <code>Collective</code>, страховка <code>ChunkMap</code>, <code>EndCrystal</code> на главном потоке</li>
     <li class="st st-check"><b>Ждет замера</b> досылка позиций VMP (<code>fixes.vmpFarSync</code> — в коде, выключена по умолчанию)</li>
     <li class="st st-next"><b>Не будет</b> этап 3 (блоки у главного потока), область 4×4, дробление горячей области и <code>areaOrderByTime</code> (проверено — без прироста)</li>
   </ul>
   <div class="hero-actions">
-    <a class="btn" href="https://github.com/Rozbiynk/rozb-threads/releases">Скачать v0.1.16 (MC 26.3 и 26.2)</a>
+    <a class="btn" href="https://github.com/Rozbiynk/rozb-threads/releases">Скачать v0.1.19 (MC 26.3 и 26.2)</a>
     <a class="btn ghost" href="https://github.com/Rozbiynk/rozb-threads">Исходники на GitHub</a>
   </div>
   <nav class="toc" aria-label="Разделы">
@@ -705,8 +705,8 @@
   <p>Мод делался этапами по росту риска и продолжает дорабатываться под реальные серверы. У каждого этапа и оптимизации свой выключатель в конфиге: если что-то пойдет не так, часть отключается без потери совместимости с миром.</p>
   <ol class="stages">
     <li class="stage" data-s="live">
-      <div class="stage-head"><span class="pill pill-live">актуально · v0.1.16 (до 15.12)</span><h3>Что работает на сервере сейчас</h3></div>
-      <p>Включены этапы 0, 1 и 2.2 (пул 6 потоков, свои моды без замка, Async убран), оптимизации горячих путей и битовых масок (<code>v0.1.1–0.1.3</code>), растянутое на 30&nbsp;с автосохранение чанков, POI, сущностей и игроков с фоновой I/O-записью <code>autosave.asyncFiles</code>, ускорения <code>invrestore</code> и <code>ledger</code>, защита границ для <code>Display</code> и <code>PathNavigation</code>, логгеры Carpet TIS на главном потоке с оповещением в чат и разбор долгих тиков от 500&nbsp;мс со стеками рабочих потоков.</p>
+      <div class="stage-head"><span class="pill pill-live">актуально · v0.1.19 (до 20.12)</span><h3>Что работает на сервере сейчас</h3></div>
+      <p>Включены этапы 0, 1 и 2.2 (пул 6 потоков, свои моды без замка, Async убран), оптимизации горячих путей и битовых масок (<code>v0.1.1–0.1.3</code>), растянутое на 30&nbsp;с автосохранение чанков, POI, сущностей и игроков с фоновой I/O-записью <code>autosave.asyncFiles</code>, ускорения <code>invrestore</code> (с фиксом гонки <code>drainSlot</code>) и <code>ledger</code>, защита границ для <code>Display</code> и <code>PathNavigation</code>, плоский снимок <code>Brain</code> и быстрая сортировка сенсоров, совместимость с <code>fabric-per-player-spawns</code> и <code>Collective</code>, страховка <code>ChunkMap</code>, перенос <code>EndCrystal</code> на главный поток, логгеры Carpet TIS на главном потоке с оповещением в чат и разбор долгих тиков от 500&nbsp;мс со стеками рабочих потоков.</p>
     </li>
     <li class="stage" data-s="next">
       <div class="stage-head"><span class="pill pill-next">ждет замера</span><h3>Досылка позиций VMP (<code>fixes.vmpFarSync</code>)</h3></div>
@@ -714,7 +714,7 @@
     </li>
   </ol>
   <details class="steps-more">
-    <summary>Подробная хроника этапов, релизов и отмененных идей (18 пунктов)</summary>
+    <summary>Подробная хроника этапов, релизов и отмененных идей (21 пункт)</summary>
     <ol class="stages">
       <li class="stage" data-s="live">
         <div class="stage-head"><span class="pill pill-live">на живом с 25.11</span><h3>Этап 0. Дешевые правки в один поток</h3></div>
@@ -770,6 +770,18 @@
         <p>При обновлении блоков во внешнем кольце замка 3×3 (например, при опадающей листве) мобы в кольце больше не пересчитывают <code>PathNavigationRegion</code> за границей замка сразу, а откладывают пересчет до тика своей области (<code>hasDelayedRecomputation = true</code>). За пределами замка в <code>getGroundY</code> не читается блок под точкой пути. Покрыто юнит-тестами и проверено в строгом режиме на стенде.</p>
       </li>
       <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релиз v0.1.17 · 17.12</span><h3>Плоский снимок Brain, сенсоры, fabric-per-player-spawns</h3></div>
+        <p>Плоский снимок поведений <code>BrainFlatSnapshot</code> (отключается при Lithium, не конфликтуя с <code>ai.task.launch.BrainMixin</code>) и стабильная сортировка сенсоров <code>AreaSensorSort</code> без лишних аллокаций. Полная совместимость этапа 2 и кэша <code>createState</code> с <code>fabric-per-player-spawns</code> (3.2.2 на 26.3, 3.2.1 на 26.2) и фикс гонки <code>cleanExit</code> в <code>InvRestoreCache.drainSlot</code>.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релиз v0.1.18 · 17.12</span><h3>Потокобезопасный Collective и страховка ChunkMap</h3></div>
+        <p>Перехват дропа смерти в <code>CollectiveFabricEvents</code> переведен с общих статических коллекций на <code>ThreadLocal</code> (убирает краши при параллельной смерти моба и подборе/сбросе экипировки зомби). Добавлены <code>ChunkMapTrackingGuard</code> и миксин на <code>ChunkMap.addEntity/removeEntity</code>: прямые вызовы из потоков областей откладываются в барьер, внепотоковые логируются со стеком.</p>
+      </li>
+      <li class="stage" data-s="live">
+        <div class="stage-head"><span class="pill pill-live">релиз v0.1.19 · 20.12</span><h3>EndCrystal на главном потоке и стабильность тестов</h3></div>
+        <p><code>EndCrystal</code> переведен на главный поток: его <code>tick()</code> вызывает <code>applyEffectsFromBlocks()</code> до <code>handlePortal()</code> мимо проверки <code>portalProcess != null</code> (фикс 16 мягких нарушений замка 3×3 в порталах Незера). Тест <code>AreaPhaseTest.workExceptionStopsHandingOutAndBreaksPhase</code> переведен на <code>CountDownLatch</code>; проверено в строгом режиме на стенде MC 26.3.</p>
+      </li>
+      <li class="stage" data-s="live">
         <div class="stage-head"><span class="pill pill-live">на живом с 27.11</span><h3>Этап 2.3. Уборка после Async</h3></div>
         <p>Async убран с сервера 27 ноября и не вернется. Из нашего мода убрано всё, что нужно было только рядом с ним: обходы его ошибок и особая ветка в трекере (выложено 1 декабря). Если Async все же стоит на чужом сервере, мод не включит этап 2 и трекер, чтобы они не мешали друг другу.</p>
       </li>
@@ -810,11 +822,11 @@
 <!-- 9а. Свой сервер -->
 <section id="svoy" class="sec" aria-labelledby="h-svoy">
   <h2 id="h-svoy">Если хотите поставить себе</h2>
-  <p class="lead">Исходники открыты (лицензия GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>. Готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases/tag/v0.1.16">v0.1.16</a> со сборками под 26.3 и 26.2 собирается и проверяется в GitHub Actions. Мод делался под наш сервер и наш набор модов, поэтому честно о границах.</p>
+  <p class="lead">Исходники открыты (лицензия GPL-3.0-or-later): <a href="https://github.com/Rozbiynk/rozb-threads">github.com/Rozbiynk/rozb-threads</a>. Готовый релиз <a href="https://github.com/Rozbiynk/rozb-threads/releases/tag/v0.1.19">v0.1.19</a> со сборками под 26.3 и 26.2 собирается и проверяется в GitHub Actions. Мод делался под наш сервер и наш набор модов, поэтому честно о границах.</p>
   <div class="cards cards-2">
-    <div class="card"><h4>Что нужно</h4><p>Fabric, Minecraft 26.3 (<code>rozb-threads-0.1.16.jar</code>) или 26.2 (<code>rozb-threads-0.1.16+26.2.jar</code> — цели миксинов сверены тестом, но на живом стенде 26.2 сборка еще не гонялась), Fabric API, Java 25. Клиентам мод не нужен. Для этапа 1 нужен VMP (проверен на <code>0.2.0+beta.7.238</code> для 26.3 и <code>0.2.0+beta.7.236</code> для 26.2; совместимость проверяется по реальным классам и миксинам VMP с предупреждением при другой версии). Железо — выигрыш с 3 потоков процессора, лучше 4 и больше; на двух выигрыша нет.</p></div>
+    <div class="card"><h4>Что нужно</h4><p>Fabric, Minecraft 26.3 (<code>rozb-threads-0.1.19.jar</code>) или 26.2 (<code>rozb-threads-0.1.19+26.2.jar</code> — цели миксинов сверены тестом, но на живом стенде 26.2 сборка еще не гонялась), Fabric API, Java 25. Клиентам мод не нужен. Для этапа 1 нужен VMP (проверен на <code>0.2.0+beta.7.238</code> для 26.3 и <code>0.2.0+beta.7.236</code> для 26.2; совместимость проверяется по реальным классам и миксинам VMP с предупреждением при другой версии). Железо — выигрыш с 3 потоков процессора, лучше 4 и больше; на двух выигрыша нет.</p></div>
     <div class="card"><h4>Память и лимит мобов</h4><p>Куче нужен запас: на 85 ботах свыше 100&nbsp;тысяч загруженных чанков и их свет сами по себе занимают ~8&nbsp;ГБ (на хостинге при куче 19,6&nbsp;ГБ и 100–145 ботах до 562&nbsp;тыс. отданных чанков RSS доходит до 20,4–20,5&nbsp;ГБ). Оптимизации <code>v0.1.1–0.1.3</code> снизили нагрузку на сборщик мусора, <code>InvRestoreCache</code> ограничен 32&nbsp;МиБ на сервер / 4&nbsp;МиБ на игрока со стримингом на диск, а кэш SQLite в <code>LedgerOptim</code> ограничен 8&nbsp;МиБ. Для ванильного лимита мобов на весь мир есть ключ <code>"globalMobCap": true</code> (по умолчанию выключен).</p></div>
-    <div class="card"><h4>Что несовместимо</h4><p>Async и Fabrolia занимают те же места тика: мод сам проверяет их при запуске и не включает конфликтующее, сервер при этом стартует, причина — строка в журнале и в команде <code>/threads</code>. То же с Moonrise и fabric-per-player-spawns. Фоновая запись <code>autosave.asyncFiles</code> автоматически уступает место модам <code>d2save</code> и <code>rozb-playersave</code>, если они установлены.</p></div>
+    <div class="card"><h4>Что несовместимо</h4><p>Async и Fabrolia занимают те же места тика: мод сам проверяет их при запуске и не включает конфликтующее, сервер при этом стартует, причина — строка в журнале и в команде <code>/threads</code>. То же с Moonrise. С <code>v0.1.17</code> встроенная совместимость с <code>fabric-per-player-spawns</code> (3.2.2 на 26.3, 3.2.1 на 26.2), с <code>v0.1.18</code> — потокобезопасный перехват дропа <code>Collective</code>. Фоновая запись <code>autosave.asyncFiles</code> автоматически уступает место модам <code>d2save</code> и <code>rozb-playersave</code>, если они установлены.</p></div>
     <div class="card"><h4>Осторожно</h4><p>Этап 2 запускает чужой код в нескольких потоках, а проверен он только на нашем наборе модов. Перед первым запуском — бэкап мира; любую часть выключает один ключ в конфиге. Растянутое автосохранение чанков, сущностей и игроков (<code>autosave.spread</code>) с фоновой записью убирает рывки, но при аварийном падении увеличивает окно потери данных на <code>spreadSeconds</code> секунд (на <code>/save-all</code>, выход игрока и штатную остановку стоят синхронные барьеры).</p></div>
     <div class="card"><h4>Замер «до»</h4><p>Ключ <code>statsOnly</code>: мод не ставит миксины, ничего не меняет в игре и только считает время тика, сущности и игроков. Так можно неделю собрать картину «до», потом снять ключ и сравнить — имя сервера в <code>.instance-id</code> останется тем же.</p></div>
     <div class="card"><h4>Отладочная отправка</h4><p>С версии <code>v0.1.1</code> выключена по умолчанию: без <code>"debugReport": {"enabled": true}</code> мод не делает ни одного сетевого запроса. При включении раз в 5 минут уходит анонимная сводка (тики, фазы, нарушения, конфиг, железо; без ников, UUID, IP, MOTD и координат) под случайным ID из файла <code>.instance-id</code> — ваш <code>config.json</code> мод не перезаписывает.</p></div>
