@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.19 — 2026-12-20
+
+- **End Crystal routed to main thread (`AreaEntities`):**
+  - Added `EndCrystal` to the main-thread entity list in `AreaEntities.group()`. Unlike standard entities, `EndCrystal.tick()` does not call `super.tick()` and invokes `applyEffectsFromBlocks()` before `handlePortal()` within the same tick, so an End Crystal entering a portal could trigger cross-dimension portal search and `PoiManager` lookups off-thread before the `portalProcess != null` layout check ran (plus it can place fire in the End).
+- **Test stability (`AreaPhaseTest`):**
+  - Made `workExceptionStopsHandingOutAndBreaksPhase` deterministic with a `CountDownLatch` so the second worker cannot race through the remaining areas before the failing worker throws under heavy CI scheduling jitter.
+- **Verification:**
+  - Covered by new unit test `MainReasonsTest.endCrystalGoesToMainThread` on both MC 26.3 and MC 26.2, plus repeated `AreaPhaseTest` runs.
+  - Verified on a live MC 26.3 server alongside Lithium, VMP, and C2ME under `strict` area-lock checks with End Crystals placed inside Nether portals across multiple areas.
+
+<details>
+<summary>По-русски</summary>
+
+- **Кристалл Энда переведён на главный поток (`AreaEntities`):**
+  - `EndCrystal` добавлен в список сущностей главного потока в `AreaEntities.group()`. В отличие от обычных сущностей, `EndCrystal.tick()` не вызывает `super.tick()` и выполняет `applyEffectsFromBlocks()` до `handlePortal()` в том же тике: при попадании кристалла в портал он успевал создать `portalProcess` и полезть искать/строить портал через `PoiManager` прямо из потока области мимо проверки `portalProcess != null` (плюс в Энде кристалл может ставить огонь).
+- **Стабильность тестов (`AreaPhaseTest`):**
+  - Тест `workExceptionStopsHandingOutAndBreaksPhase` сделан детерминированным через `CountDownLatch`, чтобы второй рабочий поток не успевал разобрать все остальные области под нагрузкой CI до выброса исключения.
+- **Проверка:**
+  - Покрыто новым юнит-тестом `MainReasonsTest.endCrystalGoesToMainThread` на MC 26.3 и MC 26.2 и повторными прогонами `AreaPhaseTest`.
+  - Проверено на живом сервере MC 26.3 с Lithium, VMP и C2ME в режиме `strict` с кристаллами Энда внутри порталов Незера в нескольких областях.
+
+</details>
+
 ## 0.1.18 — 2026-12-17
 
 - **Collective death-drop thread-safety (`CollectiveDropCapture`, `AreaCollectiveDropsMixin`):**

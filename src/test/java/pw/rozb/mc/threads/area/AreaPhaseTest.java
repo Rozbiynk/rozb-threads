@@ -216,18 +216,26 @@ class AreaPhaseTest {
 		long[] areas = new long[40];
 		for (int i = 0; i < 40; i++) areas[i] = AreaGrid.key(i * 3, 0);
 		AtomicInteger ran = new AtomicInteger();
+		CountDownLatch lockedBeforeThrow = new CountDownLatch(1);
 		AreaPhase.Result r = phase.run(areas, a -> {
 			ran.incrementAndGet();
-			if (AreaGrid.x(a) == 9) {
+			if (AreaGrid.x(a) == 0) {
 				phase.lockHandlers(); // замок, не отпущенный упавшей работой, не должен повесить остальных
+				lockedBeforeThrow.countDown();
 				throw new IllegalArgumentException("сломалась область");
+			}
+			try {
+				assertTrue(lockedBeforeThrow.await(5, TimeUnit.SECONDS), "первый поток не захватил замок");
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(e);
 			}
 			phase.lockHandlers();
 			phase.unlockHandlers();
 		}, NO_PUMP, 10 * SECOND);
 		assertEquals(AreaPhase.Outcome.FAILED, r.outcome());
 		assertEquals("сломалась область", r.error().getMessage());
-		assertTrue(ran.get() < 40, "после ошибки области раздаваться не должны");
+		assertTrue(ran.get() <= 2, "после ошибки области раздаваться не должны: ran=" + ran.get());
 		assertTrue(phase.broken());
 		assertThrows(IllegalStateException.class, () -> phase.run(areas, a -> {
 		}, NO_PUMP, SECOND));

@@ -11,6 +11,7 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.entity.item.FallingBlockEntity;
@@ -140,6 +141,10 @@ public final class AreaEntities {
 		// шалкером — на барьере (AreaShulkerPushMixin), у сфер — полоса у границы, как у предметов (слияние через границу).
 		if (EnderDragon.class.isAssignableFrom(type)) return "дракон";
 		if (EnderDragonPart.class.isAssignableFrom(type)) return "часть дракона";
+		// EndCrystal.tick() не зовёт super.tick() и вызывает applyEffectsFromBlocks() до handlePortal() в том же тике:
+		// если кристалл попал в портал, portalProcess создаётся и тут же ведёт в другое измерение мимо раскладки по
+		// e.portalProcess != null. Плюс в Энде кристалл может ставить огонь через setBlockAndUpdate.
+		if (EndCrystal.class.isAssignableFrom(type)) return "кристалл Энда";
 		if (FallingBlockEntity.class.isAssignableFrom(type)) return "падающий блок";
 		// Динамит с 2026-11-29 идёт в области: взрыв дальше замка (сила из NBT) исполняет барьер (AreaExplosionMixin),
 		// у границы области динамит держит главный поток — полоса шире на коробку взрыва.

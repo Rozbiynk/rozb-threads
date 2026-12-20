@@ -179,4 +179,9 @@ class MainReasonsTest {
 		// обычная ванильная сущность идёт в область
 		assertNull(AreaEntities.group(net.minecraft.world.entity.decoration.ArmorStand.class));
 	}
+
+	@Test
+	void endCrystalGoesToMainThread() {
+		assertEquals("кристалл Энда", AreaEntities.group(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class));
+	}
 }
