@@ -96,12 +96,13 @@ final class AreaLayout<T> {
 		}
 		int n = order.size();
 		int[] sOff = new int[n + 1], tOff = new int[n + 1];
-		int[] sPos = new int[n], tPos = new int[n];
+		// После расчёта смещений счётчики больше не нужны. В тех же массивах ведём позиции записи.
+		int[] sPos = sCnt, tPos = tCnt;
 		for (int k = 0; k < n; k++) {
-			sPos[k] = sOff[k];
 			sOff[k + 1] = sOff[k] + sCnt[k];
-			tPos[k] = tOff[k];
 			tOff[k + 1] = tOff[k] + tCnt[k];
+			sPos[k] = sOff[k];
+			tPos[k] = tOff[k];
 		}
 		Object[] sFlat = sn == 0 ? EMPTY_OBJS : new Object[sn];
 		for (int i = 0; i < sn; i++) sFlat[sPos[sArea[i]]++] = spawnSeq[i];

@@ -72,6 +72,28 @@ class AreaLayoutTest {
 	}
 
 	@Test
+	void flatOffsetsSurviveRepeatedChunksAndGrowingAreaIndex() {
+		Chunk a = new Chunk(-8, -8), b = new Chunk(-7, -7);
+		List<Chunk> spawn = List.of(a, b, a);
+		List<Chunk> tick = new ArrayList<>();
+		// Новые области только во втором проходе, с несколькими расширениями массива счётчиков.
+		for (int i = 0; i < 80; i++) tick.add(new Chunk(i * 8, 0));
+		tick.add(b);
+		tick.add(tick.get(0));
+		AreaLayout<Chunk> l = AreaLayout.build(spawn, tick, 8, area(8));
+		assertEquals(81, l.areaCount());
+		assertEquals(spawn, l.spawn(0));
+		assertEquals(List.of(b), l.tick(0));
+		assertEquals(List.of(tick.get(0), tick.get(0)), l.tick(1));
+		for (int k = 1; k < l.areaCount(); k++) {
+			assertEquals(3, l.spawnStart(k));
+			assertEquals(0, l.spawnCount(k));
+			assertSame(tick.get(k - 1), l.tickAt(l.tickStart(k)));
+		}
+		assertEquals(tick.size(), l.tickEnd(80));
+	}
+
+	@Test
 	void sameInputMeansSameObjectsInSameOrder() {
 		List<Chunk> spawn = grid(0, 10), tick = grid(5, 15);
 		AreaLayout<Chunk> l = AreaLayout.build(spawn, tick, 8, area(8));
