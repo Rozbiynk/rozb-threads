@@ -258,13 +258,28 @@ class SpreadScheduleTest {
 	@Test
 	void formatAutoSavePlannedAndUnplanned() {
 		assertEquals(
-			"плановое: всего 6120 мс (players 1500, levelData 200, chunks 10 [startSpread 4], entities 4000, other 410; чанков 1840, энтити-чанков 620, игроков 12, миров 2)",
+			"плановое: всего 6120 мс (players 1500, levelData 200, chunks 10 [startSpread 4], entities 4000, worldData 120, savedData 80, scoreboard 40, diskCheck 20, other 150; чанков 1840, энтити-чанков 620, игроков 12, миров 2)",
 			SpreadSave.formatAutoSave(true, 6_120_000_000L, 1_500_000_000L, 200_000_000L, 10_000_000L, 4_200_000L,
-				4_000_000_000L, 1840, 620, 12, 2));
+				4_000_000_000L, 120_000_000L, 80_000_000L, 40_000_000L, 20_000_000L, 1840, 620, 12, 2));
 		assertEquals(
-			"неплановое: всего 850 мс (players 100, levelData 50, chunks 300 [startSpread 0], entities 350, other 50; чанков 0, энтити-чанков 0, игроков 0, миров 0)",
+			"неплановое: всего 850 мс (players 100, levelData 50, chunks 300 [startSpread 0], entities 350, worldData 10, savedData 15, scoreboard 5, diskCheck 10, other 10; чанков 0, энтити-чанков 0, игроков 0, миров 0)",
 			SpreadSave.formatAutoSave(false, 850_000_000L, 100_000_000L, 50_000_000L, 300_000_000L, 0L, 350_000_000L,
-				0, 0, 0, 0));
+				10_000_000L, 15_000_000L, 5_000_000L, 10_000_000L, 0, 0, 0, 0));
+	}
+
+	@Test
+	void formatAutoSaveClampsOtherAtZeroAndBeginResetsCounters() {
+		assertEquals(
+			"плановое: всего 10 мс (players 4, levelData 3, chunks 2 [startSpread 0], entities 2, worldData 2, savedData 2, scoreboard 2, diskCheck 2, other 0; чанков 1, энтити-чанков 2, игроков 3, миров 1)",
+			SpreadSave.formatAutoSave(true, 10_000_000L, 4_000_000L, 3_000_000L, 2_000_000L, 0L, 2_000_000L,
+				2_000_000L, 2_000_000L, 2_000_000L, 2_000_000L, 1, 2, 3, 1));
+		SpreadSave.addWorldDataNanos(50_000_000L);
+		SpreadSave.addSavedDataNanos(60_000_000L);
+		SpreadSave.addScoreboardNanos(70_000_000L);
+		SpreadSave.addDiskCheckNanos(80_000_000L);
+		SpreadSave.beginAutoSave(true);
+		SpreadSave.endAutoSave();
+		assertFalse(SpreadSave.inAutoSave());
 	}
 
 	@Test

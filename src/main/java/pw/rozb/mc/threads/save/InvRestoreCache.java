@@ -4,7 +4,6 @@ import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
@@ -76,7 +75,6 @@ public final class InvRestoreCache {
 	static final int CHUNK_MAX_SNAPSHOTS = 256;
 	static final int TINY_TAIL_COMPACT_COUNT = 32;
 	static final int TINY_CHUNK_BYTES = 2048;
-	static final int LOAD_WARM_RAW_BYTES = 512 * 1024;
 	private static final int MAX_NBT_DEPTH = 512;
 
 	private InvRestoreCache() {
@@ -356,76 +354,6 @@ public final class InvRestoreCache {
 					}
 					allKeys[i] = key;
 				}
-				boolean cacheAllowed = b.shouldCachePlayer(server, uuid);
-				List<Chunk> builtChunks = List.of();
-				long bytesSum = 0L;
-				if (cacheAllowed && !snaps.isEmpty() && element instanceof CompoundTag root
-						&& root.get("snapshots") instanceof ListTag rawList && rawList.size() == size) {
-					long playerLimit = maxPlayerBytes;
-					List<Chunk> chunks = new ArrayList<>();
-					ByteArrayOutputStream rawBuf = new ByteArrayOutputStream(8192);
-					DataOutputStream rawDos = new DataOutputStream(rawBuf);
-					List<Object> chunkKeys = new ArrayList<>();
-					Deflater deflater = new Deflater(Deflater.BEST_SPEED, true);
-					long warmedRawBytes = 0L;
-					try {
-						for (int i = 0; i < size; i++) {
-							if (warmedRawBytes >= LOAD_WARM_RAW_BYTES) {
-								// Прогрев исчерпан: остаток диска допишем при первом сохранении.
-								if (!chunkKeys.isEmpty()) {
-									byte[] comp = compressRawBuffer(rawBuf, deflater);
-									if (bytesSum + comp.length <= playerLimit) {
-										chunks.add(new Chunk(comp, chunkKeys.toArray()));
-										bytesSum += comp.length;
-									}
-								}
-								break;
-							}
-							Tag item = rawList.get(i);
-							Object key = b.snapshotKey(snaps.get(i));
-							if (key == null || !(item instanceof CompoundTag ct)) {
-								if (!chunkKeys.isEmpty()) {
-									byte[] comp = compressRawBuffer(rawBuf, deflater);
-									if (bytesSum + comp.length <= playerLimit) {
-										chunks.add(new Chunk(comp, chunkKeys.toArray()));
-										bytesSum += comp.length;
-									} else {
-										EVICTIONS.incrementAndGet();
-									}
-									rawBuf.reset();
-									chunkKeys.clear();
-								}
-								break;
-							}
-							ct.write(rawDos);
-							chunkKeys.add(key);
-							boolean flushChunk = rawBuf.size() >= CHUNK_RAW_TARGET_BYTES
-								|| chunkKeys.size() >= CHUNK_MAX_SNAPSHOTS
-								|| i == size - 1;
-							if (flushChunk) {
-								warmedRawBytes += rawBuf.size();
-								byte[] comp = compressRawBuffer(rawBuf, deflater);
-								rawBuf.reset();
-								if (bytesSum + comp.length <= playerLimit) {
-									chunks.add(new Chunk(comp, chunkKeys.toArray()));
-									bytesSum += comp.length;
-									chunkKeys.clear();
-								} else {
-									chunkKeys.clear();
-									EVICTIONS.incrementAndGet();
-									break;
-								}
-							}
-						}
-					} finally {
-						deflater.end();
-					}
-					if (!chunks.isEmpty() && bytesSum > 0L) {
-						builtChunks = List.copyOf(chunks);
-					} else {
-						bytesSum = 0L;
-					}
-				}
 				CachedState state = new CachedState(uuid);
 				state.savedFormat = format;
 				state.savedCount = size;
@@ -438,16 +366,6 @@ public final class InvRestoreCache {
 				synchronized (CACHE_LOCK) {
 					expungeCacheLocked();
 					CACHE.put(new WeakIdentityKey(decoded, CACHE_QUEUE), state);
-					if (cacheAllowed && !builtChunks.isEmpty() && bytesSum > 0L) {
-						state.chunks = builtChunks;
-						state.cachedBytes = bytesSum;
-						totalCachedBytes += bytesSum;
-						CachedState prev = BY_UUID_LRU.put(uuid, state);
-						if (prev != null && prev != state) {
-							clearStateBytesLocked(prev, false);
-						}
-						enforceTotalBudgetLocked(uuid);
-					}
 				}
 				LOADS.incrementAndGet();
 			}

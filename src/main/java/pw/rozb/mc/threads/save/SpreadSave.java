@@ -71,6 +71,10 @@ public final class SpreadSave {
 	private static long chunkSaveNanos;
 	private static long spreadStartNanos;
 	private static long entitiesNanos;
+	private static long worldDataNanos;
+	private static long savedDataNanos;
+	private static long scoreboardNanos;
+	private static long diskCheckNanos;
 	private static int spreadStartChunks;
 	private static int spreadEntitiesChunks;
 	private static int spreadPlayersCount;
@@ -117,6 +121,10 @@ public final class SpreadSave {
 		chunkSaveNanos = 0;
 		spreadStartNanos = 0;
 		entitiesNanos = 0;
+		worldDataNanos = 0;
+		savedDataNanos = 0;
+		scoreboardNanos = 0;
+		diskCheckNanos = 0;
 		spreadStartChunks = 0;
 		spreadEntitiesChunks = 0;
 		spreadPlayersCount = 0;
@@ -140,29 +148,52 @@ public final class SpreadSave {
 		entitiesNanos += Math.max(0L, nanos);
 	}
 
+	public static void addWorldDataNanos(long nanos) {
+		worldDataNanos += Math.max(0L, nanos);
+	}
+
+	public static void addSavedDataNanos(long nanos) {
+		savedDataNanos += Math.max(0L, nanos);
+	}
+
+	public static void addScoreboardNanos(long nanos) {
+		scoreboardNanos += Math.max(0L, nanos);
+	}
+
+	public static void addDiskCheckNanos(long nanos) {
+		diskCheckNanos += Math.max(0L, nanos);
+	}
+
 	/** Конец {@code MinecraftServer.autoSave}: снимает флаги и передаёт расклад времени в {@code DebugReporter}. */
 	public static void endAutoSave() {
 		planned = false;
 		inAutoSave = false;
 		long totalNanos = Math.max(0L, Util.getNanos() - autoSaveStartNanos);
 		DebugReporter.autosave(formatAutoSave(autoSavePlanned, totalNanos, playersNanos, levelDataNanos, chunkSaveNanos,
-			spreadStartNanos, entitiesNanos, spreadStartChunks, spreadEntitiesChunks, spreadPlayersCount,
-			spreadStartWorlds));
+			spreadStartNanos, entitiesNanos, worldDataNanos, savedDataNanos, scoreboardNanos, diskCheckNanos,
+			spreadStartChunks, spreadEntitiesChunks, spreadPlayersCount, spreadStartWorlds));
 	}
 
 	static String formatAutoSave(boolean plannedSave, long totalNanos, long playersNanos, long levelDataNanos,
-			long chunkSaveNanos, long startSpreadNanos, long entitiesNanos, int chunks, int entityChunks,
-			int playersCount, int worlds) {
+			long chunkSaveNanos, long startSpreadNanos, long entitiesNanos, long worldDataNanos, long savedDataNanos,
+			long scoreboardNanos, long diskCheckNanos, int chunks, int entityChunks, int playersCount, int worlds) {
 		long totalMs = Math.round(totalNanos / 1_000_000.0);
 		long playersMs = Math.round(playersNanos / 1_000_000.0);
 		long levelDataMs = Math.round(levelDataNanos / 1_000_000.0);
 		long chunksMs = Math.round(chunkSaveNanos / 1_000_000.0);
 		long startMs = Math.round(startSpreadNanos / 1_000_000.0);
 		long entitiesMs = Math.round(entitiesNanos / 1_000_000.0);
-		long otherMs = Math.max(0L, totalMs - playersMs - levelDataMs - chunksMs - entitiesMs);
+		long worldDataMs = Math.round(worldDataNanos / 1_000_000.0);
+		long savedDataMs = Math.round(savedDataNanos / 1_000_000.0);
+		long scoreboardMs = Math.round(scoreboardNanos / 1_000_000.0);
+		long diskCheckMs = Math.round(diskCheckNanos / 1_000_000.0);
+		long otherMs = Math.max(0L, totalMs - playersMs - levelDataMs - chunksMs - entitiesMs
+			- worldDataMs - savedDataMs - scoreboardMs - diskCheckMs);
 		String prefix = plannedSave ? "плановое" : "неплановое";
 		return prefix + ": всего " + totalMs + " мс (players " + playersMs + ", levelData " + levelDataMs
 			+ ", chunks " + chunksMs + " [startSpread " + startMs + "], entities " + entitiesMs
+			+ ", worldData " + worldDataMs + ", savedData " + savedDataMs
+			+ ", scoreboard " + scoreboardMs + ", diskCheck " + diskCheckMs
 			+ ", other " + otherMs + "; чанков " + chunks + ", энтити-чанков " + entityChunks
 			+ ", игроков " + playersCount + ", миров " + worlds + ")";
 	}

@@ -4,8 +4,13 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.ServerScoreboard;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.Util;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.SavedDataStorage;
+import net.minecraft.world.level.storage.WorldData;
+import net.minecraft.world.scores.ScoreboardSaveData;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,6 +19,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pw.rozb.mc.threads.save.AsyncSave;
 import pw.rozb.mc.threads.save.SpreadSave;
+
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * : отличить плановое автосохранение от прочих и разложить время {@code autoSave} по этапам. {@code autoSave} зовут
@@ -70,6 +78,74 @@ public abstract class AutosaveServerMixin implements SpreadSave.ServerHook {
 			original.call(players);
 		} finally {
 			SpreadSave.addPlayersNanos(Util.getNanos() - t);
+		}
+	}
+
+	@WrapOperation(method = "saveAllChunks",
+		at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/server/ServerScoreboard;storeToSaveDataIfDirty(Lnet/minecraft/world/scores/ScoreboardSaveData;)V"),
+		require = 1)
+	private void rozbThreads$timeScoreboardSave(ServerScoreboard board, ScoreboardSaveData data, Operation<Void> original) {
+		if (!SpreadSave.inAutoSave()) {
+			original.call(board, data);
+			return;
+		}
+		long t = Util.getNanos();
+		try {
+			original.call(board, data);
+		} finally {
+			SpreadSave.addScoreboardNanos(Util.getNanos() - t);
+		}
+	}
+
+	@WrapOperation(method = "saveAllChunks",
+		at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/level/storage/LevelStorageSource$LevelStorageAccess;saveDataTag(Lnet/minecraft/world/level/storage/WorldData;Ljava/util/UUID;)V"),
+		require = 1)
+	private void rozbThreads$timeWorldDataSave(LevelStorageSource.LevelStorageAccess access, WorldData worldData,
+			UUID singleplayerUuid, Operation<Void> original) {
+		if (!SpreadSave.inAutoSave()) {
+			original.call(access, worldData, singleplayerUuid);
+			return;
+		}
+		long t = Util.getNanos();
+		try {
+			original.call(access, worldData, singleplayerUuid);
+		} finally {
+			SpreadSave.addWorldDataNanos(Util.getNanos() - t);
+		}
+	}
+
+	@WrapOperation(method = "saveAllChunks",
+		at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/level/storage/SavedDataStorage;scheduleSave()Ljava/util/concurrent/CompletableFuture;"),
+		require = 1)
+	private CompletableFuture<?> rozbThreads$timeSavedDataSchedule(SavedDataStorage storage,
+			Operation<CompletableFuture<?>> original) {
+		if (!SpreadSave.inAutoSave()) {
+			return original.call(storage);
+		}
+		long t = Util.getNanos();
+		try {
+			return original.call(storage);
+		} finally {
+			SpreadSave.addSavedDataNanos(Util.getNanos() - t);
+		}
+	}
+
+	@WrapOperation(method = "saveEverything",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;warnOnLowDiskSpace()V"),
+		require = 1)
+	private void rozbThreads$timeDiskCheck(MinecraftServer server, Operation<Void> original) {
+		if (!SpreadSave.inAutoSave()) {
+			original.call(server);
+			return;
+		}
+		long t = Util.getNanos();
+		try {
+			original.call(server);
+		} finally {
+			SpreadSave.addDiskCheckNanos(Util.getNanos() - t);
 		}
 	}
 }

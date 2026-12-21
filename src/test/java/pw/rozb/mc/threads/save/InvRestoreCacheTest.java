@@ -538,7 +538,7 @@ class InvRestoreCacheTest {
 		assertNotNull(data);
 
 		long cachedAfterLoad = InvRestoreCache.snapshot().cachedBytes();
-		assertTrue(cachedAfterLoad > 0L && cachedAfterLoad < 128L * 1024L, "expected compact chunks, got " + cachedAfterLoad);
+		assertEquals(0L, cachedAfterLoad, "tryLoad must not synchronously compress chunks on main thread");
 		assertEquals(0L, InvRestoreCache.snapshot().evictions());
 
 		data.snapshots().add(new FakeSnapshot("c-2000", "added-tail", 2000));
@@ -555,6 +555,27 @@ class InvRestoreCacheTest {
 		assertEquals(2001, onDisk.snapshots().size());
 		assertEquals("c-0", onDisk.snapshots().get(0).id());
 		assertEquals("c-2000", onDisk.snapshots().get(2000).id());
+	}
+
+	@Test
+	void freshSaveChunkedCompressionHandlesThousandsOfSnapshotsCompactly(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		Path file = b.fileFor(null, uuid);
+
+		List<FakeSnapshot> initial = new ArrayList<>(2000);
+		for (int i = 0; i < 2000; i++) {
+			initial.add(new FakeSnapshot("c-" + i, "inventory-payload-" + (i % 10) + "-" + "abcd".repeat(12), i));
+		}
+		FakeStorageData data = new FakeStorageData(2, initial);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		long cachedBytes = InvRestoreCache.snapshot().cachedBytes();
+		assertTrue(cachedBytes > 0L && cachedBytes < 128L * 1024L, "expected compact chunks, got " + cachedBytes);
+		assertEquals(0L, InvRestoreCache.snapshot().evictions());
+		assertEquals(2000, readVanilla(file).snapshots().size());
 	}
 
 	@Test
@@ -847,7 +868,7 @@ class InvRestoreCacheTest {
 	}
 
 	@Test
-	void largeLoadCapsMainThreadWarmupAndUsesDiskPrefixOnSave(@TempDir Path dir) throws Exception {
+	void largeLoadSkipsMainThreadWarmupAndUsesDiskPrefixOnSave(@TempDir Path dir) throws Exception {
 		TestBinding b = new TestBinding(dir);
 		InvRestoreCache.configureForTest(b, true);
 		UUID uuid = UUID.randomUUID();
@@ -869,7 +890,7 @@ class InvRestoreCacheTest {
 
 		InvRestoreCache.Snapshot sLoad = InvRestoreCache.snapshot();
 		assertEquals(0L, sLoad.evictions());
-		assertTrue(sLoad.cachedBytes() > 0L);
+		assertEquals(0L, sLoad.cachedBytes());
 
 		data.snapshots().add(new FakeSnapshot("l-450", "new-tail", 450));
 		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
@@ -878,9 +899,13 @@ class InvRestoreCacheTest {
 		InvRestoreCache.Snapshot sSave = InvRestoreCache.snapshot();
 		assertEquals(1, b.snapCodec.encodes);
 		assertEquals(450L, sSave.reusedTags());
+		assertEquals(0L, sSave.cachedBytes());
 		assertEquals(0L, sSave.evictions());
 		assertEquals(0L, sSave.ioErrors());
 		assertEquals(451, readVanilla(file).snapshots().size());
+
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		assertEquals(1L, InvRestoreCache.snapshot().skippedClean());
 	}
 
 	@Test

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.20 — 2026-12-21
+
+- **Removed synchronous cache warm-up on player join (`InvRestoreCache`):**
+  - `tryLoad()` no longer runs `Deflater` compression up to 512 KiB on the main thread when a player joins and no longer allocates compressed RAM chunks before any save actually occurs. It still records `committedDiskKeys` and `diskPrefixValid`, so subsequent append saves stream the existing prefix straight from disk on the background I/O thread without re-encoding old snapshots.
+- **Autosave `other` timing breakdown (`SpreadSave`, `AutosaveServerMixin`):**
+  - Split `saveAllChunks` / `saveEverything` timings previously lumped into `other` into separate counters: `worldData` (`saveDataTag`), `savedData` (`scheduleSave`), `scoreboard` (`storeToSaveDataIfDirty`), and `diskCheck` (`warnOnLowDiskSpace`), making unexpected autosave stalls easier to pinpoint in telemetry.
+- **Verification:**
+  - Updated `InvRestoreCacheTest` (`chunkedCompressionHandlesThousandsOfSnapshotsCompactlyAndReusesPrefix`, `largeLoadSkipsMainThreadWarmupAndUsesDiskPrefixOnSave`) and added `freshSaveChunkedCompressionHandlesThousandsOfSnapshotsCompactly` so both zero-warmup join loads and compact RAM chunk compression stay covered.
+  - Updated `SpreadScheduleTest` (`formatAutoSavePlannedAndUnplanned`) and added `formatAutoSaveClampsOtherAtZeroAndBeginResetsCounters`.
+  - Verified on MC 26.3 and MC 26.2 unit suites and on a live MC 26.3 server alongside Lithium, VMP, and C2ME.
+
+<details>
+<summary>По-русски</summary>
+
+- **Убран синхронный прогрев кэша при входе игрока (`InvRestoreCache`):**
+  - `tryLoad()` больше не сжимает до 512 КиБ снапшотов через `Deflater` на главном потоке в момент входа игрока и не занимает память под кэш до первого реального сохранения. При этом `committedDiskKeys` и `diskPrefixValid` по-прежнему заполняются, поэтому последующие сохранения дописывают существующий префикс поточно с диска в фоновом потоке без перекодирования старых снапшотов.
+- **Расшифровка `other` в замере автосохранения (`SpreadSave`, `AutosaveServerMixin`):**
+  - Время, которое раньше попадало в общий остаток `other`, разбито на отдельные счётчики: `worldData` (`saveDataTag`), `savedData` (`scheduleSave`), `scoreboard` (`storeToSaveDataIfDirty`) и `diskCheck` (`warnOnLowDiskSpace`).
+- **Проверка:**
+  - Обновлены тесты `InvRestoreCacheTest` и `SpreadScheduleTest`, добавлены `freshSaveChunkedCompressionHandlesThousandsOfSnapshotsCompactly` и `formatAutoSaveClampsOtherAtZeroAndBeginResetsCounters`.
+  - Проверено юнит-тестами на MC 26.3 и MC 26.2 и на живом сервере MC 26.3 с Lithium, VMP и C2ME.
+
+</details>
+
 ## 0.1.19 — 2026-12-20
 
 - **End Crystal routed to main thread (`AreaEntities`):**
