@@ -14,7 +14,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 import java.util.Optional;
 import java.util.function.BiPredicate;
@@ -37,7 +36,7 @@ public abstract class AreaVillagerPoiMixin {
 		if (memory.isEmpty()) return;
 		GlobalPos at = memory.get();
 		if (at.dimension() == level.dimension() && AreaGrid.owns(w.area(), SectionPos.blockToSectionCoord(at.pos().getX()),
-			SectionPos.blockToSectionCoord(at.pos().getZ()), AreaRuntime.areaSize())) {
+			SectionPos.blockToSectionCoord(at.pos().getZ()), w.areaSize())) {
 			original.call(memoryType);
 			return;
 		}

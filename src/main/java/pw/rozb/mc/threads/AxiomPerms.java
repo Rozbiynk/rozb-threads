@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * её результат, а с кэшем он только сравнивается (по {@code toString}: разрешённые, запрещённые и итог).
  */
 public final class AxiomPerms {
-	public static final String VERIFY_PROPERTY = "rozb.threads.axiomVerify";
+	public static final String VERIFY_PROPERTY = ThreadsProps.AXIOM_VERIFY;
 	private static final boolean VERIFY = Boolean.getBoolean(VERIFY_PROPERTY);
 	private static final int MAX_MISMATCH_LOGS = 20;
 

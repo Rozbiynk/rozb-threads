@@ -23,6 +23,7 @@ import net.minecraft.world.ticks.LevelTicks;
 import net.minecraft.world.ticks.ScheduledTick;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
 
 import java.util.ArrayList;
@@ -90,7 +91,7 @@ public final class AreaInvariants {
 	 * мира в загруженных чанках около миллиона POI, полный обход на каждом барьере опускал стенд до тика в секунды.
 	 * Порча счётчика мест остаётся навсегда — раз в 20 проверок (на «базах» около раза в секунду) её не пропустить.
 	 */
-	private static final int POI_EVERY = Math.max(1, Integer.getInteger("rozb.threads.area.invariants.poiEvery", 20));
+	private static final int POI_EVERY = Math.max(1, ThreadsProps.intVal(ThreadsProps.AREA_INVARIANTS_POI_EVERY, 20));
 	private static long poiTurn;
 
 	/** После барьера фазы чанков мира; {@code areas} — области фазы. */
@@ -123,7 +124,7 @@ public final class AreaInvariants {
 	 * Отрицательный контроль (стенд): {@code -Drozb.threads.debug.invariantFault=N} — перед N-й проверкой тика сущностей
 	 * убрать из списка тика одну тикающую сущность (настоящая порча); проверка обязана её поймать и остановить сервер.
 	 */
-	private static final long FAULT_AT = Long.getLong("rozb.threads.debug.invariantFault", 0L);
+	private static final long FAULT_AT = ThreadsProps.longVal(ThreadsProps.DEBUG_INVARIANT_FAULT, 0L);
 	private static long entityChecks;
 
 	private static void fault(ServerLevel level, String where) {

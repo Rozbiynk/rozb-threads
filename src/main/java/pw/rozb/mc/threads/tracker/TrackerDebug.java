@@ -1,5 +1,7 @@
 package pw.rozb.mc.threads.tracker;
 
+import pw.rozb.mc.threads.ThreadsProps;
+
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
@@ -37,9 +39,9 @@ public final class TrackerDebug implements TrackerPool.Hook {
 	}
 
 	public static TrackerDebug fromSystemProperties() {
-		return new TrackerDebug(parse(System.getProperty("rozb.threads.debug.trackerFail"), false),
-			parse(System.getProperty("rozb.threads.debug.trackerHang"), true),
-			parseInt(System.getProperty("rozb.threads.debug.shake"), 0));
+		return new TrackerDebug(parse(System.getProperty(ThreadsProps.DEBUG_TRACKER_FAIL), false),
+			parse(System.getProperty(ThreadsProps.DEBUG_TRACKER_HANG), true),
+			parseInt(System.getProperty(ThreadsProps.DEBUG_SHAKE), 0));
 	}
 
 	/** {@code s1@600} или {@code s2@600:20000}; кривое — null. */

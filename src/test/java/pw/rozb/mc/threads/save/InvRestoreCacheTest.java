@@ -823,7 +823,7 @@ class InvRestoreCacheTest {
 			dos.writeUTF("snapshots");
 			dos.writeByte(Tag.TAG_COMPOUND);
 			dos.writeInt(3);
-			assertTrue(InvRestoreCache.copyNbtSnapshotsPrefix(src, 3, dos));
+			assertTrue(SnapshotPrefix.copy(src, 3, dos));
 			dos.writeByte(Tag.TAG_END);
 		}
 

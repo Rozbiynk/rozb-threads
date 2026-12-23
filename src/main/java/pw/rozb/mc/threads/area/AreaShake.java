@@ -1,5 +1,7 @@
 package pw.rozb.mc.threads.area;
 
+import pw.rozb.mc.threads.ThreadsProps;
+
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.LockSupport;
@@ -20,8 +22,8 @@ import java.util.concurrent.locks.LockSupport;
  * {@code null}, которое JIT выбрасывает. Чистая Java: разбор и паузы проверяются тестами.
  */
 public final class AreaShake {
-	public static final String PROP = "rozb.threads.debug.shake";
-	public static final String POOL_PROP = "rozb.threads.debug.areaPool";
+	public static final String PROP = ThreadsProps.DEBUG_SHAKE;
+	public static final String POOL_PROP = ThreadsProps.DEBUG_AREA_POOL;
 	/** Наибольшая пауза, мкс: больше — уже не встряска, а зависание (сторож фазы — 20 с). */
 	static final int MAX_MICROS = 100_000;
 	/** Пауза — в одном случае из стольких. */

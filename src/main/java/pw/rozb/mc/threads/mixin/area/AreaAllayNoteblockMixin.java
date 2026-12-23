@@ -17,7 +17,6 @@ import pw.rozb.mc.threads.area.AllayNoteblock;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: тихоня с предметом проверяет, на месте ли полюбившийся нотный блок, — читает блок до 1024 блоков от себя
@@ -34,7 +33,7 @@ public abstract class AreaAllayNoteblockMixin {
 	private static BlockState rozbThreads$farNoteblock(Level level, BlockPos pos, Operation<BlockState> original,
 		@Local(argsOnly = true) LivingEntity allay, @Local(argsOnly = true) GlobalPos noteblock) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork() || AreaGrid.owns(w.area(),
-			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), AreaRuntime.areaSize())
+			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), w.areaSize())
 			|| !(allay instanceof AllayNoteblock state)) {
 			return original.call(level, pos);
 		}

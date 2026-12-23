@@ -16,7 +16,6 @@ import org.spongepowered.asm.mixin.Unique;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaNeighborChains;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 import java.lang.reflect.Method;
 
@@ -81,7 +80,7 @@ public abstract class AreaAlternateCurrentMixin {
 	private boolean rozbThreads$far(BlockPos pos) {
 		if (rozbThreads$ofThread) return false;
 		AreaPhase.Worker w = AreaPhase.currentWorker();
-		if (w == null || AreaNeighborChains.wireFits(w.area(), pos.getX(), pos.getZ(), AreaRuntime.areaSize())) return false;
+		if (w == null || AreaNeighborChains.wireFits(w.area(), pos.getX(), pos.getZ(), w.areaSize())) return false;
 		AreaNeighborChains.deferred();
 		return true;
 	}

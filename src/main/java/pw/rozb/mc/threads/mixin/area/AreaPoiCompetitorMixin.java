@@ -3,8 +3,6 @@ package pw.rozb.mc.threads.mixin.area;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import java.util.List;
-import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
@@ -21,7 +19,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
+
+import java.util.List;
+import java.util.Optional;
 
 /**
  * Этап 2.2: житель за работой сверяет с соседями своё рабочее место — читает тип POI в его секции без проверки
@@ -37,7 +37,7 @@ public abstract class AreaPoiCompetitorMixin {
 	private static Optional<Holder<PoiType>> rozbThreads$farJobSite(PoiManager poi, BlockPos pos, Operation<Optional<Holder<PoiType>>> original,
 		@Local(argsOnly = true) ServerLevel level, @Local(argsOnly = true) Villager body) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork() || AreaGrid.owns(w.area(),
-			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), AreaRuntime.areaSize())) {
+			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), w.areaSize())) {
 			return original.call(poi, pos);
 		}
 		Optional<GlobalPos> site = body.getBrain().getMemory(MemoryModuleType.JOB_SITE);

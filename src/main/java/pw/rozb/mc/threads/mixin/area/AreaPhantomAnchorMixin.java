@@ -13,7 +13,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: фантом, бросая атаку, поднимает точку привязки над рельефом — читает карту высот в её чанке
@@ -37,7 +36,7 @@ public abstract class AreaPhantomAnchorMixin {
 		BlockPos anchor = acc.rozbThreads$anchorPoint();
 		if (anchor == null) return;
 		int cx = SectionPos.blockToSectionCoord(anchor.getX()), cz = SectionPos.blockToSectionCoord(anchor.getZ());
-		if (AreaGrid.owns(w.area(), cx, cz, AreaRuntime.areaSize())) return;
+		if (AreaGrid.owns(w.area(), cx, cz, w.areaSize())) return;
 		int up = 10 + phantom.getRandom().nextInt(20);
 		AreaBarrier.world(() -> {
 			if (phantom.isRemoved() || acc.rozbThreads$anchorPoint() != anchor) return;

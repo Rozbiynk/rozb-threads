@@ -23,6 +23,11 @@ public final class AreaGrid {
 
 	/** Область чанка при размере области {@code size} чанков. */
 	public static long ofChunk(int chunkX, int chunkZ, int size) {
+		// Арифметический сдвиг округляет вниз и при отрицательных координатах.
+		if (size > 0 && (size & (size - 1)) == 0) {
+			int shift = Integer.numberOfTrailingZeros(size);
+			return key(chunkX >> shift, chunkZ >> shift);
+		}
 		return key(Math.floorDiv(chunkX, size), Math.floorDiv(chunkZ, size));
 	}
 

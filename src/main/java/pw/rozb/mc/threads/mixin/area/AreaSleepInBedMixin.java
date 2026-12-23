@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: житель перед сном читает блок кровати из памяти раньше, чем проверяет, что стоит рядом с ней (
@@ -26,7 +25,7 @@ public abstract class AreaSleepInBedMixin {
 		target = "Lnet/minecraft/server/level/ServerLevel;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
 	private BlockState rozbThreads$farBed(ServerLevel level, BlockPos pos, Operation<BlockState> original) {
 		if (Thread.currentThread() instanceof AreaPhase.Worker w && w.inWork() && !AreaGrid.owns(w.area(),
-			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), AreaRuntime.areaSize())) {
+			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), w.areaSize())) {
 			return Blocks.AIR.defaultBlockState();
 		}
 		return original.call(level, pos);

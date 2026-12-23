@@ -587,7 +587,7 @@ class ThreadsConfigTest {
 	@Test
 	void deployConfigsParseWithoutWarnings() throws Exception {
 		// заготовки для живого (deploy/): разбор без предупреждений
-		Path deploy = Path.of("../../deploy");
+		Path deploy = Path.of(System.getenv().getOrDefault("ROZB_THREADS_CONFIG_DIR", "../../deploy"));
 		Path live = deploy.resolve("threads-live.json"), night = deploy.resolve("threads-night.json");
 		org.junit.jupiter.api.Assumptions.assumeTrue(Files.exists(live) && Files.exists(night), "нет deploy/ рядом с модулем");
 		String liveText = Files.readString(live), nightText = Files.readString(night);

@@ -904,21 +904,21 @@ class DebugReportTest {
 
 	@Test
 	void idleTopFrameFilterMatchesJava25WaitParkSleepAndKeepsRealWork() {
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Object", "wait", "Object.java", 389)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Object", "wait0", "Object.java", -2)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("jdk.internal.misc.Unsafe", "park", "Unsafe.java", -2)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("sun.misc.Unsafe", "park", "Unsafe.java", 0)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.util.concurrent.locks.LockSupport", "parkNanos", "LockSupport.java", 271)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.util.concurrent.locks.LockSupport", "parkUntil", "LockSupport.java", 441)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleep", "Thread.java", 509)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleep0", "Thread.java", -2)));
-		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleepNanos0", "Thread.java", -2)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.lang.Object", "wait", "Object.java", 389)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.lang.Object", "wait0", "Object.java", -2)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("jdk.internal.misc.Unsafe", "park", "Unsafe.java", -2)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("sun.misc.Unsafe", "park", "Unsafe.java", 0)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.util.concurrent.locks.LockSupport", "parkNanos", "LockSupport.java", 271)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.util.concurrent.locks.LockSupport", "parkUntil", "LockSupport.java", 441)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleep", "Thread.java", 509)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleep0", "Thread.java", -2)));
+		assertTrue(WorkerStacks.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleepNanos0", "Thread.java", -2)));
 
-		assertFalse(DebugReporter.isIdleTopFrame(null));
-		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("pw.rozb.mc.threads.area.AreaPhase", "loop", "AreaPhase.java", 610)));
-		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("net.minecraft.world.level.NaturalSpawner", "spawnForChunk", "NaturalSpawner.java", 212)));
-		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("com.example.Custom", "wait", "Custom.java", 10)));
-		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("com.example.Custom", "sleep", "Custom.java", 12)));
+		assertFalse(WorkerStacks.isIdleTopFrame(null));
+		assertFalse(WorkerStacks.isIdleTopFrame(new StackTraceElement("pw.rozb.mc.threads.area.AreaPhase", "loop", "AreaPhase.java", 610)));
+		assertFalse(WorkerStacks.isIdleTopFrame(new StackTraceElement("net.minecraft.world.level.NaturalSpawner", "spawnForChunk", "NaturalSpawner.java", 212)));
+		assertFalse(WorkerStacks.isIdleTopFrame(new StackTraceElement("com.example.Custom", "wait", "Custom.java", 10)));
+		assertFalse(WorkerStacks.isIdleTopFrame(new StackTraceElement("com.example.Custom", "sleep", "Custom.java", 12)));
 	}
 
 	@Test
@@ -943,7 +943,7 @@ class DebugReportTest {
 				Thread.sleep(5);
 			}
 			assertEquals(Thread.State.WAITING, waiting.getState());
-			assertTrue(DebugReporter.busyWorkers(10).stream()
+			assertTrue(WorkerStacks.busyWorkers(10).stream()
 				.noneMatch(e -> "rozb-threads-test-waiting".equals(e.getKey().getName())));
 		} finally {
 			synchronized (monitor) {

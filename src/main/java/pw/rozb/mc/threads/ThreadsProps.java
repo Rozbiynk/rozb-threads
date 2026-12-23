@@ -5,6 +5,10 @@ package pw.rozb.mc.threads;
  * Хранит имена ключей и безопасный разбор в одном месте, чтобы свойства не расползались по пакетам.
  */
 public final class ThreadsProps {
+	public static final String AXIOM_VERIFY = "rozb.threads.axiomVerify";
+	public static final String AREA_SERIAL = "rozb.threads.area.serial";
+	public static final String DEBUG_AREA_POOL = "rozb.threads.debug.areaPool";
+
 	// ---- фаза областей (area)
 	public static final String AREA_TIMEOUT_MS = "rozb.threads.area.timeoutMs";
 	public static final String AREA_MAIN_REASONS = "rozb.threads.area.mainReasons";
@@ -14,6 +18,8 @@ public final class ThreadsProps {
 	public static final String AREA_SPAWN_CAP_SKIP = "rozb.threads.area.spawnCapSkip";
 	public static final String AREA_SPAWN_SKIP_CHECK = "rozb.threads.area.spawnSkipCheck";
 	public static final String AREA_ORDER_BY_TIME = "rozb.threads.area.areaOrderByTime";
+	/** @deprecated С 0.1.22 нет второго прохода проверки скорости. */
+	@Deprecated
 	public static final String AREA_SPEED_CHECK = "rozb.threads.area.speedCheck";
 	public static final String AREA_INVARIANTS_POI_EVERY = "rozb.threads.area.invariants.poiEvery";
 	public static final String PARALLEL_MOB_COUNT = "rozb.threads.parallelMobCount";

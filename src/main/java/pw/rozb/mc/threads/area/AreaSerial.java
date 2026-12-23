@@ -2,6 +2,7 @@ package pw.rozb.mc.threads.area;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsProps;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -19,7 +20,7 @@ import java.util.Objects;
  * попадает в сводку {@code /threads}. Чистая Java: чужие классы читаются рефлексией по именам ({@link #member}).
  */
 public final class AreaSerial {
-	public static final String PROPERTY = "rozb.threads.area.serial";
+	public static final String PROPERTY = ThreadsProps.AREA_SERIAL;
 	private static final Logger LOG = LoggerFactory.getLogger("rozb-threads");
 
 	/** Признак активного счётчика: {@code name} — как назвать его в сводке. Зовётся главным потоком. */

@@ -17,7 +17,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaExplosions;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: взрыв из потока области, который не помещается в замок 3×3 ({@link AreaExplosions}): сила из NBT или команды,
@@ -34,7 +33,7 @@ public abstract class AreaExplosionMixin {
 			Level.ExplosionInteraction interaction, ParticleOptions small, ParticleOptions large,
 			WeightedList<ExplosionParticleInfo> blockParticles, Holder<SoundEvent> sound, Operation<Void> original) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()
-			|| AreaExplosions.fits(w.area(), x, z, r, AreaRuntime.areaSize())) {
+			|| AreaExplosions.fits(w.area(), x, z, r, w.areaSize())) {
 			original.call(source, damageSource, damageCalculator, x, y, z, r, fire, interaction, small, large, blockParticles, sound);
 			return;
 		}

@@ -13,7 +13,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pw.rozb.mc.threads.area.AreaNavigationGuard;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Защита замка 3×3 в {@link PathNavigation}:
@@ -37,7 +36,7 @@ public abstract class AreaPathNavigationMixin {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
 		ChunkPos p = mob.chunkPosition();
 		AreaNavigationGuard.RecomputeAction action = AreaNavigationGuard.recomputeAction(
-			w.area(), p.x(), p.z(), AreaRuntime.areaSize());
+			w.area(), p.x(), p.z(), w.areaSize());
 		if (action == AreaNavigationGuard.RecomputeAction.RUN_NOW) return;
 		if (action == AreaNavigationGuard.RecomputeAction.DEFER) {
 			hasDelayedRecomputation = true;
@@ -48,7 +47,7 @@ public abstract class AreaPathNavigationMixin {
 	@Inject(method = "getGroundY(Lnet/minecraft/world/phys/Vec3;)D", at = @At("HEAD"), cancellable = true, require = 1)
 	private void rozbThreads$guardGroundY(Vec3 pos, CallbackInfoReturnable<Double> cir) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
-		if (AreaNavigationGuard.canReadGroundY(w.area(), pos.x, pos.z, AreaRuntime.areaSize())) return;
+		if (AreaNavigationGuard.canReadGroundY(w.area(), pos.x, pos.z, w.areaSize())) return;
 		cir.setReturnValue(pos.y);
 	}
 }

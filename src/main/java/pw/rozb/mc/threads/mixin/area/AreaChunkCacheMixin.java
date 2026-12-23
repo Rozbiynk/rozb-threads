@@ -46,7 +46,7 @@ public abstract class AreaChunkCacheMixin implements AreaChunkSource {
 	@Override
 	public ChunkAccess rozbThreads$areaChunk(AreaPhase.Worker w, int x, int z, ChunkStatus status, boolean load) {
 		// проверка замка 3×3 до кэша: кэш живёт на всю фазу и может содержать чанки прошлых областей потока
-		boolean owned = AreaGrid.owns(w.area(), x, z, AreaRuntime.areaSize());
+		boolean owned = AreaGrid.owns(w.area(), x, z, w.areaSize());
 		// старты структур читаются и за замком: после генерации они не меняются (спавнер ищет структуру в 8+ чанках)
 		if (!owned && status != ChunkStatus.STRUCTURE_STARTS) AreaViolations.chunk(w, x, z, "чтение чанка");
 		long key = ChunkPos.pack(x, z);
@@ -74,7 +74,7 @@ public abstract class AreaChunkCacheMixin implements AreaChunkSource {
 	@Inject(method = "getChunkNow(II)Lnet/minecraft/world/level/chunk/LevelChunk;", at = @At("HEAD"), cancellable = true, require = 1)
 	private void rozbThreads$areaGetChunkNow(int x, int z, CallbackInfoReturnable<LevelChunk> cir) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
-		boolean owned = AreaGrid.owns(w.area(), x, z, AreaRuntime.areaSize());
+		boolean owned = AreaGrid.owns(w.area(), x, z, w.areaSize());
 		if (!owned) AreaViolations.chunk(w, x, z, "чтение чанка");
 		long key = ChunkPos.pack(x, z);
 		if (owned) {

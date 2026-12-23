@@ -79,6 +79,8 @@ public final class AreaPhase implements AutoCloseable {
 	/** Поток пула: по классу потока миксины узнают, что код идёт в потоке области, и какой областью он владеет. */
 	public static final class Worker extends Thread {
 		volatile long area;
+		private int areaSize;
+
 		volatile boolean inWork;
 		/** Ячейка потока для его владельца (случайность мира на поток); читает и пишет только сам поток. */
 		public Object local;
@@ -236,6 +238,11 @@ public final class AreaPhase implements AutoCloseable {
 		Worker(Runnable r, String name) {
 			super(r, name);
 			setDaemon(true);
+		}
+
+		/** Размер замка фиксируется при выдаче области. */
+		public int areaSize() {
+			return areaSize;
 		}
 
 		/** Область, которой поток сейчас владеет; осмысленно только при {@link #inWork()}. */
@@ -614,6 +621,7 @@ public final class AreaPhase implements AutoCloseable {
 				}
 			}
 			me.area = area;
+			me.areaSize = AreaRuntime.areaSize();
 			me.stalled = 0;
 			me.ticking = null;
 			me.inWork = true;

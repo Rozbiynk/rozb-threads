@@ -87,16 +87,15 @@ public final class AreaOrder {
 	}
 
 	/** Старшие биты — вес (обратный, чтобы сортировка по возрастанию дала убывание), младшие — прежнее место. */
-	private static long key(int weight, int index) {
+	static long key(int weight, int index) {
 		return ((long) (Integer.MAX_VALUE - Math.max(0, weight)) << 32) | index;
 	}
 
-	private static long[] sorted(long[] areas, long[] keys) {
+	/** После сортировки вес больше не нужен. Каждый индекс читается до замены соответствующей ячейки. */
+	static long[] sorted(long[] areas, long[] keys) {
 		Arrays.sort(keys);
-		int n = areas.length;
-		long[] out = new long[n];
-		for (int i = 0; i < n; i++) out[i] = areas[(int) keys[i]];
-		return out;
+		for (int i = 0; i < keys.length; i++) keys[i] = areas[(int) keys[i]];
+		return keys;
 	}
 
 	/**

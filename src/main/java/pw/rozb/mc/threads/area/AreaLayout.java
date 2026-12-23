@@ -25,7 +25,7 @@ final class AreaLayout<T> {
 
 	private final Object[] spawnSeq, tickSeq;
 	private final int size;
-	private final long[] areas;
+	private final long[] areas, heavyFirst;
 	private final Long2IntOpenHashMap index;
 	private final Object[] spawnFlat, tickFlat;
 	private final int[] spawnOff, tickOff;
@@ -41,6 +41,16 @@ final class AreaLayout<T> {
 		this.spawnOff = spawnOff;
 		this.tickFlat = tickFlat;
 		this.tickOff = tickOff;
+		// Вес полностью задан раскладкой. Сортируем один раз и заменяем ключи самими областями.
+		heavyFirst = new long[areas.length];
+		for (int k = 0; k < areas.length; k++)
+			heavyFirst[k] = AreaOrder.key(spawnCount(k) * 2 + tickCount(k), k);
+		AreaOrder.sorted(areas, heavyFirst);
+	}
+
+	/** Только для чтения. Фаза копирует порядок в свой массив перед выдачей работникам. */
+	long[] heavyFirst() {
+		return heavyFirst;
 	}
 
 	/** Полная раскладка записанного. {@code area} — область чанка при размере {@code size}. */

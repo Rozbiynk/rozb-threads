@@ -13,7 +13,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: пчела раз в 20–40 тиков проверяет, что запомненный цветок на месте, — читает блок в его чанке без проверки
@@ -38,7 +37,7 @@ public abstract class AreaBeeFlowerMixin {
 		BlockPos flower = bee.getSavedFlowerPos();
 		if (flower == null) return;
 		int cx = SectionPos.blockToSectionCoord(flower.getX()), cz = SectionPos.blockToSectionCoord(flower.getZ());
-		if (AreaGrid.owns(w.area(), cx, cz, AreaRuntime.areaSize())) return;
+		if (AreaGrid.owns(w.area(), cx, cz, w.areaSize())) return;
 		AreaBarrier.world(() -> {
 			if (bee.isRemoved() || bee.getSavedFlowerPos() != flower) return;
 			Level level = bee.level();

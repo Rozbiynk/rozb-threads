@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.22 — 2026-12-24
+
+- Classify entities in one pass. Cached type decisions include the reason counter. A single traversal of the passenger tree preserves player priority. Workers still check position, speed and border distance immediately before ticking.
+- Removed the separate speed pass and its diagnostic JVM switch `rozb.threads.area.speedCheck`. The `fastLayouts` option still controls reuse of chunk layouts, now including the weighted order of areas.
+- Use a direct lookup for a query contained in one representable section. Reuse sensor snapshots up to 4096 entries per thread while preserving stable distance ordering and nested queries.
+- Separated config parsing, tracker timing, worker stack filtering, Ledger bindings and snapshot streaming from their callers. Centralized phase statistics and JVM property names.
+- Verified 444 tests on each of MC 26.3 and 26.2 with both deployment config fixtures available. Local Fabric servers with VMP completed 1300 sprint ticks each without reported area violations. No network players participated.
+
+<details>
+<summary>По-русски</summary>
+
+- Сущности распределяются за один проход. Вместе с правилом типа кэшируется счетчик причины. Дерево пассажиров обходится один раз с сохранением приоритета игрока. Перед тиком работник заново проверяет положение, скорость и расстояние до границы.
+- Убран отдельный проход проверки скорости и его диагностический ключ JVM `rozb.threads.area.speedCheck`. Настройка `fastLayouts` по-прежнему управляет повторным использованием раскладки чанков. Вместе с ней сохраняется порядок выдачи областей.
+- Для запроса в пределах одной представимой секции используется прямой поиск. Сенсоры повторно используют снимки до 4096 элементов на поток. Сохранены порядок при равных расстояниях и поддержка вложенных вызовов.
+- В отдельные классы вынесены разбор конфига, замеры трекера, отбор стеков работников, подключение Ledger и потоковое чтение снимков. Объединены счетчики фаз и имена свойств JVM.
+- На MC 26.3 и 26.2 прошло по 444 теста с обоими конфигами развертывания. Локальные Fabric-серверы с VMP выполнили по 1300 ускоренных тиков без зарегистрированных нарушений областей. Сетевых игроков не было.
+
+</details>
+
 ## 0.1.21 — 2026-12-24
 
 - **Defended `ChunkMap` tracking against foreign off-thread callers (`ChunkMapTrackingGuard`, `AreaChunkMapTrackingMixin`):**

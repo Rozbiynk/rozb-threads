@@ -24,6 +24,7 @@ import net.minecraft.world.phys.Vec3;
 import pw.rozb.mc.threads.PhaseTimer;
 import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.mixin.tracker.TrackerChunkMapAccess;
 import pw.rozb.mc.threads.mixin.tracker.TrackerNearbyAccess;
@@ -78,7 +79,7 @@ public final class TrackerPhase {
 	private final TrackerNearbyAccess acc;
 	private final ServerLevel level;
 	private final ChunkMap chunkMap;
-	private final String phAll, phPar, phSeq, phWait, phMainWork, phCheck, phStaging, phStep0, phCollect, phMap, phReplay;
+	private final TrackerTimings times;
 	private final TrackerCheck check;
 
 	// массивы фазы; после ошибки или таймаута рабочий мог остаться с ними — тогда фаза их больше не трогает
@@ -128,23 +129,9 @@ public final class TrackerPhase {
 	/** Пар в прошлом тике (сумма размеров наборов игроков) — для порога «мало работы». */
 	private int prevPairs = Integer.MAX_VALUE;
 	private int[] tickList = new int[256];
-	/**
-	 * Таймеры параллельного тика (в {@link PhaseTimer} — {@code трекер.*}). {@code трекер.staging} вложен в два других:
-	 * выпуск из staging идёт внутри {@code трекер.шаг0}, циклы staging режима compute — внутри
-	 * {@code трекер.проигрывание}; складывать staging с ними нельзя (так их и мерили в решении 52, значения сравнимы с
-	 * прежними замерами). Таймер пишется только в тиках, где его часть шла: иначе нули занижали бы среднее.
-	 */
-	private long parNanos, waitNanos, stagingNanos, step0Nanos, replayNanos;
-	/** Время главного потока в своей доле шагов пула (без ожидания барьера) — {@code трекер.главный}. */
-	private long mainWorkNanos;
-	/** Части шага 0 на главном потоке (путь с пулом): сбор номеров из карты VMP и обновление карты у сменивших чанк. */
-	private long collectNanos, mapNanos;
-	/** В этом тике шаг 0 шёл с пулом (мерились {@link #collectNanos}, {@link #mapNanos}); шло проигрывание compute. */
-	private boolean step0Pooled, replayed;
-
 	// ---- compute с тиком трекеров в пуле: ключ конфига "trackerPool" или свойство JVM (TrackerRuntime.poolTick)
 	/** Опыт для стенда с ботами: пакеты тика в пуле уходят прямо из рабочего потока, без буфера (порядок с парами не соблюдён). */
-	private static final boolean POOL_SEND_DIRECT = Boolean.getBoolean("rozb.threads.tracker.poolSendDirect");
+	private static final boolean POOL_SEND_DIRECT = ThreadsProps.flag(ThreadsProps.TRACKER_POOL_SEND_DIRECT);
 	/**
 	 * Фаза, у которой сейчас идёт шаг «тик трекеров» (миры тикают по очереди), — для главного потока как участника шага;
 	 * рабочие пула решают по своим полям ({@link SendRoute}). null — рассылка главного идёт как обычно.
@@ -175,18 +162,7 @@ public final class TrackerPhase {
 		this.acc = (TrackerNearbyAccess) host;
 		this.level = level;
 		this.chunkMap = chunkMap;
-		String dim = level.dimension().identifier().getPath();
-		phAll = "трекер " + dim;
-		phPar = "трекер.параллельно " + dim;
-		phSeq = "трекер.последовательно " + dim;
-		phWait = "трекер.ожидание " + dim;
-		phMainWork = "трекер.главный " + dim;
-		phCheck = "трекер.проверка " + dim;
-		phStaging = "трекер.staging " + dim;
-		phStep0 = "трекер.шаг0 " + dim;
-		phCollect = "трекер.шаг0.сбор " + dim;
-		phMap = "трекер.шаг0.карта " + dim;
-		phReplay = "трекер.проигрывание " + dim;
+		times = new TrackerTimings(level.dimension().identifier().getPath());
 		check = new TrackerCheck(acc, level, chunkMap);
 		st = new TrackerStaging(level, chunkMap, acc);
 	}
@@ -211,8 +187,7 @@ public final class TrackerPhase {
 		if (doCheck) doCheck = guardCheck(check::prepare);
 		PhaseTimer timer = ThreadsState.timer();
 		long t0 = timer.now();
-		parNanos = waitNanos = mainWorkNanos = stagingNanos = step0Nanos = replayNanos = collectNanos = mapNanos = 0;
-		step0Pooled = replayed = false;
+		times.reset();
 		boolean parallel = false;
 		try {
 			if (TrackerRuntime.parallelAllowed() && !abandoned) {
@@ -237,21 +212,7 @@ public final class TrackerPhase {
 			}
 		} finally {
 			long all = timer.now() - t0;
-			if (busy) timer.record(phAll, all);
-			if (busy) pw.rozb.mc.threads.debugreport.DebugReporter.phase(pw.rozb.mc.threads.debugreport.TickStats.Phase.TRACKER, all);
-			if (parallel && busy) {
-				timer.record(phPar, parNanos);
-				timer.record(phWait, waitNanos);
-				timer.record(phMainWork, mainWorkNanos);
-				timer.record(phSeq, all - parNanos);
-				timer.record(phStaging, stagingNanos);
-				timer.record(phStep0, step0Nanos);
-				if (step0Pooled) {
-					timer.record(phCollect, collectNanos);
-					timer.record(phMap, mapNanos);
-				}
-				if (replayed) timer.record(phReplay, replayNanos);
-			}
+			if (busy) times.finish(timer, all, parallel);
 			prevPairs = countPairs();
 			forgetPlayers();
 		}
@@ -261,7 +222,7 @@ public final class TrackerPhase {
 			long c0 = timer.now();
 			TrackerCheck.Result[] r = new TrackerCheck.Result[1];
 			if (guardCheck(() -> r[0] = check.run())) {
-				if (busy) timer.record(phCheck, timer.now() - c0);
+				if (busy) times.checked(timer, timer.now() - c0);
 				check.report(r[0], TrackerRuntime.strict()); // strict: исключение о нарушениях — намеренно, его печатает VMP
 			}
 		}
@@ -396,7 +357,7 @@ public final class TrackerPhase {
 	 * Меньше трекеров — обход шага 0 идёт на главном потоке: будить пул дороже. Свойство JVM стенда — чтобы сценарий с
 	 * парой сотен сущностей (эталон {@code tracker-same.py}) шёл путём с пулом.
 	 */
-	private static final int STEP0_PARALLEL_FROM = Math.max(0, Integer.getInteger("rozb.threads.tracker.step0From", 2048));
+	private static final int STEP0_PARALLEL_FROM = Math.max(0, ThreadsProps.intVal(ThreadsProps.TRACKER_STEP0_FROM, 2048));
 	private static final int STEP0_CHUNK = 256;
 
 	/**
@@ -417,7 +378,7 @@ public final class TrackerPhase {
 		acc.rozbThreads$ticketManager(dm);
 		long s0 = System.nanoTime();
 		st.release(check, checkBroken);
-		stagingNanos += System.nanoTime() - s0;
+		times.stagingNanos += System.nanoTime() - s0;
 		areaMap = acc.rozbThreads$areaMap();
 		epoch = TrackerRuntime.nextEpoch();
 		Reference2LongOpenHashMap<ChunkMap.TrackedEntity> t2c = acc.rozbThreads$tracker2ChunkPos();
@@ -426,7 +387,7 @@ public final class TrackerPhase {
 		if (TrackerRuntime.poolStep0() && t2c.size() >= STEP0_PARALLEL_FROM) {
 			// чтение позиции каждой сущности (промахи кэша на тысячах объектов) — по потокам пула: оно ничего общего не
 			// меняет, каждый номер пишет один поток; карту VMP и AreaMap после барьера меняет главный, только у сменивших чанк
-			step0Pooled = true;
+			times.step0Pooled = true;
 			final int ep = epoch;
 			long c0 = System.nanoTime();
 			final boolean raw = RawTable.usable(t2c);
@@ -457,7 +418,7 @@ public final class TrackerPhase {
 			}
 			final ChunkMarks moved = step0Moved;
 			moved.reset(n, STEP0_CHUNK);
-			collectNanos += System.nanoTime() - c0;
+			times.collectNanos += System.nanoTime() - c0;
 			TrackerPool.StepResult r = runStep(pool, PoolSteps.Kind.STEP0, "s0 позиции", n, STEP0_CHUNK, i -> {
 				ChunkMap.TrackedEntity t;
 				long was;
@@ -516,7 +477,7 @@ public final class TrackerPhase {
 						}
 					}
 				}
-				mapNanos += System.nanoTime() - m0;
+				times.mapNanos += System.nanoTime() - m0;
 			}
 		} else {
 			ensureSlots(t2c.size());
@@ -718,9 +679,9 @@ public final class TrackerPhase {
 		boolean poolTick = TrackerRuntime.poolTick() && TrackerRuntime.mode() == ThreadsConfig.TrackerMode.COMPUTE
 			&& TrackerRuntime.polymerOk();
 		long timeout = TrackerRuntime.TIMEOUT_MS * 1_000_000L;
-		long z0 = System.nanoTime(), par0 = parNanos;
+		long z0 = System.nanoTime(), par0 = times.parNanos;
 		boolean step0ok = step0(dm, pool, timeout);
-		step0Nanos += System.nanoTime() - z0 - (parNanos - par0);
+		times.step0Nanos += System.nanoTime() - z0 - (times.parNanos - par0);
 		if (!step0ok) {
 			// позиции и карта VMP уже обновлены: доделать тик исходным путём VMP (staging, цикл по игрокам)
 			abort = true;
@@ -770,17 +731,17 @@ public final class TrackerPhase {
 		if (poolTick) poolTickStep(pool, timeout);
 		long y0 = System.nanoTime();
 		computeReplay(poolTick);
-		replayNanos += System.nanoTime() - y0;
-		replayed = true;
+		times.replayNanos += System.nanoTime() - y0;
+		times.replayed = true;
 	}
 
 	private TrackerPool.StepResult runStep(TrackerPool pool, PoolSteps.Kind kind, String name, int items, int chunk,
 			TrackerPool.Task task, long timeout) {
 		long t = System.nanoTime();
 		TrackerPool.StepResult r = pool.run(name, items, chunk, task, timeout);
-		parNanos += System.nanoTime() - t;
-		waitNanos += r.waitNanos();
-		mainWorkNanos += r.mainNanos();
+		times.parNanos += System.nanoTime() - t;
+		times.waitNanos += r.waitNanos();
+		times.mainWorkNanos += r.mainNanos();
 		if (items > 0) {
 			TrackerStats stats = TrackerRuntime.stats();
 			stats.step(r.busyThreads());
@@ -797,7 +758,7 @@ public final class TrackerPhase {
 		}
 		long s0 = System.nanoTime();
 		int ticked = st.replay(farSync);
-		stagingNanos += System.nanoTime() - s0;
+		times.stagingNanos += System.nanoTime() - s0;
 		replay.plain(acts, playerCount, seen, epoch, order, replayOps);
 		TrackerRuntime.stats().parallel(playerCount, replay.pairs, ticked + replay.ticked, replay.flips, replay.removes,
 			st.stagedN);
@@ -1143,7 +1104,7 @@ public final class TrackerPhase {
 		boolean anyQ = TrackerRuntime.anyQuarantined();
 		long s0 = System.nanoTime();
 		int ticked = st.replayPooled(anyQ, farSync, slotCount, sendBuf, TrackerPhase::sendBuffered);
-		stagingNanos += System.nanoTime() - s0;
+		times.stagingNanos += System.nanoTime() - s0;
 		replay.pooled(acts, playerCount, met, epoch, order, pooled, tickRange, anyQ, replayOps);
 		// буферы, до которых проигрывание не дошло (карантин), следующему тику остаться не должны: номера раздаются заново
 		for (int i = 0; i < pooledN; i++) sendBuf.drop(tickList[i]);

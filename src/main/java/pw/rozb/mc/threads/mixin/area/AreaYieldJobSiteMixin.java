@@ -2,7 +2,6 @@ package pw.rozb.mc.threads.mixin.area;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
@@ -13,7 +12,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
+
+import java.util.Optional;
 
 /**
  * Этап 2.2: безработный житель с будущим рабочим местом ({@code POTENTIAL_JOB_SITE}) каждый тик читает тип POI по
@@ -30,7 +30,7 @@ public abstract class AreaYieldJobSiteMixin {
 	private static Optional<Holder<PoiType>> rozbThreads$farPotentialJobSite(PoiManager poi, BlockPos pos,
 		Operation<Optional<Holder<PoiType>>> original) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork() || AreaGrid.owns(w.area(),
-			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), AreaRuntime.areaSize())) {
+			SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()), w.areaSize())) {
 			return original.call(poi, pos);
 		}
 		return Optional.empty();

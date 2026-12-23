@@ -41,7 +41,7 @@ is a single `WARN` line in the log and a line in `/threads`.
 | **Async** | Areas (stage 2) and the tracker phase are not enabled: both mods take over the same parts of the tick. The caches work. Use one or the other |
 | **Fabrolia** | A mod of the same kind (ticks entities, spawning and the tracker by its own regions). Nothing that hooks into the tick is enabled: stages 1 and 2, the spawn state cache, the spread autosave. Not tested together; use one or the other |
 | **Moonrise** | Stage 2 is not enabled (Moonrise rewrites the chunk system). Moonrise itself is incompatible with C2ME and VMP |
-| **fabric-per-player-spawns** | Stage 2 and the spawn state cache are not enabled: with stage 2 it crashes in an area thread, with the cache its counters double |
+| **fabric-per-player-spawns** | Compatible. Separate counters track each player, and reusing a spawn state resets those counters. |
 
 Known thread-safety problems of other mods that rozb-threads works around itself: Alternate Current, Lithium,
 lazy-ai, Ledger, VMP, Carpet counters (`/spawn tracking`, `/profile`, `hopperCounters` and similar — while they are
@@ -82,7 +82,7 @@ at all, the mod runs with the defaults. The mod never overwrites an existing `co
 | `stages.tracker` | `true` | the entity tracker phase (who sees whom) on several threads, `compute` mode (`trackerMode`): packets are sent from the main thread in the original order. VMP only; without VMP it stays off |
 | `trackerPool` | `true` | tracker ticks also run in the pool |
 | `stages.entities` | `true` | stage 2: entities and chunks by areas — the main speed-up |
-| `areaChunkCache`, `fastLayouts`, `spawnCapSkip` | `true` | stage 2 speed-ups (about 5 ms of tick with 90 players in our measurements); `spawnCapSkip` works only with VMP |
+| `areaChunkCache`, `fastLayouts`, `spawnCapSkip` | `true` | Worker chunk cache, reuse of chunk layouts and their scheduling order, and spawn checks. Only `spawnCapSkip` requires VMP. |
 | `globalMobCap` | `false` | optional world-wide vanilla mob cap on top of per-area and per-player caps: keeps total entity counts at vanilla levels (useful with tight heaps), at the cost of large mob farms suppressing spawns elsewhere as in vanilla |
 | `autosave.spread`, `autosave.spreadSeconds`, `autosave.spreadEntities`, `autosave.spreadPlayers`, `autosave.asyncFiles` | `true`, `30`, `true`, `true`, `true` | spread autosave: every 5 minutes changed block chunks, entity chunks (`spreadEntities`), and online player files (`spreadPlayers`) are written evenly over 30 seconds instead of in one tick, while GZIP compression and `fsync` of player `<uuid>.dat` and world `level.dat` writes (`asyncFiles`, works even when `spread` is off and is safe alongside other mods' `PlayerDataStorage` hooks) run on a bounded background I/O thread with barriers before loads, `/save-all`, and shutdown (`/save-all`, player disconnect, chunk unload, and graceful stop still save immediately). Removes the autosave tick spike; the cost (also noted in `autosave._note` in the config) is a window of possible data loss on an unexpected crash that is longer by those 30 seconds |
 | `fixes.vmpGhostViewers` | `true` | VMP fix: a player who left the world is removed from all entity trackers. VMP only |

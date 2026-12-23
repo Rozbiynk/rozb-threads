@@ -168,20 +168,20 @@ class MainReasonsTest {
 
 	@Test
 	void displayAndForeignSubclassesGoToMainThread() {
-		assertEquals("дисплей", AreaEntities.group(net.minecraft.world.entity.Display.TextDisplay.class));
-		assertEquals("дисплей", AreaEntities.group(net.minecraft.world.entity.Display.ItemDisplay.class));
-		assertEquals("дисплей", AreaEntities.group(net.minecraft.world.entity.Display.BlockDisplay.class));
-		assertEquals("дисплей", AreaEntities.group(FakeTextDisplay.class));
-		assertEquals("не-ванильный класс", AreaEntities.group(FakeArmorStand.class));
+		assertEquals("дисплей", EntityClassRules.group(net.minecraft.world.entity.Display.TextDisplay.class));
+		assertEquals("дисплей", EntityClassRules.group(net.minecraft.world.entity.Display.ItemDisplay.class));
+		assertEquals("дисплей", EntityClassRules.group(net.minecraft.world.entity.Display.BlockDisplay.class));
+		assertEquals("дисплей", EntityClassRules.group(FakeTextDisplay.class));
+		assertEquals("не-ванильный класс", EntityClassRules.group(FakeArmorStand.class));
 		// подкласс ServerPlayer (например Carpet bot) остаётся в группе "игрок"
-		assertEquals("игрок", AreaEntities.group(net.minecraft.server.level.ServerPlayer.class));
-		assertEquals("игрок", AreaEntities.group(FakePlayer.class));
+		assertEquals("игрок", EntityClassRules.group(net.minecraft.server.level.ServerPlayer.class));
+		assertEquals("игрок", EntityClassRules.group(FakePlayer.class));
 		// обычная ванильная сущность идёт в область
-		assertNull(AreaEntities.group(net.minecraft.world.entity.decoration.ArmorStand.class));
+		assertNull(EntityClassRules.group(net.minecraft.world.entity.decoration.ArmorStand.class));
 	}
 
 	@Test
 	void endCrystalGoesToMainThread() {
-		assertEquals("кристалл Энда", AreaEntities.group(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class));
+		assertEquals("кристалл Энда", EntityClassRules.group(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class));
 	}
 }

@@ -2,7 +2,6 @@ package pw.rozb.mc.threads.mixin.area;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import java.util.Optional;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
@@ -14,7 +13,8 @@ import org.spongepowered.asm.mixin.Mixin;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
+
+import java.util.Optional;
 
 /**
  * Этап 2.2: житель бросает путь к будущему рабочему месту ({@code GoToPotentialJobSite.stop}) — отдаёт билет POI по
@@ -43,7 +43,7 @@ public abstract class AreaPotentialJobSiteMixin {
 		}
 		GlobalPos at = memory.get();
 		if (at.dimension() == level.dimension() && AreaGrid.owns(w.area(), SectionPos.blockToSectionCoord(at.pos().getX()),
-			SectionPos.blockToSectionCoord(at.pos().getZ()), AreaRuntime.areaSize())) {
+			SectionPos.blockToSectionCoord(at.pos().getZ()), w.areaSize())) {
 			original.call(level, body, timestamp);
 			return;
 		}

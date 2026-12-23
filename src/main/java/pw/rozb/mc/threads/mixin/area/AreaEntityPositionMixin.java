@@ -11,7 +11,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 import pw.rozb.mc.threads.area.AreaSpawn;
 import pw.rozb.mc.threads.area.AreaViolations;
 
@@ -37,7 +36,7 @@ public abstract class AreaEntityPositionMixin {
 		Entity self = (Entity) (Object) this;
 		if (self instanceof ServerPlayer && (x != self.getX() || z != self.getZ())) AreaSpawn.playerMoved();
 		int cx = SectionPos.blockToSectionCoord(x), cz = SectionPos.blockToSectionCoord(z);
-		if (!AreaGrid.owns(w.area(), cx, cz, AreaRuntime.areaSize())) AreaViolations.chunk(w, cx, cz, "перемещение сущности "
+		if (!AreaGrid.owns(w.area(), cx, cz, w.areaSize())) AreaViolations.chunk(w, cx, cz, "перемещение сущности "
 			+ self.getType().toShortString());
 	}
 }

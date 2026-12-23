@@ -40,7 +40,7 @@ public abstract class AreaSectionStorageMixin<R, P> {
 	private void rozbThreads$checkLock(long sectionPos, CallbackInfoReturnable<Optional<R>> cir) {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
 		int cx = SectionPos.x(sectionPos), cz = SectionPos.z(sectionPos);
-		if (!AreaGrid.owns(w.area(), cx, cz, AreaRuntime.areaSize())) AreaViolations.chunk(w, cx, cz, "обращение к POI");
+		if (!AreaGrid.owns(w.area(), cx, cz, w.areaSize())) AreaViolations.chunk(w, cx, cz, "обращение к POI");
 	}
 
 	@WrapMethod(method = "unpackChunk(Lnet/minecraft/world/level/ChunkPos;)V", require = 1)

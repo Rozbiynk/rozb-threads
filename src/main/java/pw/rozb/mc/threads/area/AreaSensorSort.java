@@ -25,16 +25,12 @@ public final class AreaSensorSort {
 		R apply(Object[] candidates, int size);
 	}
 
-	private static final int MAX_RETAINED_CANDIDATES = 256;
 	private static final int MAX_RETAINED_WORKSPACE = 4096;
 	private static final int INSERTION_THRESHOLD = 32;
 	private static final int MERGE_THRESHOLD = 256;
 	private static final int MERGE_RUN = 16;
 
 	private static final Object[] EMPTY = new Object[0];
-	/** Свободный буфер снимка; {@code null} пока заимствован (защита от реентерабельных вызовов). */
-	private static final ThreadLocal<Object[]> IDLE = ThreadLocal.withInitial(() -> EMPTY);
-	/** Свободный рабочий набор потока; {@code null} пока заимствован. */
 	private static final ThreadLocal<Workspace> WS = ThreadLocal.withInitial(Workspace::new);
 
 	private AreaSensorSort() {
@@ -42,35 +38,36 @@ public final class AreaSensorSort {
 
 	/**
 	 * Сортирует снимок {@code list} по расстоянию до {@code origin} и передаёт его в {@code action}.
-	 * Для обычных {@link ArrayList} до 256 элементов буфер снимка берётся из {@link ThreadLocal} без аллокации.
+	 * Для обычных {@link ArrayList} до 4096 элементов повторно используем буфер потока, если он свободен.
 	 */
 	public static <E extends Entity, R> R selectNearest(List<E> list, Entity origin, CandidateAction<R> action) {
 		int size = list.size();
 		if (size == 0) return action.apply(EMPTY, 0);
 		double tx = origin.getX(), ty = origin.getY(), tz = origin.getZ();
-		if (list.getClass() == ArrayList.class && size <= MAX_RETAINED_CANDIDATES) {
-			Object[] scratch = IDLE.get();
+		if (list.getClass() == ArrayList.class && size <= MAX_RETAINED_WORKSPACE) {
+			Workspace local = WS.get();
+			Object[] scratch = local.snapshot;
 			if (scratch != null) {
-				if (scratch.length < size) scratch = new Object[Math.min(MAX_RETAINED_CANDIDATES, nextPow2(size))];
-				IDLE.set(null);
+				if (scratch.length < size) scratch = new Object[nextPow2(size)];
+				local.snapshot = null;
 				try {
 					Object[] snapshot = list.toArray(scratch);
 					int actualSize = (snapshot == scratch) ? size : snapshot.length;
-					sortEntities(snapshot, actualSize, tx, ty, tz);
+					sortEntities(snapshot, actualSize, tx, ty, tz, local);
 					return action.apply(snapshot, actualSize);
 				} finally {
 					Arrays.fill(scratch, 0, Math.min(size, scratch.length), null);
-					IDLE.set(scratch);
+					local.snapshot = scratch;
 				}
 			}
 		}
 		Object[] snapshot = list.toArray();
-		sortEntities(snapshot, snapshot.length, tx, ty, tz);
+		sortEntities(snapshot, snapshot.length, tx, ty, tz, WS.get());
 		return action.apply(snapshot, snapshot.length);
 	}
 
 	/**
-	 * Сортирует {@code list} на месте по расстоянию до {@code origin} без аллокации для {@code <= 256} элементов.
+	 * Сортирует {@code list} на месте по расстоянию до {@code origin} с теми же буферами, что и {@link #selectNearest}.
 	 */
 	public static <E extends Entity> void sortInPlace(List<E> list, Entity origin) {
 		int size = list.size();
@@ -97,7 +94,7 @@ public final class AreaSensorSort {
 		for (int i = 0; i < n; i++) list.set(i, (E) candidates[i]);
 	}
 
-	private static void sortEntities(Object[] items, int size, double tx, double ty, double tz) {
+	private static void sortEntities(Object[] items, int size, double tx, double ty, double tz, Workspace local) {
 		if (size <= 1) return;
 		if (size == 2) {
 			Entity e0 = (Entity) items[0], e1 = (Entity) items[1];
@@ -109,10 +106,9 @@ public final class AreaSensorSort {
 			}
 			return;
 		}
-		Workspace local = WS.get();
-		boolean borrowed = size <= MAX_RETAINED_WORKSPACE && local != null;
+		boolean borrowed = size <= MAX_RETAINED_WORKSPACE && !local.busy;
 		Workspace ws = borrowed ? local : new Workspace();
-		if (borrowed) WS.set(null);
+		if (borrowed) local.busy = true;
 		try {
 			long[] bits = ws.ensureBits(size);
 			Entity firstE = (Entity) items[0];
@@ -127,7 +123,7 @@ public final class AreaSensorSort {
 			}
 			sortByBits(items, bits, size, ws, orDiff);
 		} finally {
-			if (borrowed) WS.set(ws);
+			if (borrowed) local.busy = false;
 		}
 	}
 
@@ -150,9 +146,9 @@ public final class AreaSensorSort {
 			return;
 		}
 		Workspace local = WS.get();
-		boolean borrowed = size <= MAX_RETAINED_WORKSPACE && local != null;
+		boolean borrowed = size <= MAX_RETAINED_WORKSPACE && !local.busy;
 		Workspace ws = borrowed ? local : new Workspace();
-		if (borrowed) WS.set(null);
+		if (borrowed) local.busy = true;
 		try {
 			long[] bits = ws.ensureBits(size);
 			T firstItem = (T) items[0];
@@ -169,7 +165,7 @@ public final class AreaSensorSort {
 			}
 			sortByBits(items, bits, size, ws, orDiff);
 		} finally {
-			if (borrowed) WS.set(ws);
+			if (borrowed) local.busy = false;
 		}
 	}
 
@@ -322,6 +318,8 @@ public final class AreaSensorSort {
 	}
 
 	private static final class Workspace {
+		Object[] snapshot = EMPTY;
+		boolean busy;
 		long[] bits;
 		long[] bufBits;
 		Object[] objBuf;

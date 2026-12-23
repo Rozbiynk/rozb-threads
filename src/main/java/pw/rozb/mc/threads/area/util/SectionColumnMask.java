@@ -18,6 +18,12 @@ import java.util.Arrays;
  * замком структуры хранилища. Чистая Java.
  */
 public final class SectionColumnMask {
+	/** Координаты вне диапазона SectionPos при упаковке совпадут с другой секцией. */
+	public static boolean single(int x0, int y0, int z0, int x1, int y1, int z1) {
+		return x0 == x1 && y0 == y1 && z0 == z1
+			&& (x0 << 10 >> 10) == x0 && (z0 << 10 >> 10) == z0 && (y0 << 12 >> 12) == y0;
+	}
+
 	@FunctionalInterface
 	public interface IntStopConsumer {
 		/** Вернуть {@code false}, чтобы остановить обход. */

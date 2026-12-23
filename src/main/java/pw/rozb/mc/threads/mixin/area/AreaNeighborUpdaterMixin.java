@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.Unique;
 import pw.rozb.mc.threads.area.AreaBarrier;
 import pw.rozb.mc.threads.area.AreaNeighborChains;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: соседские обновления — на поток, а не на мир (как у ShreddedPaper). У ванильного
@@ -44,7 +43,7 @@ public abstract class AreaNeighborUpdaterMixin {
 		if (rozbThreads$ofThread) {
 			// очередь потока области: обновление у края замка уходит на барьер вместе со всем, что оно породит
 			AreaPhase.Worker w = AreaPhase.currentWorker();
-			if (w != null && w.inWork() && !AreaNeighborChains.fits(w.area(), pos.getX(), pos.getZ(), AreaRuntime.areaSize())) {
+			if (w != null && w.inWork() && !AreaNeighborChains.fits(w.area(), pos.getX(), pos.getZ(), w.areaSize())) {
 				AreaNeighborChains.deferred();
 				BlockPos at = pos.immutable();
 				AreaBarrier.blocks(() -> ((AreaNeighborUpdaterAccess) ((AreaLevelNeighborUpdaterAccess) level).rozbThreads$neighborUpdater())

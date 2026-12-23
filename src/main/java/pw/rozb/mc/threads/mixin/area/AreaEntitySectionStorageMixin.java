@@ -22,7 +22,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 import pw.rozb.mc.threads.area.AreaViolations;
 import pw.rozb.mc.threads.area.util.ConcurrentLong2ObjectMap;
 import pw.rozb.mc.threads.area.util.ConcurrentLongSortedSet;
@@ -121,7 +120,7 @@ public abstract class AreaEntitySectionStorageMixin<T extends EntityAccess> {
 		int y1 = SectionPos.posToSectionCoord(bb.maxY + 0.0);
 		int z1 = SectionPos.posToSectionCoord(bb.maxZ + 2.0);
 		if (Thread.currentThread() instanceof AreaPhase.Worker w && w.inWork()) {
-			int size = AreaRuntime.areaSize();
+			int size = w.areaSize();
 			if (!AreaGrid.owns(w.area(), x0, z0, size)) AreaViolations.chunk(w, x0, z0, "выборка сущностей");
 			else if (!AreaGrid.owns(w.area(), x1, z1, size)) AreaViolations.chunk(w, x1, z1, "выборка сущностей");
 		}
@@ -132,6 +131,10 @@ public abstract class AreaEntitySectionStorageMixin<T extends EntityAccess> {
 			return;
 		}
 		// ванильный порядок SectionPos.asLong: по x, внутри x сначала z >= 0 по возрастанию, затем z < 0 по возрастанию
+		if (SectionColumnMask.single(x0, y0, z0, x1, y1, z1)) {
+			rozbThreads$visitSection(x0, y0, z0, output);
+			return;
+		}
 		int zPosLo = Math.max(z0, 0);
 		int zNegHi = Math.min(z1, -1);
 		for (int x = x0; x <= x1; x++) {

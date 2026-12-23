@@ -13,14 +13,15 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LocalMobCapCalculator;
 import net.minecraft.world.level.NaturalSpawner;
-import pw.rozb.mc.threads.debugreport.DebugReporter;
-import pw.rozb.mc.threads.debugreport.TickStats;
-import pw.rozb.mc.threads.mixin.area.AreaLocalMobCapAccess;
-import pw.rozb.mc.threads.mixin.area.AreaMobCountsAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.gamerules.GameRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsProps;
+import pw.rozb.mc.threads.debugreport.DebugReporter;
+import pw.rozb.mc.threads.debugreport.TickStats;
+import pw.rozb.mc.threads.mixin.area.AreaLocalMobCapAccess;
+import pw.rozb.mc.threads.mixin.area.AreaMobCountsAccess;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -44,7 +45,7 @@ import java.util.function.Consumer;
 public final class AreaChunks {
 	private static final Logger LOG = LoggerFactory.getLogger("rozb-threads");
 	private static final int REPORT_PERIOD = 1200;
-	private static volatile boolean globalMobCap = Boolean.getBoolean("rozb.threads.area.globalMobCap");
+	private static volatile boolean globalMobCap = ThreadsProps.flag(ThreadsProps.AREA_GLOBAL_MOB_CAP);
 	private static final int[] beforeGlobal = new int[MobCategory.values().length];
 
 	private AreaChunks() {
@@ -52,7 +53,7 @@ public final class AreaChunks {
 
 	/** Включить или выключить общий ванильный лимит мобов мира ({@code globalMobCap}). */
 	public static void configure(boolean globalCap) {
-		globalMobCap = globalCap || Boolean.getBoolean("rozb.threads.area.globalMobCap");
+		globalMobCap = globalCap || ThreadsProps.flag(ThreadsProps.AREA_GLOBAL_MOB_CAP);
 	}
 
 	/** Состояния спавна областей одного мира. Меняет только главный поток вне фазы; поток области берёт своё. */
@@ -101,13 +102,13 @@ public final class AreaChunks {
 	/**
 	 * Раскладки без лишней работы (ключ {@code "fastLayouts": true}, поле
 	 * {@link pw.rozb.mc.threads.ThreadsConfig#fastLayouts()}, или свойство JVM {@code -Drozb.threads.area.fastLayouts=true};
-	 * по умолчанию выключено): раскладка чанков по областям берётся прошлая, если записаны те же чанки в том же порядке
-	 * ({@link AreaLayout}), проверка скорости сущностей перед раскладкой сущностей идёт в пуле ({@link AreaEntities}).
+	 * по умолчанию включено): раскладка чанков по областям берётся прошлая, если записаны те же чанки в том же порядке
+	 * ({@link AreaLayout}), включая порядок раздачи областей.
 	 */
 	static final boolean FAST_LAYOUTS = configKey(pw.rozb.mc.threads.ThreadsConfig::fastLayouts)
-		|| Boolean.getBoolean("rozb.threads.area.fastLayouts");
+		|| ThreadsProps.flag(ThreadsProps.AREA_FAST_LAYOUTS);
 	/** Самопроверка: каждый тик, когда раскладка взята прошлая, сверить её с полной пересборкой; расхождение — ERROR. */
-	private static final boolean LAYOUT_CHECK = Boolean.getBoolean("rozb.threads.area.layoutCheck");
+	private static final boolean LAYOUT_CHECK = ThreadsProps.flag(ThreadsProps.AREA_LAYOUT_CHECK);
 
 	static boolean configKey(java.util.function.Predicate<pw.rozb.mc.threads.ThreadsConfig> key) {
 		try {
@@ -128,7 +129,7 @@ public final class AreaChunks {
 	 * по умолчанию выключено.
 	 */
 	static final boolean SPAWN_SKIP = configKey(pw.rozb.mc.threads.ThreadsConfig::spawnCapSkip)
-		|| Boolean.getBoolean("rozb.threads.area.spawnCapSkip");
+		|| ThreadsProps.flag(ThreadsProps.AREA_SPAWN_CAP_SKIP);
 
 	/** Прошлая раскладка чанков мира ({@link #FAST_LAYOUTS}). Главный поток. */
 	private static final Map<ServerLevel, AreaLayout<LevelChunk>> LAYOUTS = new WeakHashMap<>();
@@ -143,9 +144,8 @@ public final class AreaChunks {
 	private static int tickSpeed;
 	private static NaturalSpawner.SpawnState passed;
 
-	private static long ticks, areasSum, parallelSum, spawnSum, tickSum, phaseNanos, maxPhaseNanos, safepoints, barrierSum;
-	// замер фазы только по тикам, где области были (остальные миры пустые и среднее размывают)
-	private static long workTicks, workNanosSum, maxAreaNanosSum;
+	private static long ticks, spawnSum, tickSum, barrierSum;
+	private static final AreaWorkStats WORK = new AreaWorkStats();
 
 	/** Освободить кэши и буферы фазы чанков при остановке сервера (явный lifecycle). */
 	static void reset() {
@@ -330,7 +330,7 @@ public final class AreaChunks {
 	/** Сколько раз подряд счёт внутри {@code createState} не сошёлся; после {@link #FAST_GIVE_UP} — только второй обход. */
 	private static int fastMismatches;
 	private static final int FAST_GIVE_UP = 3;
-	private static final boolean CHECK_FAST = Boolean.getBoolean("rozb.threads.checkMobCount");
+	private static final boolean CHECK_FAST = ThreadsProps.flag(ThreadsProps.CHECK_MOB_COUNT);
 
 	/**
 	 * Сверять параллельный счёт мобов с ванильным при каждом пересчёте: свойство стенда или {@code strict} (инвариант
@@ -388,7 +388,7 @@ public final class AreaChunks {
 	}
 
 	/** Счёт на потоках пула ({@link MobCountPass}); выключается ключом {@code -Drozb.threads.parallelMobCount=false}. */
-	private static final boolean PARALLEL = !"false".equals(System.getProperty("rozb.threads.parallelMobCount"));
+	private static final boolean PARALLEL = ThreadsProps.flagDefaultTrue(ThreadsProps.PARALLEL_MOB_COUNT);
 	/** Раз во столько пересчётов параллельный счёт сверяется с ванильным обходом и на живом. */
 	private static final int PARALLEL_CHECK_EVERY = 1024;
 	private static final Map<ServerLevel, MobCountPass> PASSES = new WeakHashMap<>();
@@ -600,10 +600,7 @@ public final class AreaChunks {
 		phase.serial(serial);
 		boolean skipHere = skip;
 		// вес области — чанки спавна (попытка спавна дороже случайных тиков) и чанки блоков
-		long[] order = AreaOrder.heavyFirst(layout.areas(), a -> {
-			int k = layout.indexOf(a);
-			return layout.spawnCount(k) * 2 + layout.tickCount(k);
-		});
+		long[] order = layout.heavyFirst();
 		boolean debug = DebugReporter.on();
 		String dim = debug ? level.dimension().identifier().toString() : null;
 		if (debug) DebugReporter.phaseDim(dim);
@@ -648,16 +645,9 @@ public final class AreaChunks {
 		// strict: инварианты на барьере фазы чанков
 		AreaInvariants.afterChunks(level, order);
 		ticks++;
-		areasSum += r.areas();
-		parallelSum += r.maxParallel();
+		WORK.record(r);
 		spawnSum += spawnChunks.size();
 		tickSum += tickChunks.size();
-		safepoints += r.safepoints();
-		phaseNanos += r.nanos();
-		maxPhaseNanos = Math.max(maxPhaseNanos, r.nanos());
-		workTicks++;
-		workNanosSum += r.workNanos();
-		maxAreaNanosSum += r.maxAreaNanos();
 		spawnChunks.clear();
 		tickChunks.clear();
 		if (ticks >= REPORT_PERIOD) report();
@@ -727,20 +717,16 @@ public final class AreaChunks {
 		String line = org.slf4j.helpers.MessageFormatter.arrayFormat("Тик чанков по областям за {} тиков миров: чанков спавна на тик {}, чанков блоков {}; областей {}, одновременно "
 				+ "до {}; фаза {} мс в среднем, худшая {} мс; записей барьера {}; точек безопасности {}; в тиках с областями ({}): фаза {} мс, работа "
 				+ "потоков {} мс, самая долгая область {} мс",
-			new Object[] {ticks, avg(spawnSum), avg(tickSum), avg(areasSum), avg(parallelSum), String.format("%.2f", phaseNanos / 1e6 / ticks),
-			String.format("%.2f", maxPhaseNanos / 1e6), avg(barrierSum), safepoints, workTicks, perWork(phaseNanos), perWork(workNanosSum), perWork(maxAreaNanosSum)}).getMessage();
+			new Object[] {ticks, avg(spawnSum), avg(tickSum), avg(WORK.areas), avg(WORK.parallel), String.format("%.2f", WORK.nanos / 1e6 / ticks),
+			String.format("%.2f", WORK.peakNanos / 1e6), avg(barrierSum), WORK.safepoints, WORK.runs, WORK.perRun(WORK.nanos), WORK.perRun(WORK.workerNanos), WORK.perRun(WORK.longestNanos)}).getMessage();
 		line += "; " + AreaSpawn.report(ticks);
 		if (SPAWN_SKIP) line += "; " + AreaSpawnSkip.report(ticks);
 		if (FAST_LAYOUTS) line += String.format("; раскладка чанков: пересборок %.2f на тик", (double) layoutBuilds / Math.max(1, ticks));
 		LOG.info(line);
 		AreaGate.chunksLine(line);
-		ticks = areasSum = parallelSum = spawnSum = tickSum = phaseNanos = maxPhaseNanos = safepoints = barrierSum = 0;
+		ticks = spawnSum = tickSum = barrierSum = 0;
+		WORK.reset();
 		layoutBuilds = 0;
-		workTicks = workNanosSum = maxAreaNanosSum = 0;
-	}
-
-	private static String perWork(long nanos) {
-		return String.format("%.2f", nanos / 1e6 / Math.max(1, workTicks));
 	}
 
 	private static String avg(long sum) {

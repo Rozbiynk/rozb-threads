@@ -2,7 +2,6 @@ package pw.rozb.mc.threads.area;
 
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import net.minecraft.server.level.ServerChunkCache;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LocalMobCapCalculator;
@@ -10,10 +9,10 @@ import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsProps;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -59,7 +58,7 @@ public final class AreaSpawnSkip {
 	/** Самая маленькая область, при которой игрок у одной области не стоит в замке другой, тикающей одновременно. */
 	static final int MIN_AREA = 8;
 	private static final int MAX_CATEGORIES = 16;
-	private static final boolean CHECK = Boolean.getBoolean("rozb.threads.area.spawnSkipCheck");
+	private static final boolean CHECK = ThreadsProps.flag(ThreadsProps.AREA_SPAWN_SKIP_CHECK);
 
 	private static final LongAdder CHUNKS = new LongAdder(), SKIPPED = new LongAdder(), DROPPED = new LongAdder();
 	private static final AtomicLong MISMATCHES = new AtomicLong();

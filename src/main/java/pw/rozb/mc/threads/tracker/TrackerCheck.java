@@ -16,6 +16,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.phys.Vec3;
 import pw.rozb.mc.threads.RozbThreads;
+import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.mixin.tracker.TrackerChunkMapAccess;
 import pw.rozb.mc.threads.mixin.tracker.TrackerNearbyAccess;
@@ -50,7 +51,7 @@ import java.util.Set;
  */
 final class TrackerCheck {
 	/** В {@code soft} (живой) — раз в минуту: полная проверка стоит 3–5 мс на мир с толпой. Свойство JVM для смены. */
-	static final int SOFT_PERIOD = Math.max(1, Integer.getInteger("rozb.threads.tracker.softCheckPeriod", 1200));
+	static final int SOFT_PERIOD = Math.max(1, ThreadsProps.intVal(ThreadsProps.TRACKER_SOFT_CHECK_PERIOD, 1200));
 	private static final int KEEP_EXAMPLES = 3;
 
 	/**

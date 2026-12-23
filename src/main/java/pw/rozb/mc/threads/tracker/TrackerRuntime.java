@@ -10,6 +10,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
 
@@ -45,18 +46,18 @@ public final class TrackerRuntime {
 	//$ public static final String VMP_VERSION = "0.2.0+beta.7.236+26.2";
 	//#endif
 	/** Сколько ждать барьер после своей доли, мс (свойство JVM для стенда). */
-	static final long TIMEOUT_MS = Long.getLong("rozb.threads.tracker.timeoutMs", 5000L);
+	static final long TIMEOUT_MS = ThreadsProps.longVal(ThreadsProps.TRACKER_TIMEOUT_MS, 5000L);
 	/**
 	 * Порог: меньше пар «игрок — трекер» в прошлом тике мира — фаза идёт исходным путём без пула (раздача и барьер
 	 * дороже самой работы). Свойство JVM для стенда; 0 — всегда параллельно.
 	 */
-	static final int MIN_PAIRS = Integer.getInteger("rozb.threads.tracker.minPairs", 2000);
-	private static final boolean STRICT_VMP_VERSION = Boolean.getBoolean("rozb.threads.tracker.strictVmpVersion");
+	static final int MIN_PAIRS = ThreadsProps.intVal(ThreadsProps.TRACKER_MIN_PAIRS, 2000);
+	private static final boolean STRICT_VMP_VERSION = ThreadsProps.flag(ThreadsProps.TRACKER_STRICT_VMP_VERSION);
 	/**
 	 * Сколько рабочий пула ждёт следующий шаг активно, прежде чем заснуть, мкс ({@link TrackerPool}); свойство JVM
 	 * стенда, 0 (по умолчанию) — сразу засыпает, как раньше.
 	 */
-	static final long SPIN_MICROS = Math.max(0, Math.min(2000, Long.getLong("rozb.threads.tracker.spinMicros", 0L)));
+	static final long SPIN_MICROS = Math.max(0, Math.min(2000, ThreadsProps.longVal(ThreadsProps.TRACKER_SPIN_MICROS, 0L)));
 
 	private static final TrackerStats STATS = ThreadsState.tracker();
 	private static final AtomicInteger EPOCH = new AtomicInteger();
@@ -108,9 +109,9 @@ public final class TrackerRuntime {
 	}
 
 	/** Свойство JVM стенда: тик трекеров зоны в пуле (как {@code "trackerPool": true}, но без шага 0). */
-	static final String POOL_TICK_PROPERTY = "rozb.threads.tracker.poolTick";
+	static final String POOL_TICK_PROPERTY = ThreadsProps.TRACKER_POOL_TICK;
 	/** Свойство JVM стенда: обход шага 0 в пуле (как {@code "trackerPool": true}, но без тика трекеров). */
-	static final String POOL_STEP0_PROPERTY = "rozb.threads.tracker.poolStep0";
+	static final String POOL_STEP0_PROPERTY = ThreadsProps.TRACKER_POOL_STEP0;
 	private static volatile boolean poolTick, poolStep0;
 
 	/** Режим {@code compute}: тик трекеров зоны ({@code tryTick}, {@code updatePosition}) — в пуле, пакеты — через буфер. */

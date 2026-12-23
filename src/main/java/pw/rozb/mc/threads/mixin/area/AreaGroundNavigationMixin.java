@@ -14,7 +14,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pw.rozb.mc.threads.area.AreaGrid;
 import pw.rozb.mc.threads.area.AreaPhase;
-import pw.rozb.mc.threads.area.AreaRuntime;
 
 /**
  * Этап 2.2: путь к далёкой цели . Наземная навигация перед поиском пути читает
@@ -34,7 +33,7 @@ public abstract class AreaGroundNavigationMixin extends PathNavigation {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
 		int x = SectionPos.blockToSectionCoord(pos.getX());
 		int z = SectionPos.blockToSectionCoord(pos.getZ());
-		if (AreaGrid.owns(w.area(), x, z, AreaRuntime.areaSize())) return;
+		if (AreaGrid.owns(w.area(), x, z, w.areaSize())) return;
 		cir.setReturnValue(createPath(ImmutableSet.of(pos), 8, false, reach));
 	}
 }
