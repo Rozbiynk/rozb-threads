@@ -1,5 +1,6 @@
 package pw.rozb.mc.threads.mixin.area;
 
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -21,7 +22,8 @@ import pw.rozb.mc.threads.debugreport.DebugReporter;
  * <p>Обычно {@code ServerLevel.EntityCallbacks} уже откладывает эти вызовы из потока области через
  * {@link AreaEntityCallbacksMixin}, но сторонние моды могут вызывать {@code ChunkMap.addEntity}/{@code removeEntity}
  * напрямую. Из рабочего потока области вызов откладывается на барьер, а из постороннего асинхронного потока —
- * логируется со стеком, чтобы можно было поймать источник повреждения {@code tracker2ChunkPos} у VMP.
+ * логируется со стеком и переносится на главный поток через {@code server.execute(...)} (либо отбрасывается после
+ * остановки сервера), чтобы не повреждать {@code ChunkMap.entityMap} и {@code tracker2ChunkPos} у VMP.
  */
 @Mixin(value = ChunkMap.class, priority = 500)
 public abstract class AreaChunkMapTrackingMixin {
@@ -49,7 +51,12 @@ public abstract class AreaChunkMapTrackingMixin {
 
 	@Unique
 	private void rozbThreads$guardTracking(String op, Entity entity, Runnable deferred, CallbackInfo ci) {
-		if (AreaBarrier.worker()) {
+		MinecraftServer server = level != null ? level.getServer() : null;
+		boolean sameThread = server == null || server.isSameThread();
+		ChunkMapTrackingGuard.Route route = ChunkMapTrackingGuard.route(AreaBarrier.worker(), sameThread,
+			server != null && server.isStopped());
+		if (route == ChunkMapTrackingGuard.Route.PROCEED) return;
+		if (route == ChunkMapTrackingGuard.Route.DEFER_BARRIER) {
 			long n = ChunkMapTrackingGuard.nextWorkerHit();
 			if (ChunkMapTrackingGuard.shouldReport(n)) {
 				Throwable where = new Throwable("worker ChunkMap." + op);
@@ -61,15 +68,20 @@ public abstract class AreaChunkMapTrackingMixin {
 			ci.cancel();
 			return;
 		}
-		if (level != null && level.getServer() != null && !level.getServer().isSameThread()) {
-			long n = ChunkMapTrackingGuard.nextForeignHit();
-			if (ChunkMapTrackingGuard.shouldReport(n)) {
-				Throwable where = new Throwable("off-thread ChunkMap." + op);
-				RozbThreads.LOG.warn("Внепотоковый вызов ChunkMap.{} из потока {} для {} (может повредить VMP tracker2ChunkPos)",
-					op, Thread.currentThread().getName(), entity.getType(), where);
-				DebugReporter.violation("внепотоковый вызов ChunkMap." + op + " из потока " + Thread.currentThread().getName()
-					+ ": " + entity.getType(), n, where);
-			}
+		long n = ChunkMapTrackingGuard.nextForeignHit();
+		String action = route == ChunkMapTrackingGuard.Route.DEFER_MAIN
+			? "переносим на главный поток"
+			: "пропускаем при остановке сервера";
+		if (ChunkMapTrackingGuard.shouldReport(n)) {
+			Throwable where = new Throwable("off-thread ChunkMap." + op);
+			RozbThreads.LOG.warn("Внепотоковый вызов ChunkMap.{} из потока {} для {} — {} (иначе повреждается трекер VMP)",
+				op, Thread.currentThread().getName(), entity.getType(), action, where);
+			DebugReporter.violation("внепотоковый вызов ChunkMap." + op + " из потока " + Thread.currentThread().getName()
+				+ " (" + action + "): " + entity.getType(), n, where);
 		}
+		if (route == ChunkMapTrackingGuard.Route.DEFER_MAIN) {
+			server.execute(deferred);
+		}
+		ci.cancel();
 	}
 }

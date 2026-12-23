@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.21 — 2026-12-24
+
+- **Defended `ChunkMap` tracking against foreign off-thread callers (`ChunkMapTrackingGuard`, `AreaChunkMapTrackingMixin`):**
+  - Foreign off-thread calls to `ChunkMap.addEntity` / `ChunkMap.removeEntity` (for example, disconnect listeners running on Netty IO threads) are now cancelled on the caller thread and scheduled onto the main server thread via `server.execute(...)` (or dropped once the server has stopped), instead of only logging while mutating `ChunkMap.entityMap` and VMP's `tracker2ChunkPos`. Logging and `violation` reports remain capped by `MAX_REPORTS`.
+- **Filtered Java 25 idle worker frames in `slowTick` snapshots (`DebugReporter`):**
+  - Added `isIdleTopFrame()` checking both class and method name for `Object.wait` / `Object.wait0`, `Unsafe.park` / `LockSupport.park*`, and `Thread.sleep*` (`sleep0`, `sleepNanos0`), preventing idle waiting worker threads from appearing as busy in `slowTick` diagnostics.
+- **Verification:**
+  - Added `ChunkMapTrackingGuardTest.routesMainWorkerForeignAndStoppedThreads`, `DebugReportTest.idleTopFrameFilterMatchesJava25WaitParkSleepAndKeepsRealWork`, and `DebugReportTest.busyWorkersSkipsWaitingWorkerThread`.
+  - Verified on MC 26.3 and MC 26.2 unit suites (434 tests each, 0 failures; 1 pre-existing skip).
+
+<details>
+<summary>По-русски</summary>
+
+- **Защита трекера `ChunkMap` от чужих внепотоковых вызовов (`ChunkMapTrackingGuard`, `AreaChunkMapTrackingMixin`):**
+  - Посторонние внепотоковые вызовы `ChunkMap.addEntity` / `ChunkMap.removeEntity` (например, обработчики отключения игрока из сетевого потока Netty IO) теперь отменяются в чужом потоке и переносятся на главный поток через `server.execute(...)` (либо отбрасываются после остановки сервера), а не просто логируются поверх одновременной мутации `ChunkMap.entityMap` и VMP `tracker2ChunkPos`. Логирование и отчёты `violation` по-прежнему ограничены `MAX_REPORTS`.
+- **Фильтрация спящих рабочих потоков Java 25 в снимках `slowTick` (`DebugReporter`):**
+  - Добавлен метод `isIdleTopFrame()`, проверяющий класс и имя метода для `Object.wait` / `Object.wait0`, `Unsafe.park` / `LockSupport.park*` и `Thread.sleep*` (`sleep0`, `sleepNanos0`), чтобы ожидающие рабочие потоки не попадали в диагностику как занятые.
+- **Проверка:**
+  - Добавлены юнит-тесты `ChunkMapTrackingGuardTest.routesMainWorkerForeignAndStoppedThreads`, `DebugReportTest.idleTopFrameFilterMatchesJava25WaitParkSleepAndKeepsRealWork` и `DebugReportTest.busyWorkersSkipsWaitingWorkerThread`.
+  - Проверено юнит-тестами на MC 26.3 и MC 26.2 (по 434 теста, 0 падений; 1 существующий skip).
+
+</details>
+
 ## 0.1.20 — 2026-12-21
 
 - **Removed synchronous cache warm-up on player join (`InvRestoreCache`):**

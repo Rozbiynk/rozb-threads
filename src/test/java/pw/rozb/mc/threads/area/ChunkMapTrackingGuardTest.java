@@ -31,4 +31,14 @@ class ChunkMapTrackingGuardTest {
 		assertEquals(1L, ChunkMapTrackingGuard.nextWorkerHit());
 		assertEquals(1L, ChunkMapTrackingGuard.nextForeignHit());
 	}
+
+	@Test
+	void routesMainWorkerForeignAndStoppedThreads() {
+		assertEquals(ChunkMapTrackingGuard.Route.PROCEED, ChunkMapTrackingGuard.route(false, true, false));
+		assertEquals(ChunkMapTrackingGuard.Route.PROCEED, ChunkMapTrackingGuard.route(false, true, true));
+		assertEquals(ChunkMapTrackingGuard.Route.DEFER_BARRIER, ChunkMapTrackingGuard.route(true, false, false));
+		assertEquals(ChunkMapTrackingGuard.Route.DEFER_BARRIER, ChunkMapTrackingGuard.route(true, true, false));
+		assertEquals(ChunkMapTrackingGuard.Route.DEFER_MAIN, ChunkMapTrackingGuard.route(false, false, false));
+		assertEquals(ChunkMapTrackingGuard.Route.DROP_STOPPED, ChunkMapTrackingGuard.route(false, false, true));
+	}
 }

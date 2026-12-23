@@ -7,6 +7,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code ChunkMap.removeEntity} (чистая Java). Помогает выявить моды, трогающие трекер VMP мимо главного потока.
  */
 public final class ChunkMapTrackingGuard {
+	/** Как обработать вызов {@code ChunkMap.addEntity}/{@code removeEntity} в зависимости от текущего потока и состояния сервера. */
+	public enum Route {
+		PROCEED,
+		DEFER_BARRIER,
+		DEFER_MAIN,
+		DROP_STOPPED
+	}
+
 	/** Сколько срабатываний одного вида логировать и отправлять в отладочный отчёт за запуск сервера. */
 	static final int MAX_REPORTS = 8;
 
@@ -14,6 +22,13 @@ public final class ChunkMapTrackingGuard {
 	private static final AtomicInteger FOREIGN_HITS = new AtomicInteger();
 
 	private ChunkMapTrackingGuard() {
+	}
+
+	/** Определяет маршрут обработки вызова трекера. */
+	public static Route route(boolean workerThread, boolean sameServerThread, boolean serverStopped) {
+		if (workerThread) return Route.DEFER_BARRIER;
+		if (sameServerThread) return Route.PROCEED;
+		return serverStopped ? Route.DROP_STOPPED : Route.DEFER_MAIN;
 	}
 
 	/** Учитывает вызов из рабочего потока фазы областей ({@link AreaPhase.Worker}). */

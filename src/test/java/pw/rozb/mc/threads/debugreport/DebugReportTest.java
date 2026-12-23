@@ -901,4 +901,56 @@ class DebugReportTest {
 		assertEquals("autosave", snap.events().get(0).type());
 		assertTrue(snap.events().get(0).msg().contains("420 мс"));
 	}
+
+	@Test
+	void idleTopFrameFilterMatchesJava25WaitParkSleepAndKeepsRealWork() {
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Object", "wait", "Object.java", 389)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Object", "wait0", "Object.java", -2)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("jdk.internal.misc.Unsafe", "park", "Unsafe.java", -2)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("sun.misc.Unsafe", "park", "Unsafe.java", 0)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.util.concurrent.locks.LockSupport", "parkNanos", "LockSupport.java", 271)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.util.concurrent.locks.LockSupport", "parkUntil", "LockSupport.java", 441)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleep", "Thread.java", 509)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleep0", "Thread.java", -2)));
+		assertTrue(DebugReporter.isIdleTopFrame(new StackTraceElement("java.lang.Thread", "sleepNanos0", "Thread.java", -2)));
+
+		assertFalse(DebugReporter.isIdleTopFrame(null));
+		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("pw.rozb.mc.threads.area.AreaPhase", "loop", "AreaPhase.java", 610)));
+		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("net.minecraft.world.level.NaturalSpawner", "spawnForChunk", "NaturalSpawner.java", 212)));
+		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("com.example.Custom", "wait", "Custom.java", 10)));
+		assertFalse(DebugReporter.isIdleTopFrame(new StackTraceElement("com.example.Custom", "sleep", "Custom.java", 12)));
+	}
+
+	@Test
+	void busyWorkersSkipsWaitingWorkerThread() throws Exception {
+		Object monitor = new Object();
+		java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+		Thread waiting = new Thread(() -> {
+			synchronized (monitor) {
+				while (!done.get()) {
+					try {
+						monitor.wait();
+					} catch (InterruptedException ignored) {
+					}
+				}
+			}
+		}, "rozb-threads-test-waiting");
+		waiting.setDaemon(true);
+		waiting.start();
+		try {
+			long deadline = System.currentTimeMillis() + 2000L;
+			while (waiting.getState() != Thread.State.WAITING && System.currentTimeMillis() < deadline) {
+				Thread.sleep(5);
+			}
+			assertEquals(Thread.State.WAITING, waiting.getState());
+			assertTrue(DebugReporter.busyWorkers(10).stream()
+				.noneMatch(e -> "rozb-threads-test-waiting".equals(e.getKey().getName())));
+		} finally {
+			synchronized (monitor) {
+				done.set(true);
+				monitor.notifyAll();
+			}
+			waiting.join(2000);
+		}
+	}
 }
