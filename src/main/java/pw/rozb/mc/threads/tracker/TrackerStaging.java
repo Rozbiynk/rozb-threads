@@ -165,6 +165,13 @@ final class TrackerStaging {
 		return r;
 	}
 
+	void discardStaged() {
+		if (prevStagedN == 0) return;
+		Arrays.fill(staged, 0, prevStagedN, null);
+		Arrays.fill(stSection, 0, prevStagedN, null);
+		prevStagedN = stagedN = 0;
+	}
+
 	void forgetPlayers() {
 		int n = Math.min(stPlayerN, stPlayers.length);
 		Arrays.fill(stPlayers, 0, n, null);

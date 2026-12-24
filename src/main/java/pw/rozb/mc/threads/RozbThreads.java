@@ -5,6 +5,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -22,6 +23,7 @@ import pw.rozb.mc.threads.tracker.TrackerRuntime;
 import pw.rozb.mc.threads.area.AreaEntities;
 import pw.rozb.mc.threads.area.AreaGate;
 import pw.rozb.mc.threads.area.AreaRuntime;
+import pw.rozb.mc.threads.area.AreaSpawn;
 import pw.rozb.mc.threads.save.AsyncSave;
 import pw.rozb.mc.threads.save.SpreadSave;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
@@ -137,6 +139,9 @@ public final class RozbThreads implements ModInitializer {
 			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}{}",
 				c.areaSizeChunks(), AreaRuntime.poolThreads(), c.globalMobCap() ? ", общий лимит мобов мира включён (globalMobCap)" : "");
 			AreaEntities.configure(c.mainThreadEntities());
+			ServerLevelEvents.UNLOAD.register((server, level) -> AreaSpawn.forget(level));
+			ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> AreaSpawn.forget(handler.player.level()));
+			ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, from, to) -> AreaSpawn.forget(from));
 			pw.rozb.mc.threads.area.AreaChunks.configure(c.globalMobCap());
 			// follow_range и SpawnRange из NBT, команд и модов — не дальше замка 3×3 
 			pw.rozb.mc.threads.area.AreaRanges.configure(c.areaSizeChunks());

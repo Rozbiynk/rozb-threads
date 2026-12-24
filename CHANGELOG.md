@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.23 — 2026-12-24
+
+- Fixed a five-second stall during mob counting on Minecraft 26.3. A biome lookup could request a chunk from the main thread while it was waiting for the worker. The main thread now reads spawn costs after collection. This can increase the time spent in createState.
+- Isolate unfinished mob counts on timeout. Reuse area counts within each batch and avoid waking the pool for a single chunk of work.
+- Skip a second pass over VMP trackers when all current entries have already been handled. Release obsolete tracker and player references when activity drops. Preserve visibility checks and replay order.
+- Reduce allocation on successful pool steps, reuse area IDs, cache listener counters and skip unused spawn snapshots. No configuration changes are required.
+
+<details>
+<summary>По-русски</summary>
+
+- На Minecraft 26.3 при выходе игроков сервер мог зависнуть на пять секунд и отключить параллельный трекер. Рабочий поток запрашивал у главного чанк для чтения биома, пока главный ждал рабочего. Теперь стоимость спавна по биому читает главный поток после сбора данных. Из-за этого пересчёт createState может занимать больше времени.
+- При таймауте недоступные для повторного использования буферы остаются у незавершённой задачи. Счётчики областей используются повторно. Если работа помещается в одну задачу, главный поток выполняет её сам.
+- Трекер VMP пропускает второй обход, когда уже обработал всех текущих участников. Устаревшие ссылки на трекеры и игроков освобождаются при снижении нагрузки. Проверки видимости и порядок действий сохранены.
+- Сокращены выделения памяти при успешном завершении задач. Мод повторно использует массив номеров областей, хранит счётчики рядом с обработчиками и пропускает ненужные снимки для спавна. Менять настройки не требуется.
+
+</details>
+
 ## 0.1.22 — 2026-12-24
 
 - Classify entities in one pass. Cached type decisions include the reason counter. A single traversal of the passenger tree preserves player priority. Workers still check position, speed and border distance immediately before ticking.

@@ -18,6 +18,7 @@ import net.minecraft.world.level.gamerules.GameRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pw.rozb.mc.threads.ThreadsProps;
+import pw.rozb.mc.threads.tracker.TrackerRuntime;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
 import pw.rozb.mc.threads.debugreport.TickStats;
 import pw.rozb.mc.threads.mixin.area.AreaLocalMobCapAccess;
@@ -406,10 +407,11 @@ public final class AreaChunks {
 		MobCountPass.Result r;
 		try {
 			// какой список обходит ваниль, узнаём на её обходе (Counting или сверка); до первого — прежним путём
-			if (seenEntities == null) return null;
+			if (seenEntities == null || TrackerRuntime.sharedPool() == null) return null;
 			r = PASSES.computeIfAbsent(level, l -> new MobCountPass()).run(level, spawnableChunkCount, seenEntities, getter, mobCaps,
 				AreaRuntime.areaSize());
 		} catch (RuntimeException e) {
+			PASSES.remove(level);
 			LOG.error("Параллельный счёт мобов упал, выключаю до перезапуска", e);
 			parallelOff = true;
 			// счётчики по игрокам могли быть заполнены частично: ванильный обход берёт свежие
@@ -417,7 +419,10 @@ public final class AreaChunks {
 			recount(level, v, entities);
 			return v;
 		}
-		if (r == null) return null;
+		if (r == null) {
+			if (TrackerRuntime.sharedPool() == null) PASSES.remove(level);
+			return null;
+		}
 		long run = parallelRuns++;
 		if (checkCounts() || run % PARALLEL_CHECK_EVERY == 0) {
 			LocalMobCapCalculator fresh = new LocalMobCapCalculator(level.getChunkSource().chunkMap);
@@ -592,7 +597,7 @@ public final class AreaChunks {
 			for (ServerPlayer p : level.players()) perPlayer.computeIfAbsent(p, k -> new LocalMobCapCalculator.MobCounts());
 			skip = SPAWN_SKIP && AreaSpawnSkip.usable(global, size, serial);
 			// снимки для попытки спавна: раскладка игроков, пределы категорий и плоский снимок для AreaSpawnSkip
-			AreaSpawn.begin(level, perPlayer);
+			AreaSpawn.begin(level, perPlayer, skip);
 		}
 		int speed = tickSpeed;
 		NaturalSpawner.SpawnState fallback = global;

@@ -94,6 +94,9 @@ public final class AreaSpawn {
 	private static final Map<ServerLevel, Snapshot> LAST = new WeakHashMap<>();
 	private static long[] cellsBuf = new long[64];
 	private static ServerLevel phaseLevel;
+	private static boolean phaseSkip;
+	private static int skipRowsUsed;
+
 	private static Map<ServerPlayer, net.minecraft.world.level.LocalMobCapCalculator.MobCounts> phasePlayerRows;
 	private static long seenGrid, seenScan, seenMemo;
 
@@ -114,6 +117,11 @@ public final class AreaSpawn {
 	// главный поток: что уже отмечено в логе как работающее
 	private static boolean nearestLogged, capsLogged, memoLogged;
 
+	/** Выход игрока, смена измерения или выгрузка мира. Главный поток. */
+	public static void forget(ServerLevel level) {
+		LAST.remove(level);
+	}
+
 	private AreaSpawn() {
 	}
 
@@ -124,6 +132,12 @@ public final class AreaSpawn {
 
 	/** Перед фазой тика чанков со спавном: снимки для потоков областей, включая плоский снимок для {@link AreaSpawnSkip}. */
 	public static void begin(ServerLevel level, Map<ServerPlayer, net.minecraft.world.level.LocalMobCapCalculator.MobCounts> rows) {
+		begin(level, rows, true);
+	}
+
+	static void begin(ServerLevel level, Map<ServerPlayer, net.minecraft.world.level.LocalMobCapCalculator.MobCounts> rows,
+			boolean skip) {
+		phaseSkip = skip;
 		phaseLevel = level;
 		phasePlayerRows = rows;
 		MobCategory[] categories = MobCategory.values();
@@ -131,6 +145,11 @@ public final class AreaSpawn {
 		for (MobCategory m : categories) c[m.ordinal()] = m.getMaxInstancesPerChunk();
 		caps = c;
 		players = snapshot(level);
+		if (!skip) {
+			skipSnap = null;
+			EPOCH.incrementAndGet();
+			return;
+		}
 		List<ServerPlayer> ps = level.players();
 		int n = ps.size();
 		if (skipXBuf.length < n) {
@@ -145,6 +164,7 @@ public final class AreaSpawn {
 			skipZBuf[i] = p.getZ();
 			skipRowsBuf[i] = rows == null ? null : rows.get(p);
 		}
+		skipRowsUsed = Math.max(skipRowsUsed, n);
 		skipSnap = new SkipSnapshot(skipXBuf, skipZBuf, skipRowsBuf, n);
 		EPOCH.incrementAndGet();
 	}
@@ -163,10 +183,9 @@ public final class AreaSpawn {
 		phasePlayerRows = null;
 		players = null;
 		caps = null;
-		if (skipSnap != null) {
-			java.util.Arrays.fill(skipRowsBuf, 0, skipSnap.count, null);
-			skipSnap = null;
-		}
+		skipSnap = null;
+		java.util.Arrays.fill(skipRowsBuf, 0, skipRowsUsed, null);
+		skipRowsUsed = 0;
 		EPOCH.incrementAndGet();
 	}
 
@@ -176,7 +195,7 @@ public final class AreaSpawn {
 	 */
 	public static void refresh() {
 		if (phaseLevel == null) return;
-		begin(phaseLevel, phasePlayerRows);
+		begin(phaseLevel, phasePlayerRows, phaseSkip);
 		// команда могла сменить и то, от чего зависит список мобов точки (биом, блок): памятки потоков стереть
 		for (Local l : LOCALS) l.mobs.recall(null, null, 0, 0, 0);
 	}
@@ -212,14 +231,20 @@ public final class AreaSpawn {
 	private static Snapshot snapshot(ServerLevel level) {
 		List<ServerPlayer> list = level.players();
 		int n = list.size();
-		if (n < MIN_PLAYERS) return null;
+		if (n < MIN_PLAYERS) {
+			forget(level);
+			return null;
+		}
 		if (cellsBuf.length < n) cellsBuf = new long[n * 2];
 		long[] cells = cellsBuf;
 		for (int i = 0; i < n; i++) {
 			ServerPlayer p = list.get(i);
 			double x = p.getX(), z = p.getZ();
 			// игрок с NaN в координатах в переборе ведёт себя особо (первый такой остаётся ответом) — тогда без раскладки
-			if (!NearGrid.valid(x) || !NearGrid.valid(z) || !Double.isFinite(p.getY())) return null;
+			if (!NearGrid.valid(x) || !NearGrid.valid(z) || !Double.isFinite(p.getY())) {
+				forget(level);
+				return null;
+			}
 			cells[i] = NearGrid.cell(x, z, CELL_SHIFT);
 		}
 		Snapshot last = LAST.get(level);

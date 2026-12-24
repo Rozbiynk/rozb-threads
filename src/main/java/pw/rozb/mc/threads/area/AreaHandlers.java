@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Чужой код в потоках областей : слушатель события Fabric API, который
@@ -30,11 +31,12 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class AreaHandlers {
 	private static final Logger LOG = LoggerFactory.getLogger("rozb-threads");
 	private static final Map<String, String> OWNER = new ConcurrentHashMap<>();
-	private static final AtomicLong WRAPPED = new AtomicLong(), DIRECT = new AtomicLong(), LOCKED_CALLS = new AtomicLong();
+	private static final AtomicLong WRAPPED = new AtomicLong(), DIRECT = new AtomicLong();
+	private static final LongAdder LOCKED_CALLS = new LongAdder();
 	private static volatile List<String> marked;
 	private static volatile java.util.Set<String> fabricApi;
 	/** Счётчики вызовов под замком по модам: число, время под замком и ожидание, нс. */
-	private static final Map<String, java.util.concurrent.atomic.LongAdder[]> LOCKED = new ConcurrentHashMap<>();
+	private static final Map<String, LongAdder[]> LOCKED = new ConcurrentHashMap<>();
 	/** Сколько модов показывать в строке {@code /threads}. */
 	static final int LINE_MODS = 5;
 
@@ -50,7 +52,7 @@ public final class AreaHandlers {
 	}
 
 	public static long lockedCalls() {
-		return LOCKED_CALLS.get();
+		return LOCKED_CALLS.sum();
 	}
 
 	private static List<String> marked() {
@@ -134,9 +136,16 @@ public final class AreaHandlers {
 
 	/** Вызов под замком из потока области: {@code waitNanos} — ожидание замка, {@code heldNanos} — сам вызов. */
 	static void count(String mod, long waitNanos, long heldNanos) {
-		java.util.concurrent.atomic.LongAdder[] a = LOCKED.computeIfAbsent(mod, m -> new java.util.concurrent.atomic.LongAdder[] {
-			new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder(),
-			new java.util.concurrent.atomic.LongAdder()});
+		count(counters(mod), waitNanos, heldNanos);
+	}
+
+	private static LongAdder[] counters(String mod) {
+		return LOCKED.computeIfAbsent(mod, m -> new LongAdder[] {
+			new LongAdder(), new LongAdder(),
+			new LongAdder()});
+	}
+
+	private static void count(LongAdder[] a, long waitNanos, long heldNanos) {
 		a[0].increment();
 		a[1].add(heldNanos);
 		a[2].add(waitNanos);
@@ -145,7 +154,10 @@ public final class AreaHandlers {
 	/** Строка {@code /threads}: сколько слушателей обёрнуто и кто сколько держал общий замок с запуска. */
 	public static String line() {
 		Map<String, long[]> snap = new java.util.HashMap<>();
-		LOCKED.forEach((m, a) -> snap.put(m, new long[] {a[0].sum(), a[1].sum(), a[2].sum()}));
+		LOCKED.forEach((m, a) -> {
+			long calls = a[0].sum();
+			if (calls > 0) snap.put(m, new long[] {calls, a[1].sum(), a[2].sum()});
+		});
 		return line(WRAPPED.get(), DIRECT.get(), snap);
 	}
 
@@ -182,7 +194,7 @@ public final class AreaHandlers {
 				DIRECT.incrementAndGet();
 				return listener;
 			}
-			Object proxy = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, new Locked(listener, mod));
+			Object proxy = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, new Locked(listener, counters(mod)));
 			WRAPPED.incrementAndGet();
 			return proxy;
 		} catch (Throwable t) {
@@ -192,7 +204,7 @@ public final class AreaHandlers {
 		}
 	}
 
-	private record Locked(Object listener, String mod) implements InvocationHandler {
+	private record Locked(Object listener, LongAdder[] stats) implements InvocationHandler {
 		@Override
 		public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
 			if (method.getDeclaringClass() == Object.class) {
@@ -203,7 +215,7 @@ public final class AreaHandlers {
 				};
 			}
 			if (!(Thread.currentThread() instanceof AreaPhase.Worker)) return call(method, args);
-			LOCKED_CALLS.incrementAndGet();
+			LOCKED_CALLS.increment();
 			long t0 = System.nanoTime();
 			HandlersLock.GLOBAL.lock();
 			long t1 = System.nanoTime();
@@ -211,7 +223,7 @@ public final class AreaHandlers {
 				return call(method, args);
 			} finally {
 				HandlersLock.GLOBAL.unlock();
-				count(mod, t1 - t0, System.nanoTime() - t1);
+				count(stats, t1 - t0, System.nanoTime() - t1);
 			}
 		}
 

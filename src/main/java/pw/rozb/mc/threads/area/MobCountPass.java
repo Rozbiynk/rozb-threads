@@ -3,7 +3,7 @@ package pw.rozb.mc.threads.area;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
@@ -32,7 +32,7 @@ import java.util.function.Consumer;
  * Счёт мобов для спавна ({@code NaturalSpawner.createState}) на потоках пула. Главный поток складывает сущности мира
  * в массив, не читая самих объектов; потоки пула разбирают массив кусками и делают для каждой сущности то же, что
  * ванильный цикл: отбор C2ME по дальности симуляции, пропуск «постоянных» мобов и категории {@code MISC}, поиск
- * готового чанка тем же запросом, цена спавна по биому. Куски пишут только в свои накопители. После барьера главный
+ * готового чанка тем же запросом. На 26.3 биом читает главный после барьера. Куски пишут только в свои накопители. После барьера главный
  * поток сливает их <b>в порядке массива</b>: заряды цены спавна и счётчики по игрокам попадают в ванильные объекты
  * в том же порядке, что и при ванильном обходе, и состояние спавна собирается ванильным конструктором.
  *
@@ -93,22 +93,43 @@ final class MobCountPass {
 	}
 
 	/** Накопитель одного куска массива. Пишет один поток пула, читает главный после барьера. */
-	private static final class Part implements Consumer<LevelChunk> {
+	static final class Part implements Consumer<LevelChunk> {
 		final int[] counts = new int[CATS.length];
 		final Long2ObjectOpenHashMap<int[]> areas = new Long2ObjectOpenHashMap<>();
 		final ArrayList<LevelChunk> mobChunks = new ArrayList<>();
 		final ByteArrayList mobCats = new ByteArrayList();
-		final ArrayList<BlockPos> chargePos = new ArrayList<>();
-		final DoubleArrayList charges = new DoubleArrayList();
+		final ArrayList<int[]> rows = new ArrayList<>();
+		//#if MC>=26.3
+		final ArrayList<Entity> candidates = new ArrayList<>();
+		//#else
+		//$ final ArrayList<BlockPos> chargePos = new ArrayList<>();
+		//$ final DoubleArrayList charges = new DoubleArrayList();
+		//#endif
 		LevelChunk found;
 
+		int[] row(long area) {
+			int[] row = areas.get(area);
+			if (row != null) return row;
+			int n = areas.size();
+			if (n == rows.size()) rows.add(new int[CATS.length]);
+			else java.util.Arrays.fill(rows.get(n), 0);
+			row = rows.get(n);
+			areas.put(area, row);
+			return row;
+		}
+
 		void reset() {
+			//#if MC>=26.3
+			candidates.clear();
+			//#endif
 			java.util.Arrays.fill(counts, 0);
 			areas.clear();
 			mobChunks.clear();
 			mobCats.clear();
-			chargePos.clear();
-			charges.clear();
+			//#if MC<26.3
+			//$ chargePos.clear();
+			//$ charges.clear();
+			//#endif
 			found = null;
 		}
 
@@ -118,6 +139,7 @@ final class MobCountPass {
 		}
 	}
 
+	private volatile boolean cancelled;
 	private Entity[] buf = new Entity[4096];
 	private Part[] parts = new Part[0];
 	private Class<?> rawClass;
@@ -131,6 +153,7 @@ final class MobCountPass {
 
 	Result run(ServerLevel level, int spawnableChunkCount, Class<?> entitiesClass, NaturalSpawner.ChunkGetter getter,
 			LocalMobCapCalculator localMobCap, int areaSize) {
+		if (cancelled) return null;
 		TrackerPool pool = TrackerRuntime.sharedPool();
 		if (pool == null) return null;
 		Iterable<Entity> raw = level.getAllEntities();
@@ -168,10 +191,19 @@ final class MobCountPass {
 			java.util.Arrays.fill(all, 0, n, null);
 			return null;
 		}
-		java.util.Arrays.fill(all, 0, n, null);
+		// После таймаута рабочий ещё может читать all и писать в Part. Весь проход уходит
+		// из кэша мира, его буферы больше не выдаются и не очищаются под работником.
+		if (r.outcome() == TrackerPool.Outcome.TIMEOUT) cancelled = true;
+		else java.util.Arrays.fill(all, 0, n, null);
 		if (r.outcome() != TrackerPool.Outcome.DONE) {
 			// пул после сбоя мёртв — с ним выключается и параллельная фаза трекера: ERROR и отказ этапа в сводке
-			TrackerRuntime.sharedStepFailed("счёт мобов", pool, r);
+			threadCache.remove();
+			try {
+				TrackerRuntime.sharedStepFailed("счёт мобов", pool, r);
+			} finally {
+				// После записи стеков отпускаем и ThreadLocal остановленного пула.
+				pool.close();
+			}
 			return null;
 		}
 		// все потоки пула на барьере: освобождаем ссылки на чанки до следующего тика
@@ -183,13 +215,28 @@ final class MobCountPass {
 		int charges = 0;
 		for (int c = 0; c < chunks; c++) {
 			Part p = ps[c];
-			for (int k = 0, size = p.chargePos.size(); k < size; k++) potential.addCharge(p.chargePos.get(k), p.charges.getDouble(k));
-			charges += p.chargePos.size();
+			//#if MC>=26.3
+			// Биом на границе может запросить соседний чанк через ServerChunkCache.getChunk.
+			// В пуле этот вызов ждёт главного, который сам ждёт пул.
+			for (int k = 0, size = p.candidates.size(); k < size; k++) {
+				Entity e = p.candidates.get(k);
+				BlockPos pos = e.blockPosition();
+				MobSpawnSettings.MobSpawnCost cost = e.level().environmentAttributes()
+					.getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, pos).getMobSpawnCost(e.getType());
+				if (cost != null) {
+					potential.addCharge(pos, cost.charge());
+					charges++;
+				}
+			}
+			//#else
+			//$ for (int k = 0, size = p.chargePos.size(); k < size; k++) potential.addCharge(p.chargePos.get(k), p.charges.getDouble(k));
+			//$ charges += p.chargePos.size();
+			//#endif
 			for (int k = 0, size = p.mobChunks.size(); k < size; k++) {
 				localMobCap.addMob(p.mobChunks.get(k).getPos(), CATS[p.mobCats.getByte(k)]);
 			}
 			for (int k = 0; k < sum.length; k++) sum[k] += p.counts[k];
-			for (Long2ObjectMap.Entry<int[]> e : p.areas.long2ObjectEntrySet()) {
+			for (var e : Long2ObjectMaps.fastIterable(p.areas)) {
 				Object2IntOpenHashMap<MobCategory> m = counts.get(e.getLongKey());
 				if (m == null) counts.put(e.getLongKey(), m = new Object2IntOpenHashMap<>());
 				int[] v = e.getValue();
@@ -204,9 +251,8 @@ final class MobCountPass {
 	}
 
 	/** Кусок массива: то же, что тело ванильного цикла {@code createState}, но в накопитель куска. Поток пула. */
-	private static void count(Entity[] all, int from, int to, Part p, Long2ByteMap sim, NaturalSpawner.ChunkGetter getter,
+	private void count(Entity[] all, int from, int to, Part p, Long2ByteMap sim, NaturalSpawner.ChunkGetter getter,
 			int areaSize, ChunkCache cc, int runId) {
-		p.reset();
 		cc.prepare(runId);
 		long[] ck = cc.keys;
 		LevelChunk[] cv = cc.vals;
@@ -214,6 +260,7 @@ final class MobCountPass {
 		long lastArea = 0;
 		int[] lastCounts = null;
 		for (int i = from; i < to; i++) {
+			if (cancelled) return;
 			Entity e = all[i];
 			if (sim != null && !sim.containsKey(e.chunkPosition().pack())) continue;
 			if (e instanceof Mob mob && (mob.isPersistenceRequired() || mob.requiresCustomPersistence())) continue;
@@ -229,6 +276,7 @@ final class MobCountPass {
 			} else {
 				p.found = null;
 				getter.query(key, p);
+				if (cancelled) return;
 				chunk = p.found;
 				if (st == 0) cc.used[cc.usedN++] = slot;
 				ck[slot] = key;
@@ -237,18 +285,17 @@ final class MobCountPass {
 			}
 			if (chunk == null) continue;
 			//#if MC>=26.3
-			MobSpawnSettings.MobSpawnCost cost = e.level().environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, pos)
-				.getMobSpawnCost(e.getType());
+			p.candidates.add(e);
 			//#else
 			//$ // 26.2: настройки спавна — биом шума чанка в точке (NaturalSpawner.getRoughBiome)
 			//$ MobSpawnSettings.MobSpawnCost cost = chunk.getNoiseBiome(net.minecraft.core.QuartPos.fromBlock(pos.getX()),
 			//$ 		net.minecraft.core.QuartPos.fromBlock(pos.getY()), net.minecraft.core.QuartPos.fromBlock(pos.getZ())).value()
 			//$ 	.getMobSettings().getMobSpawnCost(e.getType());
+			//$ if (cost != null) {
+			//$ 	p.chargePos.add(pos);
+			//$ 	p.charges.add(cost.charge());
+			//$ }
 			//#endif
-			if (cost != null) {
-				p.chargePos.add(pos);
-				p.charges.add(cost.charge());
-			}
 			if (e instanceof Mob) {
 				p.mobChunks.add(chunk);
 				p.mobCats.add((byte) category.ordinal());
@@ -258,8 +305,7 @@ final class MobCountPass {
 			long area = AreaGrid.ofChunk(cp.x(), cp.z(), areaSize);
 			int[] a = lastCounts;
 			if (a == null || area != lastArea) {
-				a = p.areas.get(area);
-				if (a == null) p.areas.put(area, a = new int[CATS.length]);
+				a = p.row(area);
 				lastArea = area;
 				lastCounts = a;
 			}

@@ -20,6 +20,40 @@ class TrackerPoolTest {
 	private static final long SECOND = 1_000_000_000L;
 	private TrackerPool pool;
 
+	@Test
+	void oneChunkStaysOnMainAndPublishesAnEmptyRemainder() {
+		pool = new TrackerPool(3, "t-", null);
+		Thread main = Thread.currentThread();
+		AtomicInteger calls = new AtomicInteger();
+		for (int round = 0; round < 50; round++) {
+			var r = pool.run("one", 7, 8, i -> {
+				assertEquals(main, Thread.currentThread());
+				assertTrue(TrackerPool.handlersNeedLock());
+				calls.incrementAndGet();
+			}, SECOND);
+			assertEquals(TrackerPool.Outcome.DONE, r.outcome());
+			assertEquals(1, r.mainChunks());
+			assertEquals(1, r.busyThreads());
+			assertEquals(0, r.leftover().length);
+			assertEquals(0, r.inFlight().length);
+			assertTrue(r.settled().test(6));
+			assertFalse(TrackerPool.handlersNeedLock());
+		}
+		assertEquals(350, calls.get());
+	}
+
+	@Test
+	void oneChunkFailureKeepsTheFailedItemAndSuffix() {
+		pool = new TrackerPool(2, "t-", null);
+		var r = pool.run("one", 8, 8, i -> {
+			if (i == 5) throw new IllegalStateException();
+		}, SECOND);
+		assertEquals(TrackerPool.Outcome.FAILED, r.outcome());
+		assertTrue(Arrays.equals(new int[] {5, 6, 7}, r.leftover()));
+		assertEquals(0, r.inFlight().length);
+		assertTrue(pool.dead());
+	}
+
 	@AfterEach
 	void close() {
 		if (pool != null) pool.close();

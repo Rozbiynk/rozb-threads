@@ -13,6 +13,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AreaRoutingTest {
 	@Test
+	void mobRowsArePrivateAndZeroedWhenAreasChange() {
+		var part = new MobCountPass.Part();
+		var other = new MobCountPass.Part();
+		int[] first = part.row(0);
+		first[0] = 42;
+		assertSame(first, part.row(0));
+		assertNotSame(first, part.row(7));
+		assertNotSame(first, other.row(0));
+		part.reset();
+		assertSame(first, part.row(-1));
+		assertEquals(0, first[0]);
+		assertEquals(1, part.areas.size());
+	}
+
+	@Test
 	void positiveAndNegativeRulesCacheByIdentityUntilReconfiguration() {
 		MainReasons reasons = new MainReasons();
 		AtomicInteger calls = new AtomicInteger();

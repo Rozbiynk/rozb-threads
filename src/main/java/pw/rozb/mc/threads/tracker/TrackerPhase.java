@@ -148,6 +148,8 @@ public final class TrackerPhase {
 	private long[] oldPos = new long[256], newPos = new long[256];
 	/** Шаг 0 в пуле: трекеры, сменившие чанк (отмечают рабочие, читает главный после барьера). */
 	private final ChunkMarks step0Moved = new ChunkMarks();
+	private final ChunkMarks occupied = new ChunkMarks();
+	private boolean sparse;
 	private static boolean rawLogged;
 	/** Первая встреча трекера главным потоком при проигрывании (в этом режиме {@link #seen} уже отметил шаг 1). */
 	private int[] met = new int[256];
@@ -214,6 +216,14 @@ public final class TrackerPhase {
 			long all = timer.now() - t0;
 			if (busy) times.finish(timer, all, parallel);
 			prevPairs = countPairs();
+			if (!abandoned) {
+				if (!parallel && slotCount > 0) {
+					Arrays.fill(slots, 0, slotCount, null);
+					slotCount = 0;
+				}
+				if (!parallel) st.discardStaged();
+				for (int p = 0; p < playerCount; p++) acts[p].clear();
+			}
 			forgetPlayers();
 		}
 		if (!stats.typesKnown()) guardCheck(this::recordTypes);
@@ -383,6 +393,7 @@ public final class TrackerPhase {
 		epoch = TrackerRuntime.nextEpoch();
 		Reference2LongOpenHashMap<ChunkMap.TrackedEntity> t2c = acc.rozbThreads$tracker2ChunkPos();
 		int n = 0;
+		sparse = false;
 		boolean ok = true;
 		if (TrackerRuntime.poolStep0() && t2c.size() >= STEP0_PARALLEL_FROM) {
 			// чтение позиции каждой сущности (промахи кэша на тысячах объектов) — по потокам пула: оно ничего общего не
@@ -418,6 +429,9 @@ public final class TrackerPhase {
 			}
 			final ChunkMarks moved = step0Moved;
 			moved.reset(n, STEP0_CHUNK);
+			// После пика таблица может остаться большой. Номера ячеек сохраняем для replay.
+			sparse = raw && t2c.size() <= n / 4;
+			if (sparse) occupied.reset(n, STEP0_CHUNK);
 			times.collectNanos += System.nanoTime() - c0;
 			TrackerPool.StepResult r = runStep(pool, PoolSteps.Kind.STEP0, "s0 позиции", n, STEP0_CHUNK, i -> {
 				ChunkMap.TrackedEntity t;
@@ -425,11 +439,8 @@ public final class TrackerPhase {
 				if (raw) {
 					t = (ChunkMap.TrackedEntity) keys[i];
 					slots[i] = t;
-					if (t == null) {
-						mainOnly[i] = false;
-						pooled[i] = 0;
-						return;
-					}
+					if (t == null) return;
+					if (sparse) occupied.mark(i);
 					was = vals[i];
 				} else {
 					t = slots[i];
@@ -500,6 +511,7 @@ public final class TrackerPhase {
 				n++;
 			}
 		}
+		if (n < slotCount) Arrays.fill(slots, n, slotCount, null);
 		slotCount = n;
 		Reference2ReferenceLinkedOpenHashMap<ServerPlayer, ReferenceLinkedOpenHashSet<ChunkMap.TrackedEntity>> pt =
 			acc.rozbThreads$playerTrackers();
@@ -593,17 +605,20 @@ public final class TrackerPhase {
 		Vec3 pp = player.position();
 		int view = ((IThreadedAnvilChunkStorage) chunkMap).invokeGetViewDistance(player) * 16;
 		ServerGamePacketListenerImpl conn = player.connection;
-		int guard = 0;
+		int guard = 0, matches = 0;
 		for (ObjectListIterator<ChunkMap.TrackedEntity> it = set.iterator(); it.hasNext(); ) {
 			ChunkMap.TrackedEntity t = it.next();
 			if ((++guard & 255) == 0 && abort) throw new CancellationException("фаза трекера отменена");
 			if (current.contains(t)) {
+				matches++;
 				int s = slotOf(t);
 				a.handle(s, false, needUpdate(t, s, player, pp, view, conn, moved));
 			} else {
 				a.remove(t);
 			}
 		}
+		// VMP хранит уникальные ссылки. Если вся зона уже встречена, добавлений нет.
+		if (matches == current.size()) return;
 		for (ChunkMap.TrackedEntity t : current) {
 			if ((++guard & 255) == 0 && abort) throw new CancellationException("фаза трекера отменена");
 			if (set.contains(t)) continue;
@@ -894,8 +909,17 @@ public final class TrackerPhase {
 	 */
 	private void poolTickStep(TrackerPool pool, long timeout) {
 		int n = 0;
-		for (int s = 0; s < slotCount; s++) {
-			if (seen[s] == epoch && !mainOnly[s]) tickList[n++] = s;
+		if (sparse) {
+			for (int c = 0; c < occupied.chunks(); c++) {
+				for (int k = 0; k < occupied.count(c); k++) {
+					int s = occupied.at(c, k);
+					if (seen[s] == epoch && !mainOnly[s]) tickList[n++] = s;
+				}
+			}
+		} else {
+			for (int s = 0; s < slotCount; s++) {
+				if (seen[s] == epoch && !mainOnly[s]) tickList[n++] = s;
+			}
 		}
 		TrackerStaging sg = st;
 		if (stagedTickList.length < sg.stagedN) stagedTickList = new int[Math.max(sg.stagedN, stagedTickList.length * 2)];

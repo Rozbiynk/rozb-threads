@@ -182,6 +182,8 @@ public final class AreaEntities {
 		|| ThreadsProps.flag(ThreadsProps.AREA_ORDER_BY_TIME);
 	/** Времена областей прошлой фазы для {@link #ORDER_BY_TIME}, свои у каждого мира. Главный поток. */
 	private static final AreaOrder.ByLevel ORDER = new AreaOrder.ByLevel();
+	// Фаза копирует порядок в pending. При неизменном числе областей буфер годится и для следующего мира.
+	private static long[] areaIds = new long[0];
 	private static boolean orderLogged;
 
 	/** Освободить буферы раскладки при остановке сервера (явный lifecycle). */
@@ -212,8 +214,14 @@ public final class AreaEntities {
 		}
 
 		void append(Entity entity, boolean border) {
-			borders.set(size(), border);
+			if (border) borders.set(size());
 			add(entity);
+		}
+
+		@Override
+		public void clear() {
+			borders.clear();
+			super.clear();
 		}
 	}
 
@@ -277,19 +285,21 @@ public final class AreaEntities {
 			if (!byArea.isEmpty()) {
 				AreaPhase phase = AreaRuntime.phase();
 				long[] areas;
+				if (areaIds.length != byArea.size()) areaIds = new long[byArea.size()];
+				byArea.keySet().toArray(areaIds);
 				if (ORDER_BY_TIME) {
 					if (!orderLogged) {
 						orderLogged = true;
 						LOG.info("Порядок раздачи областей фазы сущностей — по времени прошлого тика (areaOrderByTime)");
 					}
 					// времена прошлой фазы читаются до record: та очищает карту мира под эту фазу
-					areas = ORDER.order(level, byArea.keySet().toLongArray(), a -> {
+					areas = ORDER.order(level, areaIds, a -> {
 						List<Entity> l = byArea.get(a);
 						return l == null ? 0 : l.size();
 					});
 					phase.recordOrder(ORDER.record(level));
 				} else {
-					areas = AreaOrder.heavyFirst(byArea.keySet().toLongArray(), a -> byArea.get(a).size());
+					areas = AreaOrder.heavyFirst(areaIds, a -> byArea.get(a).size());
 				}
 				phase.serial(AreaSerial.now());
 				if (debug) DebugReporter.phaseDim(dim);

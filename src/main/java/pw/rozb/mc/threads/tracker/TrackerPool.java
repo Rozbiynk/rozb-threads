@@ -13,7 +13,7 @@ import java.util.function.IntPredicate;
  * Свой пул фазы трекера (этап 1): фиксированное число потоков-демонов {@code rozb-threads-tracker-N}, шаги с барьером.
  * Чистая Java, без классов Minecraft — проверяется юнит-тестами.
  *
- * <p>Шаг — {@code items} задач, нарезанных на куски по {@code chunk}. Главный поток публикует шаг, будит рабочих и сам
+ * <p>Шаг — {@code items} задач, нарезанных на куски по {@code chunk}. Один кусок без отладочного перехвата выполняет главный. Иначе он публикует шаг, будит рабочих и сам
  * берёт куски; кусок забирает тот, кто первым увеличил общий счётчик, поэтому каждая задача выполняется не больше чем
  * одним потоком. Барьер — «все взятые куски закончены»: главный ждёт его с таймаутом. Поздно проснувшийся рабочий видит
  * исчерпанный счётчик и ничего не трогает.
@@ -64,6 +64,7 @@ public final class TrackerPool implements AutoCloseable {
 			long mainNanos, long wakeNanos) {
 	}
 
+	private static final int[] EMPTY = new int[0];
 	private static final int TODO = 0, RUNNING = 1, DONE = 2, FAILED = 3, STOPPED = 4;
 
 	/** Поток пула: по классу потока миксины узнают, что код идёт в рабочем потоке фазы. */
@@ -199,26 +200,27 @@ public final class TrackerPool implements AutoCloseable {
 	}
 
 	private void loop() {
-		Step seen = null;
+		// Помним только уникальный массив шага. Сама задача может удерживать мир после таймаута.
+		AtomicIntegerArray seen = null;
 		while (!closed) {
 			Step s = current;
-			if (s == null || s == seen) {
+			if (s == null || s.state == seen) {
 				if (spinNanos > 0 && spin(seen)) continue;
 				LockSupport.park(this);
 				continue;
 			}
-			seen = s;
+			seen = s.state;
 			work(s, false);
 		}
 	}
 
 	/** Ждать новый шаг активно, не дольше {@link #spinNanos}: true — шаг пришёл или пул закрыт. */
-	private boolean spin(Step seen) {
+	private boolean spin(AtomicIntegerArray seen) {
 		long end = System.nanoTime() + spinNanos;
 		do {
 			Thread.onSpinWait();
 			Step s = current;
-			if (closed || s != null && s != seen) return true;
+			if (closed || s != null && s.state != seen) return true;
 		} while (System.nanoTime() - end < 0);
 		return false;
 	}
@@ -267,20 +269,20 @@ public final class TrackerPool implements AutoCloseable {
 	public StepResult run(String name, int items, int chunk, Task task, long timeoutNanos) {
 		if (dead) throw new IllegalStateException("пул фазы трекера после ошибки не используется");
 		if (items <= 0) {
-			return new StepResult(Outcome.DONE, null, null, -1, new int[0], new int[0], i -> true, 0, 0, 0, Math.max(1, chunk),
+			return new StepResult(Outcome.DONE, null, null, -1, EMPTY, EMPTY, i -> true, 0, 0, 0, Math.max(1, chunk),
 				0, 0, -1);
 		}
 		Step s = new Step(name, task, items, Math.max(1, chunk), Thread.currentThread());
 		stepActive = true;
-		current = s;
-		for (Worker t : threads) LockSupport.unpark(t);
+		if (s.chunks > 1 || hook != null) {
+			current = s;
+			for (Worker t : threads) LockSupport.unpark(t);
+		}
 		long m0 = System.nanoTime();
 		work(s, true);
 		long mainNanos = System.nanoTime() - m0;
 		// после отмены (ошибка) невзятые куски забирает главный: дальше их уже никто не возьмёт
-		List<Integer> unclaimed = new ArrayList<>();
-		for (int c; (c = s.next.getAndIncrement()) < s.chunks; ) unclaimed.add(c);
-		int expected = s.chunks - unclaimed.size();
+		int expected = Math.min(s.next.getAndSet(s.chunks), s.chunks);
 		long t0 = System.nanoTime(), deadline = t0 + timeoutNanos;
 		boolean timeout = false;
 		while (s.finished.get() < expected) {
@@ -299,22 +301,22 @@ public final class TrackerPool implements AutoCloseable {
 		current = null;
 		stepActive = false;
 
+		long first = s.firstWorker.get();
+		if (!timeout && !s.cancel && expected == s.chunks && s.error.get() == null) {
+			// finished публикует результаты всех кусков. Разбор хвостов нужен только при сбое.
+			return new StepResult(Outcome.DONE, null, null, -1, EMPTY, EMPTY, i -> true, s.busy.get(),
+				wait, s.chunks, s.chunk, s.mainChunks, mainNanos, first < 0 ? -1 : first - s.published);
+		}
 		List<Integer> leftover = new ArrayList<>();
 		List<Integer> inFlight = new ArrayList<>();
-		boolean[] isUnclaimed = new boolean[s.chunks];
-		for (int c : unclaimed) {
-			isUnclaimed[c] = true;
-			addRange(leftover, s, c, 0);
-		}
-		for (int c = 0; c < s.chunks; c++) {
-			if (isUnclaimed[c]) continue;
+		for (int c = expected; c < s.chunks; c++) addRange(leftover, s, c, 0);
+		for (int c = 0; c < expected; c++) {
 			int st = s.state.get(c);
 			if (st == FAILED || st == STOPPED) addRange(leftover, s, c, s.progress.get(c));
 			else if (st == RUNNING || st == TODO) addRange(inFlight, s, c, s.progress.get(c));
 		}
 		Outcome out = timeout ? Outcome.TIMEOUT : s.error.get() != null ? Outcome.FAILED : Outcome.DONE;
 		if (out != Outcome.DONE) dead = true;
-		long first = s.firstWorker.get();
 		return new StepResult(out, s.error.get(), s.errorThread, s.failedIndex, toArray(leftover), toArray(inFlight),
 			s::settled, s.busy.get(), wait, s.chunks, s.chunk, s.mainChunks, mainNanos, first < 0 ? -1 : first - s.published);
 	}
