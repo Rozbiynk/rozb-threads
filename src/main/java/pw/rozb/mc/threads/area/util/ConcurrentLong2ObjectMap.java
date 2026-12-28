@@ -3,7 +3,9 @@ package pw.rozb.mc.threads.area.util;
 import it.unimi.dsi.fastutil.longs.AbstractLong2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.objects.AbstractObjectCollection;
 import it.unimi.dsi.fastutil.objects.AbstractObjectSet;
+import it.unimi.dsi.fastutil.objects.ObjectCollection;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
 
@@ -281,6 +283,80 @@ public final class ConcurrentLong2ObjectMap<V> extends AbstractLong2ObjectMap<V>
 			@Override
 			public int size() {
 				return size;
+			}
+		};
+	}
+
+	@Override
+	public ObjectCollection<V> values() {
+		return new AbstractObjectCollection<>() {
+			@Override
+			public ObjectIterator<V> iterator() {
+				Node<V>[] tab = table;
+				return new ObjectIterator<>() {
+					private int bucket;
+					private Node<V> cur;
+					private long nextKey;
+					private V nextVal;
+					private boolean hasNext = advance();
+					private long lastKey;
+					private boolean canRemove;
+
+					private boolean advance() {
+						while (true) {
+							while (cur == null) {
+								if (bucket >= tab.length) return false;
+								cur = getSlot(tab, bucket++);
+							}
+							Node<V> n = cur;
+							cur = n.next;
+							V v = n.val;
+							if (v != null) {
+								nextKey = n.key;
+								nextVal = v;
+								return true;
+							}
+						}
+					}
+
+					@Override
+					public boolean hasNext() {
+						return hasNext;
+					}
+
+					@Override
+					public V next() {
+						if (!hasNext) throw new NoSuchElementException();
+						long k = nextKey;
+						V v = nextVal;
+						lastKey = k;
+						canRemove = true;
+						hasNext = advance();
+						return v;
+					}
+
+					@Override
+					public void remove() {
+						if (!canRemove) throw new IllegalStateException();
+						canRemove = false;
+						ConcurrentLong2ObjectMap.this.remove(lastKey);
+					}
+				};
+			}
+
+			@Override
+			public int size() {
+				return size;
+			}
+
+			@Override
+			public boolean isEmpty() {
+				return size == 0;
+			}
+
+			@Override
+			public void clear() {
+				ConcurrentLong2ObjectMap.this.clear();
 			}
 		};
 	}

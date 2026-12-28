@@ -37,6 +37,44 @@ class ConcurrentCollectionsTest {
 	}
 
 	@Test
+	void mapValuesCollectionAndIterator() {
+		ConcurrentLong2ObjectMap<String> m = new ConcurrentLong2ObjectMap<>();
+		var vals = m.values();
+		assertTrue(vals.isEmpty());
+		assertEquals(0, vals.size());
+		assertFalse(vals.iterator().hasNext());
+		org.junit.jupiter.api.Assertions.assertThrows(java.util.NoSuchElementException.class, () -> vals.iterator().next());
+
+		m.put(1L, "one");
+		m.put(2L, "two");
+		m.put(3L, "three");
+		assertFalse(vals.isEmpty());
+		assertEquals(3, vals.size());
+		assertTrue(vals.contains("two"));
+		assertFalse(vals.contains("four"));
+
+		java.util.Set<String> seen = new java.util.HashSet<>();
+		var it = vals.iterator();
+		while (it.hasNext()) {
+			String v = it.next();
+			seen.add(v);
+			if ("two".equals(v)) {
+				it.remove();
+				org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, it::remove);
+			}
+		}
+		assertEquals(java.util.Set.of("one", "two", "three"), seen);
+		assertEquals(2, m.size());
+		assertEquals(2, vals.size());
+		assertNull(m.get(2L));
+		assertFalse(vals.contains("two"));
+
+		vals.clear();
+		assertTrue(m.isEmpty());
+		assertTrue(vals.isEmpty());
+	}
+
+	@Test
 	void sortedSetOrderAndViews() {
 		ConcurrentLongSortedSet s = new ConcurrentLongSortedSet();
 		for (long k : new long[]{30, -5, 10, 20, Long.MIN_VALUE, Long.MAX_VALUE}) assertTrue(s.add(k));

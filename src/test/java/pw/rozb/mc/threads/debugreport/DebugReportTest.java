@@ -953,4 +953,53 @@ class DebugReportTest {
 			waiting.join(2000);
 		}
 	}
+
+	@Test
+	void workerStacksLabelsAndExcludesStatus() {
+		assertEquals("рабочий поток областей занят дольше порога: ", WorkerStacks.label("rozb-threads-area-1"));
+		assertEquals("рабочий поток трекера занят дольше порога: ", WorkerStacks.label("rozb-threads-tracker-0"));
+		assertEquals("фоновый поток I/O занят дольше порога: ", WorkerStacks.label("rozb-threads-autosave-io"));
+		assertEquals("фоновый поток I/O занят дольше порога: ", WorkerStacks.label("rozb-threads-invrestore-io"));
+		assertEquals("рабочий поток мода занят дольше порога: ", WorkerStacks.label("rozb-threads-test-worker"));
+		assertTrue(WorkerStacks.isIo("rozb-threads-autosave-io"));
+		assertTrue(WorkerStacks.isIo("rozb-threads-invrestore-io"));
+		assertFalse(WorkerStacks.isIo("rozb-threads-area-1"));
+		assertTrue(WorkerStacks.isExcluded("rozb-threads-status"));
+		assertFalse(WorkerStacks.isExcluded("rozb-threads-area-1"));
+	}
+
+	@Test
+	void busyWorkersPrioritizesComputeOverIoAndSkipsStatus() throws Exception {
+		java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+		java.util.function.Function<String, Thread> spawn = name -> {
+			Thread t = new Thread(() -> {
+				long x = 0;
+				while (!stop.get()) x += System.nanoTime() & 1;
+				if (x < 0) System.out.println(x);
+			}, name);
+			t.setDaemon(true);
+			t.start();
+			return t;
+		};
+		java.util.List<Thread> threads = java.util.List.of(
+			spawn.apply("rozb-threads-status"),
+			spawn.apply("rozb-threads-autosave-io"),
+			spawn.apply("rozb-threads-invrestore-io"),
+			spawn.apply("rozb-threads-area-91"),
+			spawn.apply("rozb-threads-tracker-92")
+		);
+		try {
+			Thread.sleep(100);
+			var picked = WorkerStacks.busyWorkers(2, 1);
+			java.util.List<String> names = picked.stream().map(e -> e.getKey().getName()).toList();
+			assertEquals(3, names.size(), names.toString());
+			assertFalse(names.contains("rozb-threads-status"), names.toString());
+			assertTrue(names.subList(0, 2).contains("rozb-threads-area-91"), names.toString());
+			assertTrue(names.subList(0, 2).contains("rozb-threads-tracker-92"), names.toString());
+			assertTrue(WorkerStacks.isIo(names.get(2)), names.toString());
+		} finally {
+			stop.set(true);
+			for (Thread t : threads) t.join(2000);
+		}
+	}
 }

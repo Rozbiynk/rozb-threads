@@ -23,20 +23,57 @@ final class WorkerStacks {
 		return false;
 	}
 
+	static boolean isExcluded(String threadName) {
+		return "rozb-threads-status".equals(threadName);
+	}
+
+	static boolean isIo(String threadName) {
+		return threadName != null && (threadName.equals("rozb-threads-autosave-io")
+			|| threadName.equals("rozb-threads-invrestore-io")
+			|| threadName.endsWith("-io"));
+	}
+
+	static String label(String threadName) {
+		if (threadName != null) {
+			if (threadName.startsWith("rozb-threads-area-")) return "рабочий поток областей занят дольше порога: ";
+			if (threadName.startsWith("rozb-threads-tracker-")) return "рабочий поток трекера занят дольше порога: ";
+			if (isIo(threadName)) return "фоновый поток I/O занят дольше порога: ";
+		}
+		return "рабочий поток мода занят дольше порога: ";
+	}
+
 	/**
-	 * Рабочие потоки областей ({@code rozb-threads-*}), которые сейчас что-то считают: не спят в парковке и не ждут
-	 * задач. Не больше {@code max}.
+	 * Рабочие потоки ({@code rozb-threads-*}), которые сейчас что-то считают: не спят в парковке и не ждут задач.
+	 * Не больше {@code max}.
 	 */
 	static List<Map.Entry<Thread, StackTraceElement[]>> busyWorkers(int max) {
-		List<Map.Entry<Thread, StackTraceElement[]>> out = new ArrayList<>();
+		return busyWorkers(max, 0);
+	}
+
+	/**
+	 * Отбирает до {@code maxCompute} занятых вычислительных потоков ({@code area}, {@code tracker}, прочие) и отдельно
+	 * до {@code maxIo} занятых фоновых I/O-потоков ({@code *-io}), чтобы дисковые потоки не вытесняли рабочие потоки
+	 * областей из снимка. Служебный {@code rozb-threads-status} исключается.
+	 */
+	static List<Map.Entry<Thread, StackTraceElement[]>> busyWorkers(int maxCompute, int maxIo) {
+		List<Map.Entry<Thread, StackTraceElement[]>> compute = new ArrayList<>();
+		List<Map.Entry<Thread, StackTraceElement[]>> io = new ArrayList<>();
+		Thread self = Thread.currentThread();
 		for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
 			Thread t = e.getKey();
+			String name = t.getName();
 			StackTraceElement[] st = e.getValue();
-			if (t == Thread.currentThread() || !t.getName().startsWith("rozb-threads-") || t.getState() != Thread.State.RUNNABLE || st.length == 0) continue;
+			if (t == self || !name.startsWith("rozb-threads-") || isExcluded(name)
+					|| t.getState() != Thread.State.RUNNABLE || st.length == 0) continue;
 			if (isIdleTopFrame(st[0])) continue;
-			out.add(e);
-			if (out.size() >= max) break;
+			if (isIo(name)) {
+				if (io.size() < maxIo) io.add(e);
+			} else if (compute.size() < maxCompute) {
+				compute.add(e);
+			}
+			if (compute.size() >= maxCompute && io.size() >= maxIo) break;
 		}
-		return out;
+		compute.addAll(io);
+		return compute;
 	}
 }

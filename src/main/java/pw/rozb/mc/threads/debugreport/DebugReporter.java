@@ -339,10 +339,11 @@ public final class DebugReporter {
 			String msg = "тик главного потока идёт дольше " + millisText(threshold / 1_000_000L)
 				+ (hasCtx ? " (" + ctx + ")" : "");
 			buffer.addEvent(nowMs, "slowTick", 1, msg, DebugText.stack(main.getStackTrace()), null, null, null, null);
-			// главный поток в фазе областей только ждёт: настоящий виновник — занятый рабочий поток области
-			for (Map.Entry<Thread, StackTraceElement[]> w : WorkerStacks.busyWorkers(MAX_WORKER_STACKS)) {
-				buffer.addEvent(nowMs, "slowTick", 1, "рабочий поток областей занят дольше порога: "
-					+ DebugText.scrub(w.getKey().getName()), DebugText.stack(w.getValue()), null, null, null, null);
+			// главный поток в фазе областей только ждёт: настоящий виновник — занятый рабочий поток (и отдельно I/O)
+			for (Map.Entry<Thread, StackTraceElement[]> w : WorkerStacks.busyWorkers(MAX_WORKER_STACKS, 1)) {
+				String name = w.getKey().getName();
+				buffer.addEvent(nowMs, "slowTick", 1, WorkerStacks.label(name) + DebugText.scrub(name),
+					DebugText.stack(w.getValue()), null, null, null, null);
 			}
 		}
 	}

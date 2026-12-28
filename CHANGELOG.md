@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.1.24 — 2026-12-28
+
+- **Parallel mob counting with Lithium & zero-allocation section values (`MobCountPass`, `AreaChunks`, `ChunkLookupCache`, `ConcurrentLong2ObjectMap`):**
+  - Added a one-time `MethodHandle` bridge to Lithium's `ChunkAwareEntityIterable#lithium$IterateEntitiesInTrackedSections()` with negative class caching (`SourceResolver`), so `MobCountPass` runs on the shared pool alongside Lithium instead of falling back to serial counting.
+  - Overrode `ConcurrentLong2ObjectMap.values()` with a zero-allocation `ObjectIterator<V>` (avoiding per-section `BasicEntry` allocations during Lithium section iteration).
+  - Extracted `ChunkLookupCache<V>` (2048-slot direct-mapped cache) and wired it into both `MobCountPass` and serial `AreaChunks.Counting` (cleared in `finally` and on reset, skipping cache writes when `getter.query` throws).
+- **Tracker dispatch hysteresis gate & pool tick threshold (`TrackerDispatchGate`, `TrackerPhase`):**
+  - Added per-world `TrackerDispatchGate` with 75%..100% hysteresis that enters parallel mode either by tracked pairs (`>= minPairs`) or by total tracked entities (`tracker2ChunkPos.size() + stagingTrackers.size() >= 2500` when `poolStep0` is enabled), preventing serial VMP fallback on worlds with many entities and few players.
+  - Skipped waking the tracker pool in `poolTickStep` when total zone tick items are `< 256` (unless `minPairs <= 0` or tracker debug is active), keeping `replayPooled()` active so all trackers still tick on the main thread without `SendBuffer` overhead.
+- **Worker stack classification & filtering (`WorkerStacks`, `DebugReporter`):**
+  - Excluded `rozb-threads-status` from `slowTick` worker stack dumps.
+  - Added thread-role labels (`area-*`, `tracker-*`, `*-io`, other `rozb-threads-*`) and prioritized compute workers ahead of background I/O threads (`maxIo = 1`).
+- **Verification:**
+  - Unit tests (`./gradlew build`, MC 26.3 and `:mc-26.2:test`): 460 tests on MC 26.3 and 460 tests on MC 26.2, 0 failures, 1 pre-existing skip (`ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
+  - Live MC 26.3 Fabric stand (52 mods including Lithium 0.26.4, VMP, C2ME, Carpet, Ledger; `strict` mode): parallel mob count verified with Lithium (both without C2ME and with C2ME alongside live players), `tracker-same.py` byte-identical dumps across `off` / `compute` / `compute-pool` (20 bots, 60 steps, 0 discrepancies), low-pairs/high-entity gate activation (2688 entities, 1 bot, 0 discrepancies), and `slowtick-stand.sh` PASS with 0 `rozb-threads-status` entries. Note: the `poolTickStep < 256` early-exit path was covered by unit tests rather than triggered directly in the live stand run, and the stand-only `checkFast` recount check diverged from `createState` with C2ME after all players left (0 online).
+
+<details>
+<summary>По-русски</summary>
+
+- **Параллельный счёт мобов с Lithium и обход значений секций без лишних аллокаций (`MobCountPass`, `AreaChunks`, `ChunkLookupCache`, `ConcurrentLong2ObjectMap`):**
+  - Добавлен одноразовый мост `MethodHandle` к `ChunkAwareEntityIterable#lithium$IterateEntitiesInTrackedSections()` с негативным кэшированием неизвестного класса (`SourceResolver`), чтобы `MobCountPass` работал в общем пуле вместе с Lithium, а не уходил в последовательный обход.
+  - Переопределён `ConcurrentLong2ObjectMap.values()` с `ObjectIterator<V>` без аллокации `BasicEntry` на каждую секцию при обходе Lithium.
+  - Выделен `ChunkLookupCache<V>` (прямо-отображаемый кэш на 2048 слотов) и подключён в `MobCountPass` и в последовательный `AreaChunks.Counting` (очищается в `finally` и при сбросе, не пишет в кэш при исключении из `getter.query`).
+- **Гистерезис входа в параллельный трекер и порог пула в `poolTickStep` (`TrackerDispatchGate`, `TrackerPhase`):**
+  - Добавлен `TrackerDispatchGate` на мир с гистерезисом 75%..100%: вход в параллельный режим идёт либо по числу пар (`>= minPairs`), либо по общему числу трекеров (`tracker2ChunkPos.size() + stagingTrackers.size() >= 2500` при включённом `poolStep0`), чтобы трекер не сваливался в последовательный VMP при большом числе сущностей и малом числе игроков.
+  - В `poolTickStep` пул не будится, если суммарно меньше 256 тикаемых трекеров (кроме `minPairs <= 0` и отладки трекера); `replayPooled()` остаётся активным и напрямую оттикивает их на главном потоке без `SendBuffer`.
+- **Классификация и фильтрация стеков рабочих потоков (`WorkerStacks`, `DebugReporter`):**
+  - Поток `rozb-threads-status` исключён из снимков `slowTick`.
+  - Добавлены метки ролей потоков (`area-*`, `tracker-*`, `*-io`, прочие `rozb-threads-*`), вычислительные воркеры ставятся выше фоновых `*-io` потоков (`maxIo = 1`).
+- **Проверка:**
+  - Юнит-тесты (`./gradlew build`, MC 26.3 и `:mc-26.2:test`): по 460 тестов на MC 26.3 и MC 26.2, 0 падений, 1 существующий пропуск (`ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
+  - Живой стенд MC 26.3 Fabric (52 мода, включая Lithium 0.26.4, VMP, C2ME, Carpet, Ledger; режим `strict`): параллельный счёт мобов подтверждён с Lithium (без C2ME и с C2ME при живых ботах), `tracker-same.py` дал побайтно одинаковые дампы в `off` / `compute` / `compute-pool` (20 ботов, 60 шагов, 0 расхождений), вход `TrackerDispatchGate` по числу сущностей при 0 пар подтверждён (2688 сущностей, 1 бот, 0 расхождений), `slowtick-stand.sh` — PASS с 0 записей `rozb-threads-status`. Ветка раннего выхода `poolTickStep < 256` проверена юнит-тестами (на живом стенде не запускалась), а стендовый `checkFast` с C2ME при 0 игроков ожидаемо расходится с `createState` по сырому обходу `recount()`.
+
+</details>
+
 ## 0.1.23 — 2026-12-24
 
 - Fixed a five-second stall during mob counting on Minecraft 26.3. A biome lookup could request a chunk from the main thread while it was waiting for the worker. The main thread now reads spawn costs after collection. This can increase the time spent in createState.

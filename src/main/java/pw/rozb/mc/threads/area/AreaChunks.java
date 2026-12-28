@@ -148,11 +148,15 @@ public final class AreaChunks {
 	private static long ticks, spawnSum, tickSum, barrierSum;
 	private static final AreaWorkStats WORK = new AreaWorkStats();
 
+	/** Переиспользуемый кэш поиска чанков для {@link Counting} на главном потоке; очищается в {@code finally} и {@link #reset}. */
+	private static final ChunkLookupCache<LevelChunk> COUNTING_CACHE = new ChunkLookupCache<>();
+
 	/** Освободить кэши и буферы фазы чанков при остановке сервера (явный lifecycle). */
 	static void reset() {
 		SPAWN.clear();
 		LAYOUTS.clear();
 		PASSES.clear();
+		COUNTING_CACHE.clear();
 		spawnChunks.clear();
 		tickChunks.clear();
 		java.util.Arrays.fill(areaStates, null);
@@ -220,21 +224,18 @@ public final class AreaChunks {
 		final int size;
 		final Long2ObjectOpenHashMap<Object2IntOpenHashMap<MobCategory>> counts = new Long2ObjectOpenHashMap<>();
 		final Object2IntOpenHashMap<MobCategory> total = new Object2IntOpenHashMap<>();
+		final ChunkLookupCache<LevelChunk> cache;
 		Entity current;
 		Consumer<LevelChunk> out;
 		long lastArea;
 		Object2IntOpenHashMap<MobCategory> lastCounts;
-		// последний запрошенный чанк: сущности идут по секциям, соседние в списке обычно из одного чанка, а поиск
-		// чанка (holder и его future) — половина стоимости всего обхода. За один обход чанки не меняются.
-		long lastKey;
-		LevelChunk lastChunk;
-		boolean lastAsked;
 		LevelChunk found;
 
-		Counting(Iterable<Entity> entities, NaturalSpawner.ChunkGetter getter, int size) {
+		Counting(Iterable<Entity> entities, NaturalSpawner.ChunkGetter getter, int size, ChunkLookupCache<LevelChunk> cache) {
 			this.entities = entities;
 			this.getter = getter;
 			this.size = size;
+			this.cache = cache;
 		}
 
 		@Override
@@ -255,9 +256,11 @@ public final class AreaChunks {
 
 		@Override
 		public void query(long chunkKey, Consumer<LevelChunk> output) {
-			if (lastAsked && chunkKey == lastKey) {
-				LevelChunk c = lastChunk;
-				if (c != null) {
+			int slot = ChunkLookupCache.slot(chunkKey);
+			byte st = cache.probeAt(slot, chunkKey);
+			if (st != ChunkLookupCache.EMPTY) {
+				if (st == ChunkLookupCache.HIT) {
+					LevelChunk c = cache.valueAt(slot);
 					output.accept(c);
 					count(c);
 				}
@@ -266,15 +269,13 @@ public final class AreaChunks {
 			Consumer<LevelChunk> outer = out;
 			out = output;
 			found = null;
-			lastAsked = false;
 			try {
 				getter.query(chunkKey, this);
 			} finally {
 				out = outer;
 			}
-			lastKey = chunkKey;
-			lastChunk = found;
-			lastAsked = true;
+			// кэшируем только при нормальном завершении запроса, не при исключении из getter.query
+			cache.putAt(slot, chunkKey, found);
 		}
 
 		@Override
@@ -365,13 +366,14 @@ public final class AreaChunks {
 			NaturalSpawner.SpawnState s = parallel(level, spawnableChunkCount, entities, getter, mobCaps, original);
 			if (s != null) return s;
 		}
-		Counting c = new Counting(entities, getter, AreaRuntime.areaSize());
+		Counting c = new Counting(entities, getter, AreaRuntime.areaSize(), COUNTING_CACHE);
 		NaturalSpawner.SpawnState s;
 		counting = c;
 		try {
 			s = original.call(c, c, mobCaps);
 		} finally {
 			counting = null;
+			COUNTING_CACHE.clear();
 		}
 		if (!c.matches(s)) {
 			fastMismatches++;

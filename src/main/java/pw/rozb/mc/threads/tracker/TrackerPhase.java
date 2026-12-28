@@ -128,7 +128,9 @@ public final class TrackerPhase {
 	private boolean abandoned;
 	/** Пар в прошлом тике (сумма размеров наборов игроков) — для порога «мало работы». */
 	private int prevPairs = Integer.MAX_VALUE;
+	private final TrackerDispatchGate gate;
 	private int[] tickList = new int[256];
+	private static final int POOL_TICK_MIN = 256;
 	// ---- compute с тиком трекеров в пуле: ключ конфига "trackerPool" или свойство JVM (TrackerRuntime.poolTick)
 	/** Опыт для стенда с ботами: пакеты тика в пуле уходят прямо из рабочего потока, без буфера (порядок с парами не соблюдён). */
 	private static final boolean POOL_SEND_DIRECT = ThreadsProps.flag(ThreadsProps.TRACKER_POOL_SEND_DIRECT);
@@ -167,6 +169,7 @@ public final class TrackerPhase {
 		times = new TrackerTimings(level.dimension().identifier().getPath());
 		check = new TrackerCheck(acc, level, chunkMap);
 		st = new TrackerStaging(level, chunkMap, acc);
+		gate = new TrackerDispatchGate(TrackerRuntime.MIN_PAIRS, STEP0_PARALLEL_FROM, TrackerRuntime.poolStep0());
 	}
 
 	/** Один тик фазы мира: главный поток. */
@@ -195,7 +198,8 @@ public final class TrackerPhase {
 			if (TrackerRuntime.parallelAllowed() && !abandoned) {
 				if (acc.rozbThreads$playerTrackers().isEmpty()) {
 					original.run(); // игроков в мире нет — цикл VMP пустой, остаётся только staging
-				} else if (prevPairs < TrackerRuntime.MIN_PAIRS) {
+				} else if (!gate.useParallel(prevPairs,
+						acc.rozbThreads$tracker2ChunkPos().size() + acc.rozbThreads$stagingTrackers().size())) {
 					stats.small();
 					original.run();
 				} else {
@@ -931,7 +935,12 @@ public final class TrackerPhase {
 		pooledN = n;
 		pooledStagedN = stN;
 		int total = n + stN;
-		if (total == 0) return;
+		if (!TrackerDispatchGate.shouldPoolTick(total, POOL_TICK_MIN, TrackerRuntime.MIN_PAIRS, TrackerRuntime.debug().any())) {
+			// replayPooled() сам напрямую оттикает все трекеры с pooled[s] == 0 / stPooled[i] == 0 без SendBuffer
+			pooledN = 0;
+			pooledStagedN = 0;
+			return;
+		}
 		sendBuf.ensure(slotCount + sg.stagedN);
 		if (!poolTickLogged) {
 			poolTickLogged = true;

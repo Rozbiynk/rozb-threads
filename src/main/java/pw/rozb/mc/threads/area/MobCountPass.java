@@ -24,9 +24,14 @@ import pw.rozb.mc.threads.mixin.area.AreaSpawnStateAccess;
 import pw.rozb.mc.threads.tracker.TrackerPool;
 import pw.rozb.mc.threads.tracker.TrackerRuntime;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Счёт мобов для спавна ({@code NaturalSpawner.createState}) на потоках пула. Главный поток складывает сущности мира
@@ -43,47 +48,89 @@ import java.util.function.Consumer;
  */
 final class MobCountPass {
 	private static final String C2ME_FILTER = "com.ishland.c2me.base.common.util.FilteringIterable";
+	private static final String LITHIUM_ITERABLE = "net.caffeinemc.mods.lithium.common.world.ChunkAwareEntityIterable";
+	private static final String LITHIUM_METHOD = "lithium$IterateEntitiesInTrackedSections";
 	private static final MobCategory[] CATS = MobCategory.values();
 	private static final int CHUNK = 512;
 	private static final long TIMEOUT_NANOS = 5_000_000_000L;
 
+	enum SourceKind {
+		RAW, C2ME, LITHIUM
+	}
+
+	record ResolvedSource<E>(SourceKind kind, Iterable<E> entities) {
+	}
+
 	/**
-	 * Прямой кэш готовых чанков одного потока пула на один проход {@link #run}: сущности в {@code getAllEntities()}
-	 * разбросаны по разным чанкам, поэтому кэш на 1 запись почти всегда промахивается в C2ME. Кэширует и отсутствие
-	 * чанка ({@code state == 2}); очищается по списку занятых слотов сразу после барьера, чтобы не держать ссылки.
+	 * Выбор источника сущностей, совпадающего со списком, который обходила ваниль (сырой {@code getAllEntities},
+	 * фильтр C2ME или {@code ChunkAwareEntityIterable} у Lithium). Неизвестный класс кэшируется, чтобы не дёргать
+	 * рефлексивный мост на каждом пересчёте.
 	 */
-	private static final class ChunkCache {
-		private static final int SIZE = 2048;
-		private static final int SHIFT = 53; // 64 - 11
-		private final long[] keys = new long[SIZE];
-		private final LevelChunk[] vals = new LevelChunk[SIZE];
-		/** {@code 0} — пусто, {@code 1} — чанк есть, {@code 2} — чанка нет ({@code null}). */
-		private final byte[] state = new byte[SIZE];
-		private final int[] used = new int[SIZE];
-		private int usedN;
-		private int runId;
+	static final class SourceResolver {
+		private final Predicate<Object> isLithiumStorage;
+		private final Function<Object, Iterable<?>> lithiumIterable;
+		private boolean lithiumFailed;
+		private Class<?> lithiumClass;
+		private Class<?> unknownClass;
 
-		static int slot(long key) {
-			return (int) ((key * 0x9E3779B97F4A7C15L) >>> SHIFT);
+		SourceResolver(Predicate<Object> isLithiumStorage, Function<Object, Iterable<?>> lithiumIterable) {
+			this.isLithiumStorage = isLithiumStorage;
+			this.lithiumIterable = lithiumIterable;
 		}
 
-		void prepare(int id) {
-			if (runId != id) {
-				clear();
-				runId = id;
+		@SuppressWarnings("unchecked")
+		<E> ResolvedSource<E> resolve(Class<?> entitiesClass, Class<?> rawClass, Iterable<E> raw, Object sectionStorage) {
+			if (entitiesClass == rawClass) return new ResolvedSource<>(SourceKind.RAW, raw);
+			if (C2ME_FILTER.equals(entitiesClass.getName())) return new ResolvedSource<>(SourceKind.C2ME, raw);
+			if (entitiesClass == unknownClass) return null;
+			if (!lithiumFailed && isLithiumStorage != null && lithiumIterable != null
+					&& sectionStorage != null && isLithiumStorage.test(sectionStorage)) {
+				Iterable<?> lit;
+				try {
+					lit = lithiumIterable.apply(sectionStorage);
+				} catch (Throwable t) {
+					lithiumFailed = true;
+					return null;
+				}
+				if (lit != null && (entitiesClass == lit.getClass() || entitiesClass == lithiumClass)) {
+					lithiumClass = lit.getClass();
+					return new ResolvedSource<>(SourceKind.LITHIUM, (Iterable<E>) lit);
+				}
 			}
+			unknownClass = entitiesClass;
+			return null;
 		}
+	}
 
-		void clear() {
-			LevelChunk[] v = vals;
-			byte[] s = state;
-			int[] u = used;
-			for (int i = 0, n = usedN; i < n; i++) {
-				int idx = u[i];
-				v[idx] = null;
-				s[idx] = 0;
-			}
-			usedN = 0;
+	private static final Class<?> LITHIUM_IFACE;
+	private static final MethodHandle LITHIUM_GET;
+
+	static {
+		Class<?> iface = null;
+		MethodHandle mh = null;
+		try {
+			iface = Class.forName(LITHIUM_ITERABLE);
+			mh = MethodHandles.publicLookup()
+				.findVirtual(iface, LITHIUM_METHOD, MethodType.methodType(Iterable.class))
+				.asType(MethodType.methodType(Iterable.class, Object.class));
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+			iface = null;
+			mh = null;
+		}
+		LITHIUM_IFACE = iface;
+		LITHIUM_GET = mh;
+	}
+
+	private static volatile boolean lithiumInvokeBroken;
+
+	private static Iterable<?> invokeLithium(Object storage) {
+		MethodHandle mh = LITHIUM_GET;
+		if (mh == null || lithiumInvokeBroken) return null;
+		try {
+			return (Iterable<?>) mh.invokeExact(storage);
+		} catch (Throwable t) {
+			lithiumInvokeBroken = true;
+			return null;
 		}
 	}
 
@@ -144,9 +191,12 @@ final class MobCountPass {
 	private Part[] parts = new Part[0];
 	private Class<?> rawClass;
 	private int runId;
-	private final CopyOnWriteArrayList<ChunkCache> allCaches = new CopyOnWriteArrayList<>();
-	private final ThreadLocal<ChunkCache> threadCache = ThreadLocal.withInitial(() -> {
-		ChunkCache c = new ChunkCache();
+	private final SourceResolver sourceResolver = new SourceResolver(
+		LITHIUM_IFACE == null ? null : LITHIUM_IFACE::isInstance,
+		LITHIUM_GET == null ? null : MobCountPass::invokeLithium);
+	private final CopyOnWriteArrayList<ChunkLookupCache<LevelChunk>> allCaches = new CopyOnWriteArrayList<>();
+	private final ThreadLocal<ChunkLookupCache<LevelChunk>> threadCache = ThreadLocal.withInitial(() -> {
+		ChunkLookupCache<LevelChunk> c = new ChunkLookupCache<>();
 		allCaches.add(c);
 		return c;
 	});
@@ -158,18 +208,16 @@ final class MobCountPass {
 		if (pool == null) return null;
 		Iterable<Entity> raw = level.getAllEntities();
 		if (rawClass == null) rawClass = raw.getClass();
-		Long2ByteMap sim;
-		if (entitiesClass == rawClass) {
-			sim = null;
-		} else if (entitiesClass.getName().equals(C2ME_FILTER)) {
-			sim = ((AreaSimulationTrackerAccess) ((AreaDistanceManagerAccess) level.getChunkSource().chunkMap.getDistanceManager())
-				.rozbThreads$simulationChunkTracker()).rozbThreads$chunks();
-		} else {
-			return null;
-		}
+		ResolvedSource<Entity> resolved = sourceResolver.resolve(entitiesClass, rawClass, raw,
+			level.entityManager == null ? null : level.entityManager.sectionStorage);
+		if (resolved == null) return null;
+		final Long2ByteMap sim = resolved.kind() == SourceKind.C2ME
+			? ((AreaSimulationTrackerAccess) ((AreaDistanceManagerAccess) level.getChunkSource().chunkMap.getDistanceManager())
+				.rozbThreads$simulationChunkTracker()).rozbThreads$chunks()
+			: null;
 		int n = 0;
 		Entity[] b = buf;
-		for (Entity e : raw) {
+		for (Entity e : resolved.entities()) {
 			if (n == b.length) buf = b = java.util.Arrays.copyOf(b, n * 2);
 			b[n++] = e;
 		}
@@ -207,7 +255,7 @@ final class MobCountPass {
 			return null;
 		}
 		// все потоки пула на барьере: освобождаем ссылки на чанки до следующего тика
-		for (ChunkCache cc : allCaches) cc.clear();
+		for (ChunkLookupCache<LevelChunk> cc : allCaches) cc.clear();
 
 		PotentialCalculator potential = new PotentialCalculator();
 		int[] sum = new int[CATS.length];
@@ -252,11 +300,8 @@ final class MobCountPass {
 
 	/** Кусок массива: то же, что тело ванильного цикла {@code createState}, но в накопитель куска. Поток пула. */
 	private void count(Entity[] all, int from, int to, Part p, Long2ByteMap sim, NaturalSpawner.ChunkGetter getter,
-			int areaSize, ChunkCache cc, int runId) {
+			int areaSize, ChunkLookupCache<LevelChunk> cc, int runId) {
 		cc.prepare(runId);
-		long[] ck = cc.keys;
-		LevelChunk[] cv = cc.vals;
-		byte[] cs = cc.state;
 		long lastArea = 0;
 		int[] lastCounts = null;
 		for (int i = from; i < to; i++) {
@@ -268,20 +313,17 @@ final class MobCountPass {
 			if (category == MobCategory.MISC) continue;
 			BlockPos pos = e.blockPosition();
 			long key = ChunkPos.pack(pos);
-			int slot = ChunkCache.slot(key);
-			byte st = cs[slot];
+			int slot = ChunkLookupCache.slot(key);
+			byte st = cc.probeAt(slot, key);
 			LevelChunk chunk;
-			if (st != 0 && ck[slot] == key) {
-				chunk = st == 1 ? cv[slot] : null;
+			if (st != ChunkLookupCache.EMPTY) {
+				chunk = st == ChunkLookupCache.HIT ? cc.valueAt(slot) : null;
 			} else {
 				p.found = null;
 				getter.query(key, p);
 				if (cancelled) return;
 				chunk = p.found;
-				if (st == 0) cc.used[cc.usedN++] = slot;
-				ck[slot] = key;
-				cv[slot] = chunk;
-				cs[slot] = chunk != null ? (byte) 1 : (byte) 2;
+				cc.putAt(slot, key, chunk);
 			}
 			if (chunk == null) continue;
 			//#if MC>=26.3
