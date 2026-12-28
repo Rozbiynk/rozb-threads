@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.0.0 — 2026-12-28
+
+- **First stable release (`1.0.0`)** for Minecraft **26.3** and **26.2** (server-side Fabric, Java 25+), promoted from `0.1.24` after over 1,000 combined server-hours across three production Fabric 26.3 survival servers with different modpacks (over 700 hours with online players, up to 28 concurrent players) and zero parallel-phase crashes, timeouts, or stage fallbacks since `0.1.20`.
+- **Codebase parity with `0.1.24`** — full release feature set:
+  - Parallel world ticking by 8×8-chunk areas with 3×3 locks (`stages.entities`), parallel mob counting alongside Lithium (`MobCountPass`, zero-allocation section iterator, `ChunkLookupCache`), flat `Brain` snapshots & sensor sorting, 3×3 `PathNavigation` guards, and off-thread `ChunkMap` tracking protection.
+  - Parallel entity tracker phase over VMP (`stages.tracker`, `trackerPool`, per-world `TrackerDispatchGate` hysteresis, and `poolTickStep` threshold), sending packets from the main thread in original order.
+  - Spread scheduled autosaves (`autosave.spread`, 30 s) and bounded background file writes (`autosave.asyncFiles` with safety barriers for `<uuid>.dat` and `level.dat`).
+  - Default Stage 0 caches & fixes: `createStateCache`, `axiomPermCache`, `invRestoreCache` (background streaming, zero join warm-up), `ledgerFastLog`, and `vmpGhostViewers`.
+  - Compatibility: `fabric-per-player-spawns`, Lithium, C2ME, VMP, ServerCore, ScalableLux, Alternate Current, lazy-ai, Ledger, InvRestore, Collective, Axiom, Carpet (serial fallback during profiling/counters), and D2Save (auto-disables `autosave.asyncFiles`).
+  - Opt-in anonymous diagnostics (`debugReport.enabled: false` by default) and `statsOnly` measurement mode.
+- **Verification:**
+  - Clean build and unit test suites (`./gradlew clean`, `./gradlew build --stacktrace`) re-verified on both MC 26.3 and MC 26.2 (460 tests each, 0 failures, 1 pre-existing skip: `ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
+
+<details>
+<summary>По-русски</summary>
+
+- **Первый стабильный релиз (`1.0.0`)** для Minecraft **26.3** и **26.2** (серверный Fabric, Java 25+), повышенный с `0.1.24` после более чем 1 000 суммарных серверо-часов на трёх живых серверах выживания Fabric 26.3 с разными сборками модов (более 700 часов с игроками онлайн, до 28 игроков одновременно) при нуле падений параллельных фаз, таймаутов и отключений этапов начиная с `0.1.20`.
+- **Код совпадает с `0.1.24`** — полный состав возможностей релиза:
+  - Параллельный тик мира по областям 8×8 чанков с замками 3×3 (`stages.entities`), параллельный счёт мобов вместе с Lithium (`MobCountPass`, обход секций без лишних аллокаций, `ChunkLookupCache`), плоские снимки `Brain` и сортировка сенсоров, защита 3×3 в `PathNavigation` и перехват чужих внепотоковых обращений к `ChunkMap`.
+  - Параллельная фаза трекера сущностей поверх VMP (`stages.tracker`, `trackerPool`, гистерезис `TrackerDispatchGate` на мир и порог `poolTickStep`), отправка пакетов с главного потока в исходном порядке.
+  - Растянутое плановое автосохранение (`autosave.spread`, 30 с) и ограниченная фоновая запись файлов (`autosave.asyncFiles` с барьерами для `<uuid>.dat` и `level.dat`).
+  - Кэши и исправления этапа 0 по умолчанию: `createStateCache`, `axiomPermCache`, `invRestoreCache` (потоковая фоновая запись без прогрева при входе), `ledgerFastLog` и `vmpGhostViewers`.
+  - Совместимость: `fabric-per-player-spawns`, Lithium, C2ME, VMP, ServerCore, ScalableLux, Alternate Current, lazy-ai, Ledger, InvRestore, Collective, Axiom, Carpet (переход в один поток на время профилирования/счётчиков) и D2Save (автоматически отключает `autosave.asyncFiles`).
+  - Opt-in анонимная отладочная отправка (`debugReport.enabled: false` по умолчанию) и режим замера `statsOnly`.
+- **Проверка:**
+  - Чистая сборка и юнит-тесты (`./gradlew clean`, `./gradlew build --stacktrace`) повторно пройдены на MC 26.3 и MC 26.2 (по 460 тестов, 0 падений, 1 существующий пропуск: `ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
+
+</details>
+
 ## 0.1.24 — 2026-12-28
 
 - **Parallel mob counting with Lithium & zero-allocation section values (`MobCountPass`, `AreaChunks`, `ChunkLookupCache`, `ConcurrentLong2ObjectMap`):**
