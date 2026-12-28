@@ -9,8 +9,9 @@ is still done by the main thread, and the world tick finishes together, as in va
 mod changes not *what* is computed but *who* computes it and *when*. A player-facing explanation (in Russian) is at
 <https://threads.rozb.pw> (GitHub Pages mirror: <https://rozbiynk.github.io/rozb-threads/>).
 
-The mod is work in progress. It has been running on a production server since late November 2026, with parallel
-stages since 27 November 2026, but with one particular mod set. By default everything that gave a speed-up in our
+The mod is work in progress. It has been running in production on three Fabric 26.3 servers with different modpacks
+(over 1,000 combined server-hours, over 700 hours with online players, up to 28 concurrent players), with zero
+parallel-phase crashes, timeouts, or stage fallbacks since 0.1.20. By default everything that gave a speed-up in our
 measurements is enabled; what did not, or has not been measured yet, is disabled. Your mod set is different: **make a
 backup of the world before the first start**, and if something goes wrong, any part can be switched off with a single
 config key (see below).
@@ -27,9 +28,9 @@ Log messages and the `/threads` status output are in Russian.
 | Recommended | VMP (Very Many Players) — verified against `0.2.0+beta.7.238` (26.3) and `0.2.0+beta.7.236` (26.2); other VMP builds are accepted automatically with a `WARN` if all required classes, methods and mixins match. Without VMP the tracker phase stays off. Tested together with Lithium, C2ME, ServerCore, Carpet, ScalableLux |
 | Hardware | Gains start at 3 CPU threads, 4 or more is better; no gain on 2. Needs more memory than without the mod: with 85 players a 10 GB heap already causes long GC pauses, 12 GB or more is better |
 
-The more cores and the more spread out the players, the bigger the gain: with 90 bots scattered over the world the
-mod keeps 20 TPS where a single thread no longer does. When all players stand in one place there is little to
-parallelise.
+The more cores and the more spread out the players, the bigger the gain: up to 120 network bots in a pregenerated
+`r = 10,000` world on 8 vCPU (`view-distance=12`, `simulation-distance=6`) the mod keeps 20 TPS where a single thread
+no longer does. When all players stand in one place there is little to parallelise.
 
 ### Incompatible mods
 
@@ -53,8 +54,8 @@ they are. That is exactly what the steps below check.
 
 1. Stop the server and back up the world.
 2. Download the jar for your Minecraft version from [Releases](https://github.com/Rozbiynk/rozb-threads/releases) and
-   put it into `mods/` next to Fabric API: `rozb-threads-0.1.11.jar` for 26.3 or `rozb-threads-0.1.11+26.2.jar` for 26.2.
-   The server will refuse to start with a jar built for the other version.
+   put it into `mods/` next to Fabric API: `rozb-threads-<version>.jar` for 26.3 or `rozb-threads-<version>+26.2.jar`
+   for 26.2. The server will refuse to start with a jar built for the other version.
 3. Start the server. The mod creates `config/rozb_threads/config.json` with the defaults (below) and enables everything
    tested, including stage 2. To start more carefully, put a file with a single line
    `{"stages": {"entities": false}}` there before the first start; everything else takes the defaults. The mod logs a
@@ -154,8 +155,11 @@ enable it, the mod makes no network requests at all (including in `statsOnly` mo
   plus 8 random hex characters (not derived from the hostname, IP or anything about the server) and saves it to a
   separate file `config/rozb_threads/.instance-id` so your `config.json` is never modified. A custom name can use Latin
   letters, digits, `_`, `.`, `-`, up to 40 characters; there is no key or password.
-- **`endpoint`:** defaults to `https://threads.rozb.pw/api/report`; mirror: `https://eu-threads.rozb.pw/api/report`.
+- **`endpoint`:** defaults to `https://threads.rozb.pw/api/report`; mirror: `https://eu-threads.rozb.pw/api/report`
+  (proxied through Cloudflare, see <https://www.cloudflare.com/privacypolicy/>).
   Only `https://` is accepted (`http://` only to localhost). You can point it at your own collector.
+- **Deletion requests:** there is currently no automatic expiry; open an issue at
+  <https://github.com/Rozbiynk/rozb-threads/issues> with your `serverName` to request deletion of your server's reports.
 - Sending runs on its own thread; the tick never waits for it. At startup the log gets one `INFO` line
   "Отладочная отправка включена…" ("debug reporting enabled") with the address, name and how to turn it off, and
   `/threads` shows its status.
@@ -223,8 +227,8 @@ variant runs the sources and access widener through `preprocess.gradle` (`mc.gra
 
 Requires JDK 25 or newer. The jars are written to:
 
-- `build/libs/rozb-threads-0.1.8.jar` — Minecraft 26.3
-- `mc/26.2/build/libs/rozb-threads-0.1.8+26.2.jar` — Minecraft 26.2
+- `build/libs/rozb-threads-<version>.jar` — Minecraft 26.3
+- `mc/26.2/build/libs/rozb-threads-<version>+26.2.jar` — Minecraft 26.2
 
 Both variants run the full unit test suite, including `MixinTargetsTest`, which verifies every mixin target against the
 bytecode of that Minecraft version and its VMP version. Compile-only dependencies (VMP, LuckPerms API) are fetched from
