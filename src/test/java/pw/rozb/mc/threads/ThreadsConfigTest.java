@@ -52,6 +52,8 @@ class ThreadsConfigTest {
 		assertEquals("https://threads.rozb.pw/api/report", d.debugReport().endpoint());
 		assertEquals(300, d.debugReport().periodSeconds());
 		assertFalse(d.debugReport().includeProfile());
+		// подробный лог выключен по умолчанию
+		assertFalse(d.verboseLogs());
 	}
 
 	/** Тот же конфиг без анонимного имени — чтобы сравнивать с {@link ThreadsConfig#defaults}. */
@@ -91,11 +93,12 @@ class ThreadsConfigTest {
 		// все выключатели пишутся явно, и выключенные до замера — владелец сервера видит их в файле
 		JsonObject j = d.toJson();
 		for (String k : new String[] {"trackerPool", "areaChunkCache", "fastLayouts", "spawnCapSkip", "globalMobCap",
-				"areaOrderByTime", "autosave", "fixes"}) {
+				"areaOrderByTime", "verboseLogs", "autosave", "fixes"}) {
 			assertTrue(j.has(k), k);
 		}
 		assertFalse(j.get("globalMobCap").getAsBoolean());
 		assertFalse(j.get("areaOrderByTime").getAsBoolean());
+		assertFalse(j.get("verboseLogs").getAsBoolean());
 		assertTrue(j.getAsJsonObject("fixes").has("vmpFarSync"));
 		assertFalse(j.getAsJsonObject("fixes").get("vmpFarSync").getAsBoolean());
 		// в autosave есть пометка о влиянии на окно потери блоков при аварийном падении
@@ -354,6 +357,28 @@ class ThreadsConfigTest {
 				assertTrue(r.warnings().stream().anyMatch(w -> w.contains("поле " + k + " не true/false")), k + " " + bad + " " + r.warnings());
 			}
 		});
+	}
+
+	@Test
+	void verboseLogsParsedAndPreserved() {
+		// false — то же, что умолчание, без предупреждений
+		ThreadsConfig.Result off = ThreadsConfig.parse("{\"verboseLogs\":false}");
+		assertTrue(off.warnings().isEmpty(), off.warnings().toString());
+		assertFalse(off.config().verboseLogs());
+		assertEquals(ThreadsConfig.defaults(), off.config());
+		// true — читается, переживает запись и чтение
+		ThreadsConfig.Result on = ThreadsConfig.parse("{\"verboseLogs\":true}");
+		assertTrue(on.warnings().isEmpty(), on.warnings().toString());
+		assertTrue(on.config().verboseLogs());
+		assertEquals(on.config(), ThreadsConfig.parse(on.config().toJsonString()).config());
+		// кривое значение — умолчание (false) с предупреждением про verboseLogs
+		for (String bad : new String[] {"\"true\"", "1", "null", "{}"}) {
+			ThreadsConfig.Result r = ThreadsConfig.parse("{\"verboseLogs\":" + bad + "}");
+			assertFalse(r.config().verboseLogs(), bad);
+			assertTrue(r.warnings().stream().anyMatch(w -> w.contains("verboseLogs")), bad + " " + r.warnings());
+		}
+		// смена имени отправки подробный лог не трогает
+		assertTrue(ThreadsConfig.withDebugName(on.config(), "srv").verboseLogs());
 	}
 
 	@Test

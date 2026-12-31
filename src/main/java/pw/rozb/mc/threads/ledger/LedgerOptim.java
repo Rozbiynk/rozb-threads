@@ -13,6 +13,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import pw.rozb.mc.threads.RozbThreads;
+import pw.rozb.mc.threads.ThreadsLog;
 
 import java.util.HashSet;
 import java.util.List;
@@ -381,7 +382,7 @@ public final class LedgerOptim {
 		if (!"org.sqlite.SQLiteDataSource".equals(ds.getClass().getName())) return;
 		if (tuneSqliteReflective(ds)) {
 			sqliteTuned = true;
-			RozbThreads.LOG.info("Кэш Ledger: для SQLite включены synchronous=NORMAL, cache_size=8 MiB, busy_timeout=5000");
+			ThreadsLog.detail(RozbThreads.LOG, "Кэш Ledger: для SQLite включены synchronous=NORMAL, cache_size=8 MiB, busy_timeout=5000");
 		}
 	}
 

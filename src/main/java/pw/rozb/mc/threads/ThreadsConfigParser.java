@@ -25,7 +25,8 @@ final class ThreadsConfigParser {
 	// предупреждения, но не читается
 	private static final Set<String> KNOWN = Set.of("stages", "areaSizeChunks", "poolThreads", "violationMode",
 		"createStateCachePeriodTicks", "mainThreadEntities", "markedMods", "dryRun", "trackerMode", "trackerPool", "spawnInEntities", "areaChunkCache",
-		"fastLayouts", "spawnCapSkip", "globalMobCap", "areaOrderByTime", "fixes", "autosave", "debugReport", STATS_ONLY);
+		"fastLayouts", "spawnCapSkip", "globalMobCap", "areaOrderByTime", "verboseLogs", "fixes", "autosave", "debugReport",
+		STATS_ONLY);
 
 	/** Разобрать текст файла; никогда не бросает. */
 	static Result parse(String text) {
@@ -66,13 +67,14 @@ final class ThreadsConfigParser {
 		boolean spawnCapSkip = readBool(o, "", "spawnCapSkip", d.spawnCapSkip(), w);
 		boolean globalMobCap = readBool(o, "", "globalMobCap", d.globalMobCap(), w);
 		boolean areaOrderByTime = readBool(o, "", "areaOrderByTime", d.areaOrderByTime(), w);
+		boolean verboseLogs = readBool(o, "", "verboseLogs", d.verboseLogs(), w);
 		Fixes fixes = readFixes(o, d.fixes(), w);
 		Autosave autosave = readAutosave(o, d.autosave(), w);
 		DebugReport debug = readDebugReport(o, w);
 		// остальные ключи разобраны (предупреждения о них — к моменту, когда ключ снимут), но не действуют
-		if (statsOnly) return new Result(statsOnlyConfig(debug), List.copyOf(w));
+		if (statsOnly) return new Result(statsOnlyConfig(debug, verboseLogs), List.copyOf(w));
 		return new Result(new ThreadsConfig(stages, area, pool, mode, period, entities, mods, tracker, trackerPool,
-			areaChunkCache, fastLayouts, spawnCapSkip, globalMobCap, areaOrderByTime, fixes, autosave, debug, false),
+			areaChunkCache, fastLayouts, spawnCapSkip, globalMobCap, areaOrderByTime, fixes, autosave, debug, false, verboseLogs),
 			List.copyOf(w));
 	}
 
@@ -195,7 +197,8 @@ final class ThreadsConfigParser {
 		// asyncLockOrder (исправление Async, убрано по ) в старых файлах остаётся — пропускается молча, как и
 		// любой другой ключ внутри fixes
 		return new Fixes(readBool(f, "fixes", "vmpGhostViewers", def.vmpGhostViewers(), w),
-			readBool(f, "fixes", "vmpFarSync", def.vmpFarSync(), w));
+			readBool(f, "fixes", "vmpFarSync", def.vmpFarSync(), w),
+			readBool(f, "fixes", "vmpTicketLevels", def.vmpTicketLevels(), w));
 	}
 
 	private static Stages readStages(JsonObject o, Stages def, List<String> w) {

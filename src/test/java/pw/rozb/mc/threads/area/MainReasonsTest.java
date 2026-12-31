@@ -42,6 +42,8 @@ class MainReasonsTest {
 		assertEquals("из конфига minecraft:villager", r.slot(MainReasons.Kind.CONFIG, "minecraft:villager").label());
 		assertEquals("транспорт игрока Horse", r.slot(MainReasons.Kind.PLAYER_VEHICLE, "Horse").label());
 		assertEquals("быстрая Creeper", r.slot(MainReasons.Kind.FAST, "Creeper").label());
+		assertEquals("порядок TNT PrimedTnt", r.slot(MainReasons.Kind.TNT_ORDER, "PrimedTnt").label());
+		assertEquals("порядок TNT ItemEntity", r.slot(MainReasons.Kind.TNT_ORDER, "ItemEntity").label());
 		assertEquals("отложена из области Cow", r.slot(MainReasons.Kind.DEFERRED, "Cow").label());
 	}
 
@@ -120,6 +122,8 @@ class MainReasonsTest {
 	@Test
 	void debugFallbacksFilterCheapAndIncludeMsPerTick() {
 		MainReasons r = new MainReasons();
+		// Штатный переход динамита через границу даже при дорогом тике не отправляется как отказ.
+		r.slot(MainReasons.Kind.TNT_ORDER, "PrimedTnt").add(600 * MS);
 		// дешёвый портал: 1000 сущность-тиков за 600 тиков, но суммарно всего 10 мс (0.017 мс/тик < 0.2) — отсеивается
 		MainReasons.Slot portal = r.slot(MainReasons.Kind.PORTAL, "MinecartFurnace");
 		for (int i = 0; i < 1000; i++) portal.add(10_000L);
@@ -183,5 +187,16 @@ class MainReasonsTest {
 	@Test
 	void endCrystalGoesToMainThread() {
 		assertEquals("кристалл Энда", EntityClassRules.group(net.minecraft.world.entity.boss.enderdragon.EndCrystal.class));
+	}
+
+	@Test
+	void primedTntCanTickInAreaButTntCartKeepsItsOwnRule() {
+		var tnt = EntityClassRules.RULES.get(net.minecraft.world.entity.item.PrimedTnt.class);
+		assertTrue(tnt.tnt);
+		assertTrue(tnt.border);
+		assertNull(tnt.group);
+		var cart = EntityClassRules.RULES.get(net.minecraft.world.entity.vehicle.minecart.MinecartTNT.class);
+		assertFalse(cart.tnt);
+		assertEquals("вагонетка", cart.group);
 	}
 }

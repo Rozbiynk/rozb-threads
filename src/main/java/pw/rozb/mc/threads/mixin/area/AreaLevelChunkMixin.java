@@ -7,6 +7,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import pw.rozb.mc.threads.ForeignMixinGuards;
 import pw.rozb.mc.threads.area.AreaChunkSource;
 import pw.rozb.mc.threads.area.AreaPhase;
 
@@ -34,7 +35,8 @@ public abstract class AreaLevelChunkMixin {
 			target = "Lnet/minecraft/world/level/chunk/ChunkSource;getChunk(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/ChunkAccess;"),
 		require = 0)
 	private ChunkAccess rozbThreads$areaChunkRead(ChunkSource source, int x, int z, ChunkStatus status, boolean load) {
-		if (Thread.currentThread() instanceof AreaPhase.Worker w && w.inWork() && w.chunkCache() && source instanceof AreaChunkSource s) {
+		if (Thread.currentThread() instanceof AreaPhase.Worker w && w.inWork() && w.chunkCache()
+				&& ForeignMixinGuards.levelChunkBypassSafe() && source instanceof AreaChunkSource s) {
 			return s.rozbThreads$areaChunk(w, x, z, status, load);
 		}
 		return source.getChunk(x, z, status, load);

@@ -120,9 +120,33 @@ class VmpFixesTest {
 		ThreadsConfig.Fixes c = VmpFixes.read(f);
 		assertEquals(ThreadsConfig.Fixes.NONE, c);
 		assertEquals(ThreadsConfig.load(f).config().fixes(), c);
-		for (String m : new String[] {"VmpGhostViewersMixin", "VmpFarSyncMixin", "VmpFixTrackedAccess"}) {
-			assertFalse(VmpFixes.apply(c, "pw.rozb.mc.threads.mixin.vmpfix." + m, true), m);
+		for (String m : new String[] {"VmpGhostViewersMixin", "VmpFarSyncMixin", "VmpFixTrackedAccess", "VmpTicketLevelsMixin"}) {
+			assertFalse(VmpFixes.apply(c, "pw.rozb.mc.threads.mixin.vmpfix." + m, true, true), m);
 		}
 		assertFalse(VmpFixes.farSyncOn());
+		assertFalse(VmpFixes.ticketLevelsOn());
+	}
+
+	@Test
+	void ticketLevelsRequiresBothVmpAndC2me() {
+		String m = "pw.rozb.mc.threads.mixin.vmpfix.VmpTicketLevelsMixin";
+		ThreadsConfig.Fixes on = new ThreadsConfig.Fixes(false, false, true);
+		assertFalse(VmpFixes.apply(ThreadsConfig.Fixes.NONE, m, true, true));
+		assertEquals(VmpFixes.Mark.OFF, VmpFixes.ticketLevelsMark());
+		assertFalse(VmpFixes.apply(on, m, true, false));
+		assertEquals(VmpFixes.Mark.ABSENT, VmpFixes.ticketLevelsMark());
+		assertFalse(VmpFixes.apply(on, m, false, true));
+		assertEquals(VmpFixes.Mark.ABSENT, VmpFixes.ticketLevelsMark());
+		assertTrue(VmpFixes.apply(on, m, true, true));
+		assertEquals(VmpFixes.Mark.PENDING, VmpFixes.ticketLevelsMark());
+		assertTrue(VmpFixes.ticketLevelsOn());
+		VmpFixes.ticketLevelsApplied(VmpFixes.Mark.APPLIED, "ok");
+		VmpFixes.ticketChecked(true);
+		VmpFixes.ticketChecked(false);
+		VmpFixes.ticketChecked(true);
+		var snap = VmpFixes.snapshot();
+		assertEquals(VmpFixes.Mark.APPLIED, snap.ticketLevels());
+		assertEquals(3, snap.ticketChecks());
+		assertEquals(2, snap.ticketSkips());
 	}
 }

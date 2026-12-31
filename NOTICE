@@ -72,6 +72,10 @@ contain code copied from them; the approaches below were reimplemented from scra
   - Fabrolia (DUzzL; based on Async), GPL-3.0 — https://github.com/DUzzL/fabrolia
     Per-area mob cap accounting shared between neighbouring areas; flat Brain behavior snapshot and reusable
     sensor candidate buffers with stable distance-bit sorting (ideas reimplemented from scratch).
+  - C2ME performance branch (FurryMileon), LGPL-3.0-only — https://github.com/FurryMileon/C2ME-fabric
+    Ideas for fixes.vmpTicketLevels (commit ef8f3962: reading C2ME's managed ticket level for VMP's unchanged-level
+    check) and bytecode foreign-mixin observation / overwritten-target shortcut guards (MixinObserver,
+    OverwrittenTargets), reimplemented from scratch for unobfuscated Minecraft 26.2/26.3.
 
 ==========================================================================================================================
 3. Compatibility with other mods (no code from these projects is included)

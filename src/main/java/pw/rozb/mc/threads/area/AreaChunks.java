@@ -17,6 +17,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.gamerules.GameRules;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.tracker.TrackerRuntime;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
@@ -440,7 +441,7 @@ public final class AreaChunks {
 			// счётчики областей в сумме — те же, что у мира (их пишут потоки пула по ячейкам)
 			String sum = sumMismatch(r.counts(), r.total());
 			if (sum != null) AreaInvariants.mobCounts(level, "сумма счётчиков мобов по областям не равна счётчикам мира", sum);
-			if (run % 6000 == 0) LOG.info("Параллельный счёт мобов: сверка с ванильным на пересчёте {} — совпало ({})", run + 1, r.total());
+			if (run % 6000 == 0) ThreadsLog.detail(LOG, "Параллельный счёт мобов: сверка с ванильным на пересчёте {} — совпало ({})", run + 1, r.total());
 		}
 		LevelSpawn ls = SPAWN.computeIfAbsent(level, l -> new LevelSpawn());
 		ls.reset(r.state(), r.counts());
@@ -492,7 +493,7 @@ public final class AreaChunks {
 				slow.size(), diff(fast, slow));
 			AreaInvariants.mobCounts(level, "счёт мобов по областям не сошёлся со вторым обходом", diff(fast, slow));
 		} else if (fastChecks % 6000 == 1) {
-			LOG.info("Счёт мобов по областям: сверка {} — совпало ({} областей)", fastChecks, fast.size());
+			ThreadsLog.detail(LOG, "Счёт мобов по областям: сверка {} — совпало ({} областей)", fastChecks, fast.size());
 		}
 	}
 
@@ -693,7 +694,7 @@ public final class AreaChunks {
 			layoutChecks++;
 			String bad = last.diff(full);
 			if (bad == null) {
-				if (layoutChecks % 6000 == 1) LOG.info("Раскладка чанков: сверка {} с полной пересборкой — совпало ({} областей)",
+				if (layoutChecks % 6000 == 1) ThreadsLog.detail(LOG, "Раскладка чанков: сверка {} с полной пересборкой — совпало ({} областей)",
 					layoutChecks, full.areaCount());
 				return last;
 			}
@@ -707,7 +708,7 @@ public final class AreaChunks {
 		layoutBuilds++;
 		if (!layoutLogged) {
 			layoutLogged = true;
-			LOG.info("Раскладка чанков по областям пересобирается, только когда записанные чанки сменились (fastLayouts){}",
+			ThreadsLog.detail(LOG, "Раскладка чанков по областям пересобирается, только когда записанные чанки сменились (fastLayouts){}",
 				LAYOUT_CHECK ? "; самопроверка включена" : "");
 		}
 		return fresh;
@@ -729,7 +730,7 @@ public final class AreaChunks {
 		line += "; " + AreaSpawn.report(ticks);
 		if (SPAWN_SKIP) line += "; " + AreaSpawnSkip.report(ticks);
 		if (FAST_LAYOUTS) line += String.format("; раскладка чанков: пересборок %.2f на тик", (double) layoutBuilds / Math.max(1, ticks));
-		LOG.info(line);
+		ThreadsLog.detail(LOG, line);
 		AreaGate.chunksLine(line);
 		ticks = spawnSum = tickSum = barrierSum = 0;
 		WORK.reset();

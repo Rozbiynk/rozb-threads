@@ -14,12 +14,14 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Когда фаза областей идёт в один поток ({@link AreaPhase#serial}): пока активен чужой
- * счётчик, который пишет в общие структуры без защиты прямо из тика (команды-счётчики Carpet), или стоит свойство JVM
- * {@code -Drozb.threads.area.serial=true} (отладка). Признаки опрашивает главный поток перед каждой фазой; причина
+ * Режим фазы областей. Счётчики Carpet пишут в общие структуры без защиты прямо из тика. Пока они активны,
+ * чанки идут по одной области, а сущности — в ванильном порядке на главном потоке. Отладочное свойство JVM
+ * {@code -Drozb.threads.area.serial=true} оставляет обе фазы в пуле. Признаки опрашивает главный поток перед каждой фазой; причина
  * попадает в сводку {@code /threads}. Чистая Java: чужие классы читаются рефлексией по именам ({@link #member}).
  */
 public final class AreaSerial {
+	public enum Mode { PARALLEL, SERIAL_WORKER, MAIN_FIFO }
+
 	public static final String PROPERTY = ThreadsProps.AREA_SERIAL;
 	private static final Logger LOG = LoggerFactory.getLogger("rozb-threads");
 
@@ -56,18 +58,27 @@ public final class AreaSerial {
 		listener = l;
 	}
 
-	/** Идти ли фазе в один поток прямо сейчас. Главный поток, перед фазой областей. */
+	/** Чанки и уже начатая фаза в точке безопасности в обоих последовательных режимах идут по одной области. */
 	public static boolean now() {
-		String why = null;
-		if (Boolean.getBoolean(PROPERTY)) why = "свойство JVM " + PROPERTY;
+		return poll() != Mode.PARALLEL;
+	}
+
+	/** Один опрос перед фазой. Счётчик требует исходного порядка сущностей и при включённой отладке. */
+	public static Mode poll() {
+		boolean debug = Boolean.getBoolean(PROPERTY);
+		Mode mode = debug ? Mode.SERIAL_WORKER : Mode.PARALLEL;
+		String why = debug ? "свойство JVM " + PROPERTY : null;
 		List<Check> list = checks;
 		for (int i = 0; i < list.size(); i++) {
 			Check c = list.get(i);
-			if (c.active()) why = why == null ? c.name() : why + ", " + c.name();
+			if (!c.active()) continue;
+			mode = Mode.MAIN_FIFO;
+			why = why == null ? c.name() : why + ", " + c.name();
 		}
 		if (!Objects.equals(why, reason)) {
 			String prev = reason;
-			if (why != null) LOG.warn("Фаза областей идёт в один поток: {}", why);
+			if (mode == Mode.MAIN_FIFO) LOG.warn("Фаза областей идёт в один поток: {}. Сущности — на главном в порядке списка (MAIN_FIFO)", why);
+			else if (why != null) LOG.warn("Фаза областей идёт в один поток: {}", why);
 			else LOG.info("Фаза областей снова идёт пулом потоков (было в один поток: {})", reason);
 			reason = why;
 			Listener l = listener;
@@ -79,7 +90,7 @@ public final class AreaSerial {
 				}
 			}
 		}
-		return why != null;
+		return mode;
 	}
 
 	/** Причина режима «в один поток» по последнему опросу или {@code null}. */

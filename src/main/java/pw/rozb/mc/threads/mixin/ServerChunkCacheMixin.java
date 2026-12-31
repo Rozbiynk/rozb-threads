@@ -15,6 +15,7 @@ import pw.rozb.mc.threads.McTargets;
 import pw.rozb.mc.threads.CreateStateStats;
 import pw.rozb.mc.threads.PhaseTimer;
 import pw.rozb.mc.threads.RozbThreads;
+import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.area.AreaChunks;
 import pw.rozb.mc.threads.area.PerPlayerSpawnsBridge;
@@ -62,7 +63,7 @@ public abstract class ServerChunkCacheMixin {
 	//$ 	// 26.2: список сущностей приходит параметром (C2ME notickvd подменяет его фильтром) — ваниль обходит переданный
 	//$ 	AreaChunks.Create call = (list, getter, caps) -> original.call(spawnableChunkCount, list, getter, caps);
 	//#endif
-		if (stats.seen()) RozbThreads.LOG.info("Кэш createState: миксин в ServerChunkCache.tickChunks применился, кэш {}",
+		if (stats.seen()) ThreadsLog.detail(RozbThreads.LOG, "Кэш createState: миксин в ServerChunkCache.tickChunks применился, кэш {}",
 			stats.enabled() ? "включён, период " + stats.period() + " тиков" : "выключен (выключатель в конфиге)");
 		PhaseTimer timer = ThreadsState.timer();
 		ServerLevel level = (ServerLevel) ((ServerChunkCache) (Object) this).getLevel();

@@ -97,6 +97,15 @@ class StatsOnlyTest {
 	}
 
 	@Test
+	void verboseLogsCoexistsWithStatsOnly() {
+		ThreadsConfig.Result r = ThreadsConfig.parse("{\"statsOnly\":true,\"verboseLogs\":true}");
+		assertTrue(r.warnings().isEmpty(), r.warnings().toString());
+		assertTrue(r.config().statsOnly());
+		assertTrue(r.config().verboseLogs());
+		assertEquals(r.config(), ThreadsConfig.parse(r.config().toJsonString()).config());
+	}
+
+	@Test
 	void debugReportFollowsItsOwnSwitch() {
 		// отправка выключена по умолчанию (opt-in) — и в этом режиме, ключ её не трогает
 		ThreadsConfig c = ThreadsConfig.parse("{\"statsOnly\":true}").config();

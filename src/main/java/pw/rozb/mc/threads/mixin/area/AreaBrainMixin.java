@@ -21,6 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import pw.rozb.mc.threads.ForeignMixinGuards;
 import pw.rozb.mc.threads.area.BrainFlatSnapshot;
 
 /**
@@ -77,6 +78,10 @@ public abstract class AreaBrainMixin<E extends LivingEntity> {
 
 	@WrapMethod(method = "startEachNonRunningBehavior(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;)V", require = 1)
 	private void rozbThreads$startFlat(ServerLevel level, E body, Operation<Void> original) {
+		if (!ForeignMixinGuards.brainFastPathSafe()) {
+			original.call(level, body);
+			return;
+		}
 		Object[] flat = rozbThreads$flat();
 		if (flat.length == 0) return;
 		long time = level.getGameTime();
@@ -92,6 +97,7 @@ public abstract class AreaBrainMixin<E extends LivingEntity> {
 
 	@WrapOperation(method = "tickEachRunningBehavior(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/LivingEntity;)V", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/ai/Brain;getRunningBehaviors()Ljava/util/List;"), require = 1)
 	private List<BehaviorControl<? super E>> rozbThreads$runningFlat(Brain<E> self, Operation<List<BehaviorControl<? super E>>> original) {
+		if (!ForeignMixinGuards.brainFastPathSafe()) return original.call(self);
 		Object[] flat = rozbThreads$flat();
 		if (flat.length == 0) return List.of();
 		ObjectArrayList<BehaviorControl<? super E>> running = new ObjectArrayList<>();

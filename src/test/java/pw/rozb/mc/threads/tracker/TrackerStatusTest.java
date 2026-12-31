@@ -122,6 +122,9 @@ class TrackerStatusTest {
 				"TrackerSendMixin", "TrackerChunkMapAccess"}) {
 			assertFalse(TrackerGate.apply(off, base + m), m);
 			assertTrue(TrackerGate.apply(compute, base + m), m);
+			assertTrue(TrackerGate.apply(compute, base + m, true), m);
+			assertFalse(TrackerGate.apply(compute, base + m, false), m);
+			assertFalse(TrackerGate.apply(off, base + m, true), m);
 		}
 	}
 

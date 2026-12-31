@@ -36,6 +36,8 @@ final class EntityClassRules {
 		 * порядке. У динамита полоса шире на коробку его взрыва ({@code 2 × сила + 1}).
 		 */
 		final boolean border;
+		/** Зажжённый динамит, в том числе пассажир: для порядка тиков важен и его транспорт. */
+		final boolean tnt;
 		/** Вагонетка-спавнер: с абсолютными координатами в данных спавна ({@link AreaSpawnerData}) — главному потоку. */
 		final boolean spawner;
 		/** Досаждатель ({@link Vex}): с далёкой точкой привязки ({@code boundOrigin} за замком 3×3) — главному потоку. */
@@ -43,10 +45,11 @@ final class EntityClassRules {
 		/** Ячейка отчёта «по классу» для сущности без пассажиров; заводит главный поток при первой встрече. */
 		MainReasons.Slot plain;
 
-		Rule(String group, String name, boolean border, boolean spawner, boolean vex) {
+		Rule(String group, String name, boolean border, boolean tnt, boolean spawner, boolean vex) {
 			this.group = group;
 			this.name = name;
 			this.border = border;
+			this.tnt = tnt;
 			this.spawner = spawner;
 			this.vex = vex;
 		}
@@ -56,10 +59,11 @@ final class EntityClassRules {
 		@Override
 		protected Rule computeValue(Class<?> type) {
 			String name = type.getSimpleName();
+			boolean tnt = PrimedTnt.class.isAssignableFrom(type);
 			boolean border = ItemEntity.class.isAssignableFrom(type) || ExperienceOrb.class.isAssignableFrom(type)
 				|| AbstractMinecart.class.isAssignableFrom(type) || AbstractBoat.class.isAssignableFrom(type)
-				|| PrimedTnt.class.isAssignableFrom(type);
-			return new Rule(group(type), name.isEmpty() ? type.getName() : name, border,
+				|| tnt;
+			return new Rule(group(type), name.isEmpty() ? type.getName() : name, border, tnt,
 				MinecartSpawner.class.isAssignableFrom(type), Vex.class.isAssignableFrom(type));
 		}
 	};

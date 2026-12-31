@@ -10,6 +10,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
@@ -167,7 +168,7 @@ public final class TrackerRuntime {
 		var vmp = fl.getModContainer("vmp");
 		if (vmp.isEmpty()) {
 			STATS.state(TrackerStats.State.VMP_ABSENT, "VMP не загружен — трекер ванильный, этап не включается");
-			RozbThreads.LOG.info("Фаза трекера: VMP не найден — этап 1 не включается, трекер ванильный");
+			ThreadsLog.detail(RozbThreads.LOG, "Фаза трекера: VMP не найден — этап 1 не включается, трекер ванильный");
 			return;
 		}
 		String version = vmp.get().getMetadata().getVersion().getFriendlyString();
@@ -189,7 +190,7 @@ public final class TrackerRuntime {
 		}
 		if (!vmpTrackingOn) {
 			STATS.state(TrackerStats.State.VMP_TRACKING_OFF, "use_optimized_entity_tracking=false — фаза идёт ванильным путём");
-			RozbThreads.LOG.info("Фаза трекера: трекер VMP выключен в его конфиге (use_optimized_entity_tracking=false) — "
+			ThreadsLog.detail(RozbThreads.LOG, "Фаза трекера: трекер VMP выключен в его конфиге (use_optimized_entity_tracking=false) — "
 				+ "этап 1 не включается");
 			return;
 		}
@@ -214,7 +215,7 @@ public final class TrackerRuntime {
 		}
 		STATS.state(TrackerStats.State.ACTIVE, modeNote);
 		ThreadsState.refresh();
-		RozbThreads.LOG.info("Фаза трекера: этап 1 включён, режим {}, пул {} потоков, порог {} пар, таймаут барьера {} мс, "
+		ThreadsLog.detail(RozbThreads.LOG, "Фаза трекера: этап 1 включён, режим {}, пул {} потоков, порог {} пар, таймаут барьера {} мс, "
 			+ "ожидание рабочих между шагами {} мкс, проверка инвариантов — {}{}", mode.id(),
 			mode == ThreadsConfig.TrackerMode.SEQUENTIAL ? 0 : poolSize, MIN_PAIRS, TIMEOUT_MS, SPIN_MICROS,
 			strict ? "каждый тик (strict)" : "раз в " + TrackerCheck.SOFT_PERIOD + " тиков (soft)",

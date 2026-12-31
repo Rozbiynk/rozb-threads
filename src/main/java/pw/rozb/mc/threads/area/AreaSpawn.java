@@ -10,6 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.biome.MobSpawnSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsLog;
 
 import java.util.List;
 import java.util.Map;
@@ -320,16 +321,16 @@ public final class AreaSpawn {
 		// по первой отработавшей замене — строка в лог: нет строки — миксин не встал или замена не понадобилась
 		if (!nearestLogged && grid > 0) {
 			nearestLogged = true;
-			LOG.info("Спавн в потоках областей: ближайший игрок ищется по раскладке (клетка {} блоков, игроков в мире от {})",
+			ThreadsLog.detail(LOG, "Спавн в потоках областей: ближайший игрок ищется по раскладке (клетка {} блоков, игроков в мире от {})",
 				1 << CELL_SHIFT, MIN_PLAYERS);
 		}
 		if (!capsLogged && capsUsed) {
 			capsLogged = true;
-			LOG.info("Спавн в потоках областей: предел категории на игрока берётся из снимка фазы (Carpet)");
+			ThreadsLog.detail(LOG, "Спавн в потоках областей: предел категории на игрока берётся из снимка фазы (Carpet)");
 		}
 		if (!memoLogged && memo > 0) {
 			memoLogged = true;
-			LOG.info("Спавн в потоках областей: список мобов для первой точки стаи берётся из памятки");
+			ThreadsLog.detail(LOG, "Спавн в потоках областей: список мобов для первой точки стаи берётся из памятки");
 		}
 		double t = Math.max(1, ticks);
 		String line = String.format("ближайший игрок для спавна: по раскладке %.1f на тик, перебором %.1f; список мобов из памятки %.1f",

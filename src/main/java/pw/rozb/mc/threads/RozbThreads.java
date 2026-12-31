@@ -55,6 +55,7 @@ public final class RozbThreads implements ModInitializer {
 	private static final int MIXIN_CHECK_TICKS = 100;
 
 	private static ScheduledExecutorService refresher;
+	private static int refreshWarnCount;
 
 	@Override
 	public void onInitialize() {
@@ -76,6 +77,7 @@ public final class RozbThreads implements ModInitializer {
 			c = atMixins;
 		}
 		ThreadsState.statsOnly(c.statsOnly());
+		ThreadsLog.configure(c.verboseLogs());
 		if (c.statsOnly()) {
 			LOG.warn("Режим «только статистика» (statsOnly): мод в тик не вмешивается — этапы, кэши, ускорения, исправления "
 				+ "VMP и автосохранение со сроком выключены, остальные ключи конфига не действуют; остаётся замер тика{}",
@@ -128,7 +130,7 @@ public final class RozbThreads implements ModInitializer {
 		boolean chunkCache = c.areaChunkCache() && AreaGate.blocked() == null;
 		AreaRuntime.chunkCache(chunkCache);
 		if (chunkCache && c.stages().entities()) {
-			LOG.warn("Кэш чанков потоков областей включён (areaChunkCache, опытный): кэш 64×64 и чтение на входе Level.getChunk");
+			ThreadsLog.detail(LOG, "Кэш чанков потоков областей включён (areaChunkCache): кэш 64×64 и чтение на входе Level.getChunk");
 		}
 		pw.rozb.mc.threads.area.AreaViolations.strict(c.violationMode() == ThreadsConfig.ViolationMode.STRICT);
 		// инварианты фазы областей на барьере — только strict (стенд); в soft не стоят ничего
@@ -136,7 +138,7 @@ public final class RozbThreads implements ModInitializer {
 		String shake = AreaRuntime.shakeLine();
 		if (shake != null && c.stages().entities()) LOG.warn("Фаза областей, отладка стенда: {}", shake);
 		if (c.stages().entities() && AreaGate.blocked() == null) {
-			LOG.info("Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}{}",
+			ThreadsLog.detail(LOG, "Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}{}",
 				c.areaSizeChunks(), AreaRuntime.poolThreads(), c.globalMobCap() ? ", общий лимит мобов мира включён (globalMobCap)" : "");
 			AreaEntities.configure(c.mainThreadEntities());
 			ServerLevelEvents.UNLOAD.register((server, level) -> AreaSpawn.forget(level));
@@ -189,12 +191,14 @@ public final class RozbThreads implements ModInitializer {
 			LOG.info("rozb-threads {} загружен, конфиг {}; режим «только статистика»", version, file.getFileName());
 			return;
 		}
-		LOG.info("rozb-threads {} загружен, конфиг {}; кэш createState {}{}; кэш прав Axiom {}; фаза трекера {}", version,
-			file.getFileName(), c.stages().cheap().createStateCache() ? "включён, период " : "выключен",
-			c.stages().cheap().createStateCache() ? c.createStateCachePeriodTicks() + " тиков" : "",
-			c.stages().cheap().axiomPermCache() ? "включён, срок " + AxiomPermStats.TTL_MILLIS + " мс" : "выключен",
-			c.stages().tracker() ? "включена в конфиге, режим " + c.trackerMode().id() + " (проверка VMP — при старте сервера)"
-				: "выключена");
+		boolean entitiesOn = c.stages().entities() && AreaGate.blocked() == null;
+		LOG.info("rozb-threads {} загружен, конфиг {}; области {}; трекер {}; автосохранение {}; подробности: /threads",
+			version,
+			file.getFileName(),
+			entitiesOn ? c.areaSizeChunks() + " чанков, пул " + AreaRuntime.poolThreads() : "выкл",
+			c.stages().tracker() ? c.trackerMode().id() : "выкл",
+			c.autosave().spread() ? "со сроком " + c.autosave().spreadSeconds() + " с"
+				: c.autosave().asyncFiles() ? "фон" : "ваниль");
 	}
 
 	/**
@@ -240,7 +244,7 @@ public final class RozbThreads implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> {
 			if (!FabricLoader.getInstance().isModLoaded("axiom")) {
 				ax.mark(AxiomPermStats.Mark.ABSENT);
-				LOG.info("Кэш прав Axiom: Axiom не найден — правки нет");
+				ThreadsLog.detail(LOG, "Кэш прав Axiom: Axiom не найден — правки нет");
 				return;
 			}
 			if (ax.mark() == AxiomPermStats.Mark.PENDING) {
@@ -258,7 +262,7 @@ public final class RozbThreads implements ModInitializer {
 				return;
 			}
 			if (!ax.configuredOn()) {
-				LOG.info("Кэш прав Axiom: миксин применился, кэш выключен (выключатель в конфиге) — только замер времени");
+				ThreadsLog.detail(LOG, "Кэш прав Axiom: миксин применился, кэш выключен (выключатель в конфиге) — только замер времени");
 				return;
 			}
 			if (FabricLoader.getInstance().isModLoaded("luckperms")) {
@@ -270,7 +274,7 @@ public final class RozbThreads implements ModInitializer {
 						e.toString());
 				}
 			}
-			LOG.info("Кэш прав Axiom: миксин применился, кэш включён, срок {} мс, сброс по LuckPerms {}",
+			ThreadsLog.detail(LOG, "Кэш прав Axiom: миксин применился, кэш включён, срок {} мс, сброс по LuckPerms {}",
 				AxiomPermStats.TTL_MILLIS, ax.luckPerms() ? "есть" : "нет (LuckPerms не найден)");
 		});
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> AxiomPerms.invalidate(handler.player.getUUID()));
@@ -296,7 +300,7 @@ public final class RozbThreads implements ModInitializer {
 			}
 			if (pw.rozb.mc.threads.save.InvRestoreCache.mark() == pw.rozb.mc.threads.save.InvRestoreCache.Mark.APPLIED
 					&& pw.rozb.mc.threads.save.InvRestoreCache.initRuntime()) {
-				LOG.info("Кэш InvRestore: миксин применился — пропуск неизменённых сохранений, сжатый кэш NBT (до 32 МиБ) и фоновая запись");
+				ThreadsLog.detail(LOG, "Кэш InvRestore: миксин применился — пропуск неизменённых сохранений, сжатый кэш NBT (до 32 МиБ) и фоновая запись");
 			} else {
 				LOG.warn("Кэш InvRestore: не активирован ({}); сохранение идёт прежним путём",
 					pw.rozb.mc.threads.save.InvRestoreCache.mark().ru());
@@ -323,7 +327,7 @@ public final class RozbThreads implements ModInitializer {
 			}
 			if (pw.rozb.mc.threads.ledger.LedgerOptim.mark() == pw.rozb.mc.threads.ledger.LedgerOptim.Mark.APPLIED) {
 				boolean ok = pw.rozb.mc.threads.ledger.LedgerOptim.initRuntime();
-				LOG.info("Кэш Ledger: миксины применились — кэш BlockState, ранний blacklist ({}) и PRAGMA SQLite ({})",
+				ThreadsLog.detail(LOG, "Кэш Ledger: миксины применились — кэш BlockState, ранний blacklist ({}) и PRAGMA SQLite ({})",
 					ok ? "включён" : "недоступен",
 					pw.rozb.mc.threads.ledger.LedgerOptim.snapshot().sqliteTuned() ? "включены" : "без изменений");
 			} else {
@@ -440,17 +444,38 @@ public final class RozbThreads implements ModInitializer {
 				if (VmpFixes.farSyncMark() == VmpFixes.Mark.PENDING) VmpFixes.farSyncApplied(false);
 				VmpFixes.Mark f = VmpFixes.farSyncMark();
 				if (f == VmpFixes.Mark.APPLIED) {
-					LOG.info("Исправление vmpFarSync: включено — сущности вне зоны симуляции со зрителями досылают "
+					ThreadsLog.detail(LOG, "Исправление vmpFarSync: включено — сущности вне зоны симуляции со зрителями досылают "
 						+ "позицию");
+				} else if (f == VmpFixes.Mark.ABSENT) {
+					ThreadsLog.detail(LOG, "Исправление vmpFarSync: {}", f.ru());
 				} else {
 					LOG.warn("Исправление vmpFarSync: включено в конфиге, но {}", f.ru());
 				}
+			}
+			if (c.fixes().vmpTicketLevels()) {
+				if (VmpFixes.ticketLevelsMark() == VmpFixes.Mark.PENDING) VmpFixes.ticketLevelsApplied(VmpFixes.Mark.NOT_APPLIED, "");
+				VmpFixes.Mark t = VmpFixes.ticketLevelsMark();
+				if (t == VmpFixes.Mark.APPLIED) {
+					ThreadsLog.detail(LOG, "Исправление vmpTicketLevels: включено, миксин применился — неизменённые тикеты пропускаются до C2ME");
+				} else if (t == VmpFixes.Mark.ABSENT) {
+					ThreadsLog.detail(LOG, "Исправление vmpTicketLevels: {}", VmpFixes.ticketLevelsDetail().isEmpty()
+						? "не нужно (нет VMP+C2ME)" : VmpFixes.ticketLevelsDetail());
+				} else {
+					LOG.warn("Исправление vmpTicketLevels: включено в конфиге, но {}", t.ru());
+				}
+			}
+			List<String> foreignTouches = ForeignMixinGuards.diagnosticTouches();
+			if (!foreignTouches.isEmpty()) {
+				LOG.warn("Наблюдатель чужих миксинов: непроверенные миксины в критических методах ({}): {}",
+					foreignTouches.size(), String.join("; ", foreignTouches));
 			}
 			if (!c.fixes().vmpGhostViewers()) return;
 			if (VmpFixes.ghostViewersMark() == VmpFixes.Mark.PENDING) VmpFixes.ghostViewersApplied(false);
 			VmpFixes.Mark m = VmpFixes.ghostViewersMark();
 			if (m == VmpFixes.Mark.APPLIED) {
-				LOG.info("Исправление vmpGhostViewers: включено, миксин применился — уходящий игрок снимается со всех трекеров");
+				ThreadsLog.detail(LOG, "Исправление vmpGhostViewers: включено, миксин применился — уходящий игрок снимается со всех трекеров");
+			} else if (m == VmpFixes.Mark.ABSENT) {
+				ThreadsLog.detail(LOG, "Исправление vmpGhostViewers: {}", m.ru());
 			} else {
 				LOG.warn("Исправление vmpGhostViewers: включено в конфиге, но {}", m.ru());
 			}
@@ -472,7 +497,7 @@ public final class RozbThreads implements ModInitializer {
 				boolean ok = serverHook && playerHook && levelHook;
 				AsyncSave.onServerStarted(ok);
 				if (ok) {
-					LOG.info("Фоновая запись автосохранения (autosave.asyncFiles): включена — сжатие GZIP и замена "
+					ThreadsLog.detail(LOG, "Фоновая запись автосохранения (autosave.asyncFiles): включена — сжатие GZIP и замена "
 						+ "файлов игроков и level.dat идут в отдельном I/O-потоке с барьерами перед загрузкой и остановкой");
 				} else {
 					LOG.warn("Фоновая запись автосохранения (autosave.asyncFiles): не встал миксин ({}{}{}); запись остаётся синхронной",
@@ -493,7 +518,7 @@ public final class RozbThreads implements ModInitializer {
 			boolean plHost = !c.autosave().spreadPlayers()
 				|| SpreadSave.PlayerHost.class.isAssignableFrom(net.minecraft.server.players.PlayerList.class);
 			if (chunkMap && server) {
-				LOG.info("Автосохранение со сроком: включено — изменённые чанки и их POI{}, {}{} пишутся за {} с после "
+				ThreadsLog.detail(LOG, "Автосохранение со сроком: включено — изменённые чанки и их POI{}, {}{} пишутся за {} с после "
 					+ "планового автосохранения (увеличивает окно возможной потери при аварийном падении на {} с); "
 					+ "/save-all, выход игрока и остановка — по ванили",
 					"",
@@ -560,7 +585,11 @@ public final class RozbThreads implements ModInitializer {
 			AxiomPerms.prune();
 			ThreadsState.refresh();
 		} catch (RuntimeException e) {
-			LOG.warn("Не удалось обновить сводку: {}", e.toString());
+			if (refreshWarnCount < 3) {
+				refreshWarnCount++;
+				LOG.warn("Не удалось обновить сводку: {}{}", e.toString(),
+					refreshWarnCount == 3 ? " (дальше такие ошибки не пишутся)" : "");
+			}
 		}
 	}
 }

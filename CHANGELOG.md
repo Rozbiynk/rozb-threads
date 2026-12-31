@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.1.0 — 2026-12-31
+
+- **Vanilla TNT tick ordering (`AreaTntOrder`) & `MAIN_FIFO` for Carpet counters/loggers (`AreaSerial`):**
+  - Added whole-area transitive promotion in XZ when `PrimedTnt` is present — covering trajectories, blast radius, `pushedOut` margin, passengers (routing TNT-carrying vehicles to the main thread), and incoming neighbors across a 2-ring scan — so TNT interactions match vanilla order while distant TNT areas continue ticking in parallel.
+  - Added `deferFrom` tail deferral for TNT-bearing buckets when an entity is pushed out of its area mid-tick, avoiding explosion-order inversions.
+  - Added explicit `AreaSerial.Mode` (`PARALLEL`, `SERIAL_WORKER`, `MAIN_FIFO`): active Carpet / Carpet TIS Addition counters and loggers now run entities through vanilla main-thread FIFO iteration (`MAIN_FIFO`) instead of `byArea -> main`, taking precedence over `-Drozb.threads.area.serial=true`.
+- **Quiet console logs by default (`ThreadsLog`, `verboseLogs`):**
+  - Collapsed startup logging to a single concise `INFO` summary line (`rozb-threads <version> загружен, конфиг ...; области ...; трекер ...; автосохранение ...; подробности: /threads`) and moved per-subsystem startup lines, periodic 1200-tick phase/cache reports, verification notices, and autosave finish messages to `DEBUG`.
+  - Added `"verboseLogs": false` in `config.json` and `-Drozb.threads.verboseLogs=true` to restore detailed `INFO` output; live `/threads` summaries and `debugReport` data collection remain unchanged.
+  - Removed spurious `WARN` messages for default-enabled `areaChunkCache`, absent optional VMP (`vmpGhostViewers`, `vmpFarSync`), and Sponge Mixin probes for optional `AxiomServer` / `NearbyEntityTracking` (gated via `isModLoaded` in `ThreadsMixinPlugin` and `TrackerGate`); capped repeated `refreshSafely()` warnings at 3.
+- **VMP + C2ME ticket-level skip (`fixes.vmpTicketLevels`) & foreign mixin observer (`ForeignMixinObserver`, `ForeignMixinGuards`):**
+  - Rewrites C2ME's `fakeLevel()` stub in `DistanceManager.tickTickets` to read C2ME's managed ticket level (`TheChunkSystem.vanillaIf$getManagedLevel(pos)`), skipping unchanged updates before `vanillaIf$setLevel` (with a post-`MixinSquared` fallback pass).
+  - Observes bytecode of critical classes (`NaturalSpawner`, `ServerChunkCache`, `Level`, `Brain`, `DistanceManager`, `NearbyEntityTracking`), skips optional shortcut mixins overwritten by foreign `@Overwrite`s, and disables `AreaBrainMixin` / `AreaLevelChunkMixin` fast paths when untrusted foreign mixins touch them (reported in logs and `/threads`).
+- **Documentation:**
+  - Added complete bilingual reference manuals (`docs/REFERENCE.md`, `docs/REFERENCE.ru.md`) covering every subsystem, `/threads` command, `config.json` key, and all 29 `-Drozb.threads.*` JVM flags.
+  - Synced `README.md` and `README.ru.md` with `fixes.vmpTicketLevels`, `verboseLogs`, `debugReport` spool/slow-tick options, and TNT/Carpet ordering notes.
+- **Verification:**
+  - Clean build and unit test suites (`./gradlew clean build --stacktrace`) passed on both MC 26.3 and MC 26.2 (`504` tests each, 0 failures, 1 pre-existing skip: `ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
+  - 100,000-case random differential oracle verified `AreaTntOrder` with 0 mismatches on both versions; live MC 26.3 tests verified the 1-overhead bedrock-breaker contraption (48/48 bedrock intact in parallel and `/log explosions`), concurrent execution of distant TNT areas, dynamic `pushedOut` and incoming-mob cases, and quiet/verbose startup logs with 0 `rozb-threads` warnings.
+
+<details>
+<summary>По-русски</summary>
+
+- **Ванильный порядок тиков динамита (`AreaTntOrder`) и `MAIN_FIFO` для счётчиков/логгеров Carpet (`AreaSerial`):**
+  - Добавлен транзитивный перенос целых областей в XZ при наличии `PrimedTnt` — с учётом траектории, радиуса взрыва, запаса на `pushedOut`, пассажиров (транспорт с TNT идёт на главный поток) и входящих соседей из 2 колец: порядок взрывов совпадает с ванилью, а далёкие независимые области с TNT продолжают тикать параллельно.
+  - Добавлено откладывание всего хвоста бакета с TNT (`deferFrom`) при динамическом вылете сущности за пределы области посреди тика, чтобы исключить инверсию порядка взрывов.
+  - Введён явный `AreaSerial.Mode` (`PARALLEL`, `SERIAL_WORKER`, `MAIN_FIFO`): при активных счётчиках и логгерах Carpet / Carpet TIS Addition сущности идут исходным последовательным обходом на главном потоке (`MAIN_FIFO`) вместо `byArea -> main` (приоритет над `-Drozb.threads.area.serial=true`).
+- **Тихий вывод в консоль по умолчанию (`ThreadsLog`, `verboseLogs`):**
+  - Старт сжат до одной краткой строки `INFO` (`rozb-threads <версия> загружен, конфиг ...; области ...; трекер ...; автосохранение ...; подробности: /threads`); подробные сообщения запуска, периодические отчёты каждые 1200 тиков миров, сверки и завершение проходов автосохранения переведены в `DEBUG`.
+  - Добавлены ключ `"verboseLogs": false` в `config.json` и свойство `-Drozb.threads.verboseLogs=true` для возврата подробного вывода на `INFO`; живые сводки в `/threads` и сбор `debugReport` не изменились.
+  - Убраны ложные `WARN` при штатно включённом `areaChunkCache`, отсутствии необязательного VMP (`vmpGhostViewers`, `vmpFarSync`) и проверках Mixin для опциональных `AxiomServer` / `NearbyEntityTracking` (закрыто через `isModLoaded` в `ThreadsMixinPlugin` и `TrackerGate`); повтор ошибок в `refreshSafely()` ограничен 3 сообщениями.
+- **Пропуск неизменённых тикетов VMP + C2ME (`fixes.vmpTicketLevels`) и наблюдатель чужих миксинов (`ForeignMixinObserver`, `ForeignMixinGuards`):**
+  - Переписывает заглушку C2ME `fakeLevel()` в `DistanceManager.tickTickets` на чтение реального управляемого уровня C2ME (`TheChunkSystem.vanillaIf$getManagedLevel(pos)`), пропуская неизменённые обновления до `vanillaIf$setLevel` (с запасным проходом после `MixinSquared`).
+  - Отслеживает байткод критических классов (`NaturalSpawner`, `ServerChunkCache`, `Level`, `Brain`, `DistanceManager`, `NearbyEntityTracking`), пропускает опциональные миксины-ускорения при чужом `@Overwrite` и отключает быстрые пути `AreaBrainMixin` / `AreaLevelChunkMixin` при вмешательстве недоверенных чужих миксинов (с выводом в лог и `/threads`).
+- **Документация:**
+  - Добавлены полные справочники на русском и английском (`docs/REFERENCE.ru.md`, `docs/REFERENCE.md`) со всеми подсистемами, командами `/threads`, ключами `config.json` и всеми 29 флагами JVM `-Drozb.threads.*`.
+  - В `README.ru.md` и `README.md` добавлены `fixes.vmpTicketLevels`, `verboseLogs`, параметры спула и медленных тиков `debugReport`, а также пояснения про порядок TNT и Carpet.
+- **Проверка:**
+  - Чистая сборка и юнит-тесты (`./gradlew clean build --stacktrace`) пройдены на MC 26.3 и MC 26.2 (по `504` теста, 0 падений, 1 существующий пропуск: `ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
+  - Дифференциальный оракул (100 000 случайных раскладок на версию) подтвердил `AreaTntOrder` с 0 расхождений; живые прогоны на MC 26.3 подтвердили работу бедрок-брейкера (48/48 бедрока в параллельном режиме и с `/log explosions`), параллельный тик двух далёких зон с TNT, динамический `pushedOut` / входящего моба и тихий/подробный вывод старта с 0 предупреждений `rozb-threads`.
+
+</details>
+
 ## 1.0.0 — 2026-12-28
 
 - **First stable release (`1.0.0`)** for Minecraft **26.3** and **26.2** (server-side Fabric, Java 25+), promoted from `0.1.24` after over 1,000 combined server-hours across three production Fabric 26.3 survival servers with different modpacks (over 700 hours with online players, up to 28 concurrent players) and zero parallel-phase crashes, timeouts, or stage fallbacks since `0.1.20`.

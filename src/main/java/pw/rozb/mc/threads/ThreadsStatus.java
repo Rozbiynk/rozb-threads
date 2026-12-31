@@ -187,6 +187,12 @@ public record ThreadsStatus(
 		fs.addProperty("mixin", fixStats.farSync().id());
 		fs.addProperty("farTicks", fixStats.farTicks());
 		fx.add("vmpFarSync", fs);
+		JsonObject tl = new JsonObject();
+		tl.addProperty("enabled", fixes.vmpTicketLevels());
+		tl.addProperty("mixin", fixStats.ticketLevels().id());
+		tl.addProperty("checked", fixStats.ticketChecks());
+		tl.addProperty("skipped", fixStats.ticketSkips());
+		fx.add("vmpTicketLevels", tl);
 
 		JsonObject o = new JsonObject();
 		o.addProperty("ready", true);
@@ -203,6 +209,12 @@ public record ThreadsStatus(
 		o.add("axiomPermCache", ax);
 		o.add("tracker", tr);
 		o.add("fixes", fx);
+		List<String> foreign = ForeignMixinGuards.diagnosticTouches();
+		if (!foreign.isEmpty()) {
+			JsonArray fa = new JsonArray();
+			for (String item : foreign) fa.add(item);
+			o.add("foreignMixins", fa);
+		}
 		// инварианты фазы областей на барьере (только strict) — общий счёт с запуска
 		JsonObject ai = new JsonObject();
 		ai.addProperty("checks", pw.rozb.mc.threads.area.AreaCheck.checks());

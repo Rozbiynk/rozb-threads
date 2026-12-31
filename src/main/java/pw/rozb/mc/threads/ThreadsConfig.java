@@ -59,6 +59,10 @@ import java.util.regex.Pattern;
  * собрать на чужом сервере замер «до» тем же отправщиком: ставят мод с ключом и {@code "debugReport": {"enabled": true}},
  * через неделю снимают {@code statsOnly}. Его видят и загрузчик миксинов (тот же разбор — ни одного миксина), и {@code DryRunGate}.
  *
+ * <p>{@code verboseLogs} (по умолчанию {@code false}) — в консоль идёт только итоговая строка запуска, смены режима и
+ * {@code WARN}/{@code ERROR}; подробные строки запуска и периодические сводки пишутся в {@code DEBUG}, {@code true} или
+ * {@code -Drozb.threads.verboseLogs=true} возвращают их на {@code INFO} ({@link ThreadsLog}).
+ *
  * <p>Ключи {@code fixes.asyncLockOrder} (исправление Async, убрано по ) и {@code spawnInEntities} (конвейер
  * спавна, убран по ) разбор пропускает молча; {@code dryRun} читает {@code DryRunGate}.
  */
@@ -80,7 +84,8 @@ public record ThreadsConfig(
 	Fixes fixes,
 	Autosave autosave,
 	DebugReport debugReport,
-	boolean statsOnly
+	boolean statsOnly,
+	boolean verboseLogs
 ) {
 	/** Ключ режима «только статистика» ({@link #statsOnlyConfig}). */
 	public static final String STATS_ONLY = "statsOnly";
@@ -97,7 +102,17 @@ public record ThreadsConfig(
 			boolean areaOrderByTime, Fixes fixes, Autosave autosave, DebugReport debugReport) {
 		this(stages, areaSizeChunks, poolThreads, violationMode, createStateCachePeriodTicks, mainThreadEntities, markedMods,
 			trackerMode, trackerPool, areaChunkCache, fastLayouts, spawnCapSkip, globalMobCap, areaOrderByTime, fixes, autosave,
-			debugReport, false);
+			debugReport, false, false);
+	}
+
+	/** Совместимый конструктор без {@code verboseLogs} (берёт {@code false}). */
+	public ThreadsConfig(Stages stages, int areaSizeChunks, int poolThreads, ViolationMode violationMode,
+			int createStateCachePeriodTicks, List<String> mainThreadEntities, List<String> markedMods, TrackerMode trackerMode,
+			boolean trackerPool, boolean areaChunkCache, boolean fastLayouts, boolean spawnCapSkip, boolean globalMobCap,
+			boolean areaOrderByTime, Fixes fixes, Autosave autosave, DebugReport debugReport, boolean statsOnly) {
+		this(stages, areaSizeChunks, poolThreads, violationMode, createStateCachePeriodTicks, mainThreadEntities, markedMods,
+			trackerMode, trackerPool, areaChunkCache, fastLayouts, spawnCapSkip, globalMobCap, areaOrderByTime, fixes, autosave,
+			debugReport, statsOnly, false);
 	}
 
 	/** Совместимый конструктор без {@code globalMobCap} (берёт {@code false}) и без {@code statsOnly}. */
@@ -107,7 +122,7 @@ public record ThreadsConfig(
 			boolean areaOrderByTime, Fixes fixes, Autosave autosave, DebugReport debugReport) {
 		this(stages, areaSizeChunks, poolThreads, violationMode, createStateCachePeriodTicks, mainThreadEntities, markedMods,
 			trackerMode, trackerPool, areaChunkCache, fastLayouts, spawnCapSkip, false, areaOrderByTime, fixes, autosave,
-			debugReport, false);
+			debugReport, false, false);
 	}
 
 	public static final int AREA_MIN = 1, AREA_MAX = 64;
@@ -156,10 +171,15 @@ public record ThreadsConfig(
 	 * {@code sendChanges} с {@code needsSync} — у VMP и в фазе трекера («Б»); ставится только при
 	 * VMP.
 	 */
-	public record Fixes(boolean vmpGhostViewers, boolean vmpFarSync) {
+	public record Fixes(boolean vmpGhostViewers, boolean vmpFarSync, boolean vmpTicketLevels) {
+		/** Совместимый конструктор без {@code vmpTicketLevels}. */
+		public Fixes(boolean vmpGhostViewers, boolean vmpFarSync) {
+			this(vmpGhostViewers, vmpFarSync, false);
+		}
+
 		/** Всё выключено. */
-		public static final Fixes NONE = new Fixes(false, false);
-		public static final Fixes DEFAULT = new Fixes(true, false);
+		public static final Fixes NONE = new Fixes(false, false, false);
+		public static final Fixes DEFAULT = new Fixes(true, false, true);
 	}
 
 	/**
@@ -296,7 +316,7 @@ public record ThreadsConfig(
 	public static ThreadsConfig defaults() {
 		return new ThreadsConfig(new Stages(new Cheap(true, true, true, true), true, true, false),
 			8, POOL_AUTO, ViolationMode.SOFT, 2, List.of(), List.of(), TrackerMode.COMPUTE,
-			true, true, true, true, false, false, Fixes.DEFAULT, Autosave.DEFAULT, DebugReport.DEFAULT, false);
+			true, true, true, true, false, false, Fixes.DEFAULT, Autosave.DEFAULT, DebugReport.DEFAULT, false, false);
 	}
 
 	/**
@@ -307,10 +327,15 @@ public record ThreadsConfig(
 	 * через {@code "enabled": true}).
 	 */
 	public static ThreadsConfig statsOnlyConfig(DebugReport debugReport) {
+		return statsOnlyConfig(debugReport, false);
+	}
+
+	/** То же с подробным логом ({@code verboseLogs}). */
+	public static ThreadsConfig statsOnlyConfig(DebugReport debugReport, boolean verboseLogs) {
 		ThreadsConfig d = defaults();
 		return new ThreadsConfig(new Stages(new Cheap(false, false, false, false), false, false, false), d.areaSizeChunks, d.poolThreads,
 			d.violationMode, d.createStateCachePeriodTicks, List.of(), List.of(), d.trackerMode, false, false, false, false,
-			false, false, Fixes.NONE, Autosave.OFF, debugReport == null ? DebugReport.DEFAULT : debugReport, true);
+			false, false, Fixes.NONE, Autosave.OFF, debugReport == null ? DebugReport.DEFAULT : debugReport, true, verboseLogs);
 	}
 
 	/**
@@ -390,7 +415,7 @@ public record ThreadsConfig(
 	public static ThreadsConfig withDebugName(ThreadsConfig c, String name) {
 		return new ThreadsConfig(c.stages, c.areaSizeChunks, c.poolThreads, c.violationMode, c.createStateCachePeriodTicks,
 			c.mainThreadEntities, c.markedMods, c.trackerMode, c.trackerPool, c.areaChunkCache, c.fastLayouts, c.spawnCapSkip,
-			c.globalMobCap, c.areaOrderByTime, c.fixes, c.autosave, c.debugReport.withName(name), c.statsOnly);
+			c.globalMobCap, c.areaOrderByTime, c.fixes, c.autosave, c.debugReport.withName(name), c.statsOnly, c.verboseLogs);
 	}
 
 	private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
@@ -447,9 +472,11 @@ public record ThreadsConfig(
 		o.add("spawnCapSkip", new JsonPrimitive(spawnCapSkip));
 		o.add("globalMobCap", new JsonPrimitive(globalMobCap));
 		o.add("areaOrderByTime", new JsonPrimitive(areaOrderByTime));
+		o.add("verboseLogs", new JsonPrimitive(verboseLogs));
 		JsonObject fx = new JsonObject();
 		fx.add("vmpGhostViewers", new JsonPrimitive(fixes.vmpGhostViewers()));
 		fx.add("vmpFarSync", new JsonPrimitive(fixes.vmpFarSync()));
+		fx.add("vmpTicketLevels", new JsonPrimitive(fixes.vmpTicketLevels()));
 		o.add("fixes", fx);
 		JsonObject as = new JsonObject();
 		as.add("_note", new JsonPrimitive(AUTOSAVE_NOTE));

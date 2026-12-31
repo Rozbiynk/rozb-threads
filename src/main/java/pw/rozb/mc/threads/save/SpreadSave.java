@@ -6,6 +6,7 @@ import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
 
 import java.util.concurrent.TimeUnit;
@@ -243,7 +244,7 @@ public final class SpreadSave {
 
 	/** Проход мира дописан. */
 	public static void finished(ServerLevel level, SpreadSchedule s, int saved, long nowNanos) {
-		LOG.info("Автосохранение со сроком: мир {} — {} чанков в наборе, записано {} за {} с{}", level.dimension().identifier(),
+		ThreadsLog.detail(LOG, "Автосохранение со сроком: мир {} — {} чанков в наборе, записано {} за {} с{}", level.dimension().identifier(),
 			s.added(), saved, seconds(nowNanos - s.start()),
 			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
 	}
@@ -287,7 +288,7 @@ public final class SpreadSave {
 	}
 
 	public static void entitiesFinished(ServerLevel level, SpreadSchedule s, int saved, long nowNanos) {
-		LOG.info("Автосохранение со сроком (сущности): мир {} — {} чанков в наборе, записано {} за {} с{}",
+		ThreadsLog.detail(LOG, "Автосохранение со сроком (сущности): мир {} — {} чанков в наборе, записано {} за {} с{}",
 			level.dimension().identifier(), s.added(), saved, seconds(nowNanos - s.start()),
 			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
 	}
@@ -322,7 +323,7 @@ public final class SpreadSave {
 	}
 
 	public static void playersFinished(SpreadPlayers s, int saved, long nowNanos) {
-		LOG.info("Автосохранение со сроком (игроки): {} в наборе, записано {} за {} с{}",
+		ThreadsLog.detail(LOG, "Автосохранение со сроком (игроки): {} в наборе, записано {} за {} с{}",
 			s.added(), saved, seconds(nowNanos - s.start()),
 			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
 	}

@@ -79,6 +79,9 @@ public final class ThreadsReport {
 		out.addAll(trackerLines(st.tracker(), s.trackerMode(), s.tracker()));
 		out.add(ghostLine(s.fixes().vmpGhostViewers(), s.fixStats()));
 		out.add(farSyncLine(s.fixes().vmpFarSync(), s.fixStats()));
+		out.add(ticketLevelsLine(s.fixes().vmpTicketLevels(), s.fixStats()));
+		String foreign = foreignMixinsLine(ForeignMixinGuards.diagnosticTouches());
+		if (foreign != null) out.add(foreign);
 		out.add(debugLine(debugTarget));
 		if (s.configWarnings() > 0) {
 			out.add("Конфиг: заменено умолчаниями значений — " + s.configWarnings() + " (подробности в логе при старте)");
@@ -221,6 +224,29 @@ public final class ThreadsReport {
 			case NOT_APPLIED -> head + "миксин не применился — вышедший игрок остаётся у трекеров, как у VMP";
 			case APPLIED -> head + "включено; с запуска уходов из мира " + f.departures() + ", снято пар " + f.ghostPairs()
 				+ (f.ghostPairs() > 0 ? " (за один уход до " + f.maxPerDeparture() + ")" : "");
+		};
+	}
+
+	/** Строка о непроверенных чужих миксинах в критических методах или {@code null}, если стек чистый. */
+	static String foreignMixinsLine(List<String> touches) {
+		if (touches.isEmpty()) return null;
+		return "Непроверенные чужие миксины (" + touches.size() + "): " + String.join("; ", touches);
+	}
+
+	/** Строка об исправлении {@code fixes.vmpTicketLevels} (VMP + C2ME). */
+	static String ticketLevelsLine(boolean on, VmpFixes.Snapshot f) {
+		String head = "Исправление vmpTicketLevels (лишние тикеты VMP->C2ME): ";
+		if (!on) return head + "выключено — все обновления тикетов идут в C2ME";
+		return switch (f.ticketLevels()) {
+			case OFF, PENDING -> head + "включено, " + f.ticketLevels().ru();
+			case ABSENT -> head + "не нужно (нет VMP+C2ME или C2ME уже исправлен)";
+			case NOT_APPLIED -> head + "миксин не применился — обновления тикетов идут как без правки";
+			case APPLIED -> {
+				long checked = f.ticketChecks();
+				long skipped = f.ticketSkips();
+				String pct = checked > 0 ? String.format(Locale.ROOT, " (%.1f%%)", skipped * 100.0 / checked) : "";
+				yield head + "включено; проверено " + checked + ", пропущено неизменённых " + skipped + pct;
+			}
 		};
 	}
 

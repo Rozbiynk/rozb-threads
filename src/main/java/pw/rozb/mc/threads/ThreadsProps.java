@@ -8,6 +8,7 @@ public final class ThreadsProps {
 	public static final String AXIOM_VERIFY = "rozb.threads.axiomVerify";
 	public static final String AREA_SERIAL = "rozb.threads.area.serial";
 	public static final String DEBUG_AREA_POOL = "rozb.threads.debug.areaPool";
+	public static final String VERBOSE_LOGS = "rozb.threads.verboseLogs";
 
 	// ---- фаза областей (area)
 	public static final String AREA_TIMEOUT_MS = "rozb.threads.area.timeoutMs";

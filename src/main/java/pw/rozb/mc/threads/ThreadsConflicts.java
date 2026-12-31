@@ -91,7 +91,7 @@ public final class ThreadsConflicts {
 			tracker, st.entities(), st.blocks()), c.areaSizeChunks(), c.poolThreads(), c.violationMode(),
 			c.createStateCachePeriodTicks(), c.mainThreadEntities(), c.markedMods(), c.trackerMode(), c.trackerPool(),
 			c.areaChunkCache(), c.fastLayouts(), c.spawnCapSkip(), c.globalMobCap(), c.areaOrderByTime(), c.fixes(), autosave,
-			c.debugReport(), c.statsOnly());
+			c.debugReport(), c.statsOnly(), c.verboseLogs());
 		return new Result(r, List.copyOf(out));
 	}
 

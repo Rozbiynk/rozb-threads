@@ -107,6 +107,23 @@ class ThreadsConflictsTest {
 	}
 
 	@Test
+	void verboseLogsSurvivesConflictStripping() {
+		// подробный лог включён: снятие конфликта не должно его сбрасывать
+		ThreadsConfig f = ThreadsConfig.defaults();
+		ThreadsConfig c = new ThreadsConfig(new ThreadsConfig.Stages(new ThreadsConfig.Cheap(true, true), true, true, false),
+			f.areaSizeChunks(), f.poolThreads(), f.violationMode(), f.createStateCachePeriodTicks(), f.mainThreadEntities(),
+			f.markedMods(), f.trackerMode(), true, true, true, true, false, false, f.fixes(), new ThreadsConfig.Autosave(true, 30),
+			f.debugReport(), false, true);
+		assertTrue(c.verboseLogs());
+		ThreadsConflicts.Result fab = ThreadsConflicts.apply(c, "fabrolia"::equals);
+		assertFalse(fab.notes().isEmpty());
+		assertTrue(fab.config().verboseLogs());
+		ThreadsConflicts.Result d2 = ThreadsConflicts.apply(c, "d2save"::equals);
+		assertFalse(d2.notes().isEmpty());
+		assertTrue(d2.config().verboseLogs());
+	}
+
+	@Test
 	void entitiesReason() {
 		assertNull(ThreadsConflicts.entities(id -> false));
 		assertTrue(ThreadsConflicts.entities("moonrise"::equals).contains("Moonrise"));

@@ -9,6 +9,7 @@ import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.ThreadsProps;
 
 import java.util.ArrayList;
@@ -77,10 +78,10 @@ public final class AreaSpawnSkip {
 		boolean vmp = state.localMobCapCalculator.playerMobCounts instanceof Reference2ReferenceOpenHashMap;
 		if (!vmp && !offLogged) {
 			offLogged = true;
-			LOG.info("Отсечение пустых проверок спавна (spawnCapSkip) не работает: нет VMP (лимит на игрока ванильный, со своим кэшем)");
+			ThreadsLog.detail(LOG, "Отсечение пустых проверок спавна (spawnCapSkip) не работает: нет VMP (лимит на игрока ванильный, со своим кэшем)");
 		} else if (vmp && !onLogged) {
 			onLogged = true;
-			LOG.info("Отсечение пустых проверок спавна (spawnCapSkip): чанки, где лимит на игрока исчерпан, ванильная проверка не "
+			ThreadsLog.detail(LOG, "Отсечение пустых проверок спавна (spawnCapSkip): чанки, где лимит на игрока исчерпан, ванильная проверка не "
 				+ "обходит{}", CHECK ? "; самопроверка включена" : "");
 		}
 		return vmp;

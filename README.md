@@ -1,6 +1,6 @@
 # rozb-threads
 
-*Русская версия — [README.ru.md](README.ru.md).*
+*Русская версия — [README.ru.md](README.ru.md). Complete feature, config, command, and JVM flag reference — [docs/REFERENCE.md](docs/REFERENCE.md).*
 
 rozb-threads is a server-side Fabric mod for Minecraft 26.3 and 26.2. It splits the world into squares of 8×8 chunks
 (areas) and ticks mobs, items, vehicles, natural spawning and random ticks of different areas at the same time on
@@ -87,16 +87,19 @@ at all, the mod runs with the defaults. The mod never overwrites an existing `co
 | `globalMobCap` | `false` | optional world-wide vanilla mob cap on top of per-area and per-player caps: keeps total entity counts at vanilla levels (useful with tight heaps), at the cost of large mob farms suppressing spawns elsewhere as in vanilla |
 | `autosave.spread`, `autosave.spreadSeconds`, `autosave.spreadEntities`, `autosave.spreadPlayers`, `autosave.asyncFiles` | `true`, `30`, `true`, `true`, `true` | spread autosave: every 5 minutes changed block chunks, entity chunks (`spreadEntities`), and online player files (`spreadPlayers`) are written evenly over 30 seconds instead of in one tick, while GZIP compression and `fsync` of player `<uuid>.dat` and world `level.dat` writes (`asyncFiles`, works even when `spread` is off and is safe alongside other mods' `PlayerDataStorage` hooks) run on a bounded background I/O thread with barriers before loads, `/save-all`, and shutdown (`/save-all`, player disconnect, chunk unload, and graceful stop still save immediately). Removes the autosave tick spike; the cost (also noted in `autosave._note` in the config) is a window of possible data loss on an unexpected crash that is longer by those 30 seconds |
 | `fixes.vmpGhostViewers` | `true` | VMP fix: a player who left the world is removed from all entity trackers. VMP only |
+| `fixes.vmpTicketLevels` | `true` | VMP + C2ME fix: skips unchanged ticket level updates before C2ME |
 | `areaSizeChunks` | `8` | side of an area in chunks |
 | `poolThreads` | `0` | pool size from the number of CPU threads: three quarters |
 | `violationMode` | `soft` | a violation of area rules is counted and logged; `strict` (throw an exception) is for testing only |
 | `mainThreadEntities`, `markedMods` | empty | see below |
 | `stages.blocks` | `false` | stage 3 (blocks and redstone on threads) was cancelled: blocks stay on the main thread, the key has no effect |
 | `areaOrderByTime` | `false` | area order by last tick time: experimental |
+| `verboseLogs` | `false` | verbose logging: by default only a single startup summary, mode switches, and `WARN`/`ERROR` go to the console (live summaries remain available in `/threads`); `true` (or `-Drozb.threads.verboseLogs=true`) restores detailed startup lines and periodic phase/autosave reports to the console |
 | `fixes.vmpFarSync` | `false` | position resync for entities outside the simulation distance: experimental |
 | `debugReport.enabled` | `false` | opt-in anonymous debug reporting every 5 minutes; off by default — makes no network requests unless set to `true` (see below) |
 | `debugReport.serverName` | empty (auto `.instance-id`) | name used to tell your server apart when enabled; if omitted, an anonymous `auto-xxxxxxxx` id is stored in `config/rozb_threads/.instance-id` |
 | `debugReport.slowTickMillis`, `debugReport.slowAutosaveMillis` | `500`, `2000` | a main-thread tick (or an autosave tick) longer than this is reported with the main-thread stack and the stacks of busy area workers; 200–60000 |
+| `debugReport.spoolMaxMegabytes`, `debugReport.spoolMaxDays` | `32`, `7` | disk spool cap in MiB (`0` disables spool) and retention in days |
 | `debugReport.endpoint`, `debugReport.periodSeconds` | `https://threads.rozb.pw/api/report`, `300` | collector address and interval in seconds |
 
 With an incompatible mod installed (table above) the conflicting parts are not enabled even if the config says `true`.
@@ -212,6 +215,7 @@ You may omit `serverName` — the mod will generate an anonymous `auto-…` id i
 - **Limits:** mob follow range (`follow_range`) is at most 120 blocks, spawner range (`SpawnRange`) at most 80, even if a
   command or NBT sets more.
 - **Spawn state cache:** mob counters for spawning are updated every 2 ticks.
+- **TNT and Carpet counter ordering:** areas affected by `PrimedTnt` are promoted whole onto the main thread in vanilla order (`AreaTntOrder`), and active Carpet / Carpet TIS Addition counters or loggers execute entities via original main-thread FIFO iteration (`MAIN_FIFO`).
 
 Farms and contraptions produce the same results as in vanilla: this is checked with reference builds (item sorter,
 observer clocks, furnaces, mob farm and others) with and without the mod.

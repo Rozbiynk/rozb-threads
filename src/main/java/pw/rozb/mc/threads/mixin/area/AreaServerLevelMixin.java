@@ -18,8 +18,7 @@ import java.util.function.Consumer;
 
 /**
  * Этап 2.2: обход списка тика сущностей в {@code ServerLevel.tick} уходит в фазу областей ({@link AreaEntities}).
- * Обёртка поверх того, что стоит на этом вызове у других модов (Async заменяет его своим пулом): при включённом этапе
- * чужой обход не вызывается вовсе, при выключенном — всё как раньше.
+ * При выключенном этапе и при активном счётчике Carpet сохраняем обёртки других модов над ванильным обходом.
  *
  * <p>Также кэширует на поток области на время фазы (до точки безопасности или конца фазы) два частых чтения,
  * неизменных пока главный поток стоит на барьере: {@code getWorldBorder()} (иначе на каждый вызов лезет в
@@ -35,7 +34,7 @@ public abstract class AreaServerLevelMixin {
 			original.call(list, consumer);
 			return;
 		}
-		AreaEntities.tick((ServerLevel) (Object) this, list, consumer, () -> original.call(list, consumer));
+		AreaEntities.tick((ServerLevel) (Object) this, list, consumer, c -> original.call(list, c));
 	}
 
 	@WrapMethod(method = "getWorldBorder")

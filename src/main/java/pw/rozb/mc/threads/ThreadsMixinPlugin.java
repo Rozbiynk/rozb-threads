@@ -12,6 +12,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import pw.rozb.mc.threads.tracker.TrackerGate;
 import pw.rozb.mc.threads.area.AreaGate;
 import pw.rozb.mc.threads.vmpfix.VmpFixes;
+import pw.rozb.mc.threads.vmpfix.VmpTicketLevels;
 
 import java.util.List;
 import java.util.Map;
@@ -54,6 +55,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 	static final String REMOVE_ENTITY_DESC = "(Lnet/minecraft/world/entity/Entity;)V";
 	static final String GHOST_HANDLER = "rozbThreads$dropGhostViewers";
 	static final String FAR_SYNC_MIXIN = "pw.rozb.mc.threads.mixin.vmpfix.VmpFarSyncMixin";
+	static final String TICKET_LEVELS_MIXIN = "pw.rozb.mc.threads.mixin.vmpfix.VmpTicketLevelsMixin";
 	static final String IN_TICKING_RANGE = "Lnet/minecraft/server/level/ChunkMap$DistanceManager;inEntityTickingRange(J)Z";
 	static final String HANDLE_TRACKER = "handleTracker";
 	static final String HANDLE_TRACKER_DESC = "(Lnet/minecraft/server/level/ServerPlayer;ZLnet/minecraft/server/level/ChunkMap$TrackedEntity;)V";
@@ -169,7 +171,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			LedgerRewrite rw = rewriteLedgerGolemMap(targetClass);
 			int n = rw.replaced();
 			boolean ledger = FabricLoader.getInstance().isModLoaded("ledger");
-			if (n > 0) LOG.info("Медный голем и Ledger: {} обращений к карте целей голема идут под её монитором", n);
+			if (n > 0) ThreadsLog.detail(LOG, "Медный голем и Ledger: {} обращений к карте целей голема идут под её монитором", n);
 			else if (ledger) LOG.warn("Медный голем и Ledger: в TransportItemsBetweenContainers не нашлось обращений Ledger к карте "
 				+ "целей (другая версия Ledger?); голема держать на главном потоке (mainThreadEntities)");
 			if (!rw.missed().isEmpty()) LOG.warn("Медный голем и Ledger: в методах с картой целей голема {} вызовов карты не "
@@ -204,7 +206,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 				&& has(targetClass, "incrementPlayerMobCount", "(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/world/entity/MobCategory;)V");
 			if (ok) {
 				pw.rozb.mc.threads.area.PerPlayerSpawnsBridge.activate();
-				LOG.info("Совместимость с fabric-per-player-spawns: потокобезопасные счётчики и кэш createState включены");
+				ThreadsLog.detail(LOG, "Совместимость с fabric-per-player-spawns: потокобезопасные счётчики и кэш createState включены");
 			} else {
 				LOG.warn("Совместимость с fabric-per-player-spawns: миксин в PlayerMobCountMap не применился (другая версия мода?)");
 			}
@@ -223,7 +225,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 					targetClass.name, "rozbThreads$stopDroppingLoot")
 				&& callsContaining(targetClass, "onEntityAddedToLevel", COLLECTIVE_ADD_DESC,
 					targetClass.name, "rozbThreads$entityAddedToLevel");
-			if (ok) LOG.info("Совместимость с Collective: перехват дропа при смерти переведён на ThreadLocal");
+			if (ok) ThreadsLog.detail(LOG, "Совместимость с Collective: перехват дропа при смерти переведён на ThreadLocal");
 			else LOG.warn("Совместимость с Collective: миксин в CollectiveFabricEvents не применился (другая версия мода?)");
 			return;
 		}
@@ -233,6 +235,18 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 			VmpFixes.ghostViewersApplied(ok);
 			if (!ok) LOG.warn("Исправление vmpGhostViewers: миксин не применился — в ChunkMap.removeEntity нет вызова "
 				+ "обработчика (метод переписан другим модом?); вышедшие игроки остаются в seenBy, как без исправления");
+			return;
+		}
+		if (TICKET_LEVELS_MIXIN.equals(mixinClassName)) {
+			VmpTicketLevels.RewriteResult rw = VmpTicketLevels.rewrite(targetClass);
+			if (rw.status() == VmpTicketLevels.Status.APPLIED) {
+				VmpFixes.ticketLevelsApplied(VmpFixes.Mark.APPLIED, rw.detail());
+				ThreadsLog.detail(LOG, "Исправление vmpTicketLevels: {}", rw.detail());
+			} else if (rw.status() == VmpTicketLevels.Status.ALREADY_FIXED) {
+				VmpFixes.ticketLevelsApplied(VmpFixes.Mark.ABSENT, rw.detail());
+				ThreadsLog.detail(LOG, "Исправление vmpTicketLevels не нужно: {}", rw.detail());
+			}
+			// при NOT_FOUND оставляем PENDING: MixinSquared мог отложить редирект C2ME до IExtension.postApply
 			return;
 		}
 		if (FAR_SYNC_MIXIN.equals(mixinClassName)) {
@@ -336,8 +350,12 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		}
 		// снять конфликтующее с модами сразу: TrackerGate.loaded() тогда тот же, что у мода, даже если цели миксинов
 		// трекера (классы VMP) так и не загрузятся
-		if (blockedByStatsOnly(effective())) {
-			LOG.info("rozb-threads в режиме «только статистика» (statsOnly): миксины мода не ставятся, в тик мод не вмешивается");
+		ThreadsConfig cfg = effective();
+		ThreadsLog.configure(cfg.verboseLogs());
+		if (blockedByStatsOnly(cfg)) {
+			ThreadsLog.detail(LOG, "rozb-threads в режиме «только статистика» (statsOnly): миксины мода не ставятся, в тик мод не вмешивается");
+		} else {
+			ForeignMixinObserver.install();
 		}
 	}
 
@@ -396,7 +414,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		try (java.io.InputStream in = ThreadsMixinPlugin.class.getClassLoader().getResourceAsStream(LAZY_AI_CHECKER)) {
 			if (in == null) return true;   // класса не видно — пусть миксин скажет сам
 			boolean unsafe = lazyAiCacheUnsafe(in.readAllBytes());
-			if (!unsafe) LOG.info("lazy-ai: кэш столкновений блоков уже потокобезопасный (lazy-ai 1.7.2 и новее), обёртка не ставится");
+			if (!unsafe) ThreadsLog.detail(LOG, "lazy-ai: кэш столкновений блоков уже потокобезопасный (lazy-ai 1.7.2 и новее), обёртка не ставится");
 			return unsafe;
 		} catch (java.io.IOException | RuntimeException e) {
 			return true;
@@ -418,6 +436,9 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		// "statsOnly": true — ни одного миксина, раньше всех остальных решений
 		ThreadsConfig config = effective();
 		if (blockedByStatsOnly(config)) return false;
+		if (AXIOM_MIXIN.equals(mixinClassName)) {
+			return FabricLoader.getInstance().isModLoaded("axiom");
+		}
 		if (INV_RESTORE_MIXIN.equals(mixinClassName) || INV_RESTORE_PLAYER_LIST_MIXIN.equals(mixinClassName)
 				|| INV_RESTORE_JOIN_MIXIN.equals(mixinClassName)) {
 			return config.stages().cheap().invRestoreCache() && FabricLoader.getInstance().isModLoaded("invrestore");
@@ -431,7 +452,9 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		}
 		// исправления VMP: каждое — своим выключателем fixes.*, без VMP не ставится
 		if (mixinClassName.contains(".mixin.vmpfix.")) {
-			return VmpFixes.apply(config.fixes(), mixinClassName, FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID));
+			FabricLoader fl = FabricLoader.getInstance();
+			boolean c2meChunkSystem = fl.isModLoaded("c2me-rewrites-chunk-system") || fl.isModLoaded("c2me");
+			return VmpFixes.apply(config.fixes(), mixinClassName, fl.isModLoaded(VmpFixes.VMP_MOD_ID), c2meChunkSystem);
 		}
 		if (mixinClassName.contains(".mixin.area.")) {
 			// при загруженном Async этап 2 не включается — с ним и все миксины пакета, кэш чанков тоже
@@ -465,7 +488,7 @@ public final class ThreadsMixinPlugin implements IMixinConfigPlugin {
 		}
 		// этап 1: без stages.tracker — ни одного миксина фазы трекера (откат этапа = мода в трекере нет)
 		if (mixinClassName.contains(".mixin.tracker.")) {
-			return TrackerGate.apply(config, mixinClassName);
+			return TrackerGate.apply(config, mixinClassName, FabricLoader.getInstance().isModLoaded(VmpFixes.VMP_MOD_ID));
 		}
 		return true;
 	}

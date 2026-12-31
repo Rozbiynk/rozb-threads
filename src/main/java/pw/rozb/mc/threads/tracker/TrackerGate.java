@@ -25,4 +25,9 @@ public final class TrackerGate {
 	public static boolean apply(ThreadsConfig c, String mixinClassName) {
 		return c.stages().tracker();
 	}
+
+	/** Ставить ли миксин фазы трекера с учётом наличия VMP. */
+	public static boolean apply(ThreadsConfig c, String mixinClassName, boolean vmpLoaded) {
+		return c.stages().tracker() && vmpLoaded;
+	}
 }

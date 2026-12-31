@@ -167,6 +167,48 @@ class AreaSerialTest {
 	}
 
 	@Test
+	void carpetTakesPriorityWithoutPollingTwiceOrLosingDebugReason() {
+		AtomicInteger calls = new AtomicInteger();
+		AreaSerial.checks(List.of(new AreaSerial.Check() {
+			@Override
+			public String name() {
+				return "/log explosions";
+			}
+
+			@Override
+			public boolean active() {
+				calls.incrementAndGet();
+				return Foreign.flag;
+			}
+		}), List.of("/lifetime"));
+		List<String> events = new ArrayList<>();
+		AreaSerial.listener((prev, why) -> events.add(prev + " -> " + why));
+		String debug = "свойство JVM " + AreaSerial.PROPERTY;
+
+		assertEquals(AreaSerial.Mode.PARALLEL, AreaSerial.poll());
+		System.setProperty(AreaSerial.PROPERTY, "true");
+		assertEquals(AreaSerial.Mode.SERIAL_WORKER, AreaSerial.poll());
+		assertTrue(AreaSerial.now());
+		Foreign.flag = true;
+		assertEquals(AreaSerial.Mode.MAIN_FIFO, AreaSerial.poll());
+		assertTrue(AreaSerial.now());
+		assertEquals(debug + ", /log explosions", AreaSerial.reason());
+		Foreign.flag = false;
+		assertEquals(AreaSerial.Mode.SERIAL_WORKER, AreaSerial.poll());
+		System.clearProperty(AreaSerial.PROPERTY);
+		Foreign.flag = true;
+		assertEquals(AreaSerial.Mode.MAIN_FIFO, AreaSerial.poll());
+		assertTrue(AreaSerial.now());
+		Foreign.flag = false;
+		assertFalse(AreaSerial.now());
+		assertNull(AreaSerial.reason());
+		assertEquals(9, calls.get());
+		assertEquals(List.of("/lifetime"), AreaSerial.unread());
+		assertEquals(List.of("null -> " + debug, debug + " -> " + debug + ", /log explosions",
+			debug + ", /log explosions -> " + debug, debug + " -> /log explosions", "/log explosions -> null"), events);
+	}
+
+	@Test
 	void serialPhaseRunsOneAreaAtATime() {
 		AreaPhase phase = new AreaPhase(4, "t-serial-");
 		try {

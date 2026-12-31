@@ -131,7 +131,8 @@
 		"tracker.TrackerSendMixin",
 		"vmpfix.VmpFarSyncMixin",
 		"vmpfix.VmpFixTrackedAccess",
-		"vmpfix.VmpGhostViewersMixin"
+		"vmpfix.VmpGhostViewersMixin",
+		"vmpfix.VmpTicketLevelsMixin"
 	],
 	"injectors": {
 		"defaultRequire": 0

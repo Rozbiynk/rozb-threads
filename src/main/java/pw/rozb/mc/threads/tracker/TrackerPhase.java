@@ -24,6 +24,7 @@ import net.minecraft.world.phys.Vec3;
 import pw.rozb.mc.threads.PhaseTimer;
 import pw.rozb.mc.threads.RozbThreads;
 import pw.rozb.mc.threads.ThreadsConfig;
+import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
 import pw.rozb.mc.threads.mixin.tracker.TrackerChunkMapAccess;
@@ -361,7 +362,7 @@ public final class TrackerPhase {
 		if (seenBy.isEmpty()) return;
 		String emType = em.getClass().getName();
 		TrackerRuntime.stats().types(emType, seenBy);
-		RozbThreads.LOG.info("Фаза трекера: типы полей — ChunkMap.entityMap: {}, TrackedEntity.seenBy: {}, "
+		ThreadsLog.detail(RozbThreads.LOG, "Фаза трекера: типы полей — ChunkMap.entityMap: {}, TrackedEntity.seenBy: {}, "
 			+ "ServerLevel.players: {}", emType, seenBy, level.players().getClass().getName());
 	}
 
@@ -944,7 +945,7 @@ public final class TrackerPhase {
 		sendBuf.ensure(slotCount + sg.stagedN);
 		if (!poolTickLogged) {
 			poolTickLogged = true;
-			RozbThreads.LOG.info("Фаза трекера: тик трекеров зоны и staging идёт в пуле ({}), шаг 0 в пуле — {}; пакеты отправляет главный поток",
+			ThreadsLog.detail(RozbThreads.LOG, "Фаза трекера: тик трекеров зоны и staging идёт в пуле ({}), шаг 0 в пуле — {}; пакеты отправляет главный поток",
 				TrackerRuntime.stats().trackerPool() ? "\"trackerPool\": true в конфиге" : "-D" + TrackerRuntime.POOL_TICK_PROPERTY + "=true",
 				TrackerRuntime.poolStep0() ? "да" : "нет");
 		}
