@@ -2,6 +2,15 @@
 
 ## 1.1.4 — 2027-01-01
 
+### Summary (for server admins)
+- `/threads` and `debugReport` now show which entity types (`villager`, `item`, `zombie`, etc.) use the most tick time — both in parallel areas and on the main thread, with negligible overhead (sampled 1 in 16 ticks).
+
+### Кратко (для админов)
+- В `/threads` и `debugReport` появилась разбивка времени тика по типам сущностей (жители, предметы, мобы и т.д.) в областях и на главном потоке — сразу видно, что именно грузит сервер, почти без нагрузки (замер 1 тик из 16).
+
+<details>
+<summary>Technical details / Технические подробности</summary>
+
 - **Per-entity-type profiling for parallel areas and main thread (`AreaEntityProfile`, `AreaPhase`, `AreaEntities`, `MainReasons`, `AreaGate`, `ThreadsReport`, `DebugReporter`):**
   - Added lock-free, allocation-free per-worker `WorkerAcc` primitive arrays indexed by entity type registry ID, sampled on 1 of every 16 server ticks (`SAMPLE_STRIDE = 16`) during parallel area execution and drained on the main thread outside the phase via `AreaPhase.drainEntityProfile`.
   - Added `MainReasons.mergeFrom` and server-tick-normalized aggregation over `PROFILE_PERIOD_TICKS = 1200` server ticks covering all `MainReasons.Kind` categories (not only fallback kinds).
@@ -9,8 +18,7 @@
   - Emitted compact `entityProfile` events in `debugReport` for both `areas` and `main` (bounded cleanly to `DebugText.MAX_MSG` without mid-entry truncation).
   - Added unit tests in `AreaEntityProfileTest` and `DebugReportTest`.
 
-<details>
-<summary>По-русски</summary>
+#### По-русски
 
 - **Профиль по типам сущностей для областей и главного потока (`AreaEntityProfile`, `AreaPhase`, `AreaEntities`, `MainReasons`, `AreaGate`, `ThreadsReport`, `DebugReporter`):**
   - Добавлен поточный накопитель `WorkerAcc` на примитивных массивах по id типа сущности из реестра без замков и аллокаций; замер идёт 1 тик из 16 серверных (`SAMPLE_STRIDE = 16`) в фазе областей и сливается на главном потоке вне фазы через `AreaPhase.drainEntityProfile`.
@@ -23,6 +31,15 @@
 
 ## 1.1.3 — 2027-01-01
 
+### Summary (for server admins)
+- Fixed rare lock warnings in logs caused by mobs/copper golems carrying lodestone compasses, goats preparing to ram near area borders, mob pathfinding, and entities falling off ladders.
+
+### Кратко (для админов)
+- Убраны редкие предупреждения замка областей в логах (от мобов и медных големов с магнетитовым компасом, коз у границ областей, поиска пути и падений с лестниц).
+
+<details>
+<summary>Technical details / Технические подробности</summary>
+
 - **Off-lock read fixes observed in production telemetry (`AreaLodestoneCompassMixin`, `AreaPathNavigationMixin`, `AreaPrepareRamMixin`, `AreaFallLocationMixin`, `AreaNavigationGuard`):**
   - Deferred off-lock `LodestoneTracker` POI checks inside `CompassItem.inventoryTick` (e.g., mobs/copper golems carrying a lodestone compass bound to a distant area) to the main thread via `AreaBarrier.world`, re-validating entity removal, non-empty stack, and unchanged tracker component before calling `LodestoneTracker.tick`.
   - Guarded `PathNavigation.isStableDestination` against reading blocks outside the worker's 3×3 chunk lock (returning `false`).
@@ -30,8 +47,7 @@
   - Guarded `FallLocation.getCurrentFallLocation` when `lastClimbablePos` lies outside the worker's 3×3 chunk lock (returning `FallLocation.OTHER_CLIMBABLE`).
   - Added `AreaNavigationGuard.canReadBlock` and `canReadBlockWithNeighbors` with unit tests covering positive, negative, and `size=4` boundaries.
 
-<details>
-<summary>По-русски</summary>
+#### По-русски
 
 - **Исправления обращений вне замка 3×3 по данным телеметрии (`AreaLodestoneCompassMixin`, `AreaPathNavigationMixin`, `AreaPrepareRamMixin`, `AreaFallLocationMixin`, `AreaNavigationGuard`):**
   - Проверка привязки компаса магнетита в `CompassItem.inventoryTick` (например, медные големы или другие мобы с компасом, привязанным к далёкой области) при цели вне замка 3×3 переносится на главный поток через `AreaBarrier.world` с повторной проверкой, что сущность жива, стак не пуст и компонент трекера не изменился.
@@ -44,11 +60,37 @@
 
 ## 1.1.2 — 2027-01-01
 
+### Summary (for server admins)
+- Fixed InvRestore cache edge cases so saved player snapshots are not lost on interrupted shutdowns or skipped due to false "already saved" checks.
+
+### Кратко (для админов)
+- Исправлены редкие ошибки кэша InvRestore: снимки инвентаря больше не теряются при прерванной остановке сервера и не пропускаются из-за ложного признака «уже сохранено».
+
+<details>
+<summary>Technical details / Технические подробности</summary>
+
 - Fixed lost InvRestore writes when shutdown is interrupted. The server waits for accepted writes to finish and logs a warning every 30 seconds if storage stalls.
 - Fixed three false clean saves in the InvRestore cache. It now checks the full sequence of snapshot IDs and tracks the current storage instance separately for each player UUID.
 - Added regression tests for shutdown with an active write, a queued replacement and a second player, as well as all three cache cases. Verified the cache cases with InvRestore 0.2.2 on Fabric 26.3.
 
+#### По-русски
+
+- Исправлена потеря записей InvRestore при прерванной остановке сервера. Сервер ждёт завершения уже принятых записей и пишет предупреждение раз в 30 секунд, если хранилище зависло.
+- Исправлены три ложных признака чистого сохранения в кэше InvRestore. Теперь проверяется полная последовательность идентификаторов снимков, а текущий экземпляр хранилища отслеживается отдельно для каждого UUID игрока.
+- Добавлены регрессионные тесты для остановки с активной записью, заменой в очереди и вторым игроком, а также для всех трёх случаев кэша. Случаи кэша проверены с InvRestore 0.2.2 на Fabric 26.3.
+
+</details>
+
 ## 1.1.1 — 2027-01-01
+
+### Summary (for server admins)
+- General stability and cleanup fixes across parallel world ticking, entity tracker, and InvRestore cache (fixes rare mob-cap and shutdown edge cases and frees resources cleanly on world unload).
+
+### Кратко (для админов)
+- Улучшена стабильность параллельного тика, трекера сущностей и кэша InvRestore: исправлены редкие граничные случаи при счёте мобов, остановке сервера и выгрузке миров.
+
+<details>
+<summary>Technical details / Технические подробности</summary>
 
 - **InvRestore cache safety & lifecycle (`InvRestoreCache`, `InvRestoreServerMixin`):**
   - Fixed fallback and barrier edge cases, cleaned up temporary files on server shutdown, prevented per-player epoch/slot leaks, and wired shutdown cleanup via `InvRestoreServerMixin`.
@@ -66,8 +108,7 @@
   - Clean build and unit test suites (`./gradlew clean build --stacktrace`) passed on both MC 26.3 and MC 26.2 (`517` tests each, 0 failures, 1 pre-existing skip without external deploy config dir; `35/35` in `ThreadsConfigTest` with deploy configs).
   - Live Fabric 26.3 52-mod stand runs passed: `slowTick` detection, byte-identical tracker dumps across `off` / `compute` / `compute-pool`, and strict parallel area tick + parallel mob count + TNT + `save-all flush` with 0 invariant violations.
 
-<details>
-<summary>По-русски</summary>
+#### По-русски
 
 - **Надёжность и жизненный цикл кэша InvRestore (`InvRestoreCache`, `InvRestoreServerMixin`):**
   - Исправлены граничные случаи fallback и барьеров, добавлена очистка временных файлов при остановке сервера, устранены утечки эпох/слотов игроков, подключена очистка при остановке через `InvRestoreServerMixin`.
@@ -89,6 +130,19 @@
 
 ## 1.1.0 — 2026-12-31
 
+### Summary (for server admins)
+- No more log spam: startup is now a single summary line, periodic reports moved to debug (restore with `"verboseLogs": true`), and false warnings for optional mods (VMP, Axiom) are gone.
+- TNT chains and bedrock breakers now match vanilla tick order automatically, while distant TNT areas still run in parallel; Carpet counters/loggers switch cleanly to vanilla order.
+- Added automatic VMP + C2ME optimization skipping unchanged ticket updates, plus safety checks against conflicting third-party mixins.
+
+### Кратко (для админов)
+- В логах больше нет спама: при старте выводится одна краткая строка, минутные отчёты перенесены в `DEBUG` (можно вернуть через `"verboseLogs": true`), убраны ложные предупреждения об отсутствующих необязательных модах (VMP, Axiom).
+- Цепочки TNT и бедрок-брейкеры работают в ванильном порядке без потери параллельности в далёких зонах; при включённых счётчиках и логгерах Carpet мод автоматически переходит в ванильный порядок.
+- Добавлено ускорение связки VMP + C2ME (пропуск лишних обновлений тикетов) и автоматическая защита от конфликтующих сторонних миксинов.
+
+<details>
+<summary>Technical details / Технические подробности</summary>
+
 - **Vanilla TNT tick ordering (`AreaTntOrder`) & `MAIN_FIFO` for Carpet counters/loggers (`AreaSerial`):**
   - Added whole-area transitive promotion in XZ when `PrimedTnt` is present — covering trajectories, blast radius, `pushedOut` margin, passengers (routing TNT-carrying vehicles to the main thread), and incoming neighbors across a 2-ring scan — so TNT interactions match vanilla order while distant TNT areas continue ticking in parallel.
   - Added `deferFrom` tail deferral for TNT-bearing buckets when an entity is pushed out of its area mid-tick, avoiding explosion-order inversions.
@@ -107,8 +161,7 @@
   - Clean build and unit test suites (`./gradlew clean build --stacktrace`) passed on both MC 26.3 and MC 26.2 (`504` tests each, 0 failures, 1 pre-existing skip: `ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
   - 100,000-case random differential oracle verified `AreaTntOrder` with 0 mismatches on both versions; live MC 26.3 tests verified the 1-overhead bedrock-breaker contraption (48/48 bedrock intact in parallel and `/log explosions`), concurrent execution of distant TNT areas, dynamic `pushedOut` and incoming-mob cases, and quiet/verbose startup logs with 0 `rozb-threads` warnings.
 
-<details>
-<summary>По-русски</summary>
+#### По-русски
 
 - **Ванильный порядок тиков динамита (`AreaTntOrder`) и `MAIN_FIFO` для счётчиков/логгеров Carpet (`AreaSerial`):**
   - Добавлен транзитивный перенос целых областей в XZ при наличии `PrimedTnt` — с учётом траектории, радиуса взрыва, запаса на `pushedOut`, пассажиров (транспорт с TNT идёт на главный поток) и входящих соседей из 2 колец: порядок взрывов совпадает с ванилью, а далёкие независимые области с TNT продолжают тикать параллельно.
@@ -132,6 +185,15 @@
 
 ## 1.0.0 — 2026-12-28
 
+### Summary (for server admins)
+- First stable release for Minecraft 26.3 and 26.2 (Fabric, Java 25+): parallel entity and chunk ticking, parallel entity tracker over VMP, smooth spread autosaves, and built-in caches for Lithium, VMP, Ledger, InvRestore, and Axiom.
+
+### Кратко (для админов)
+- Первый стабильный релиз для Minecraft 26.3 и 26.2 (Fabric, Java 25+): параллельный тик сущностей и чанков, параллельный трекер поверх VMP, плавное автосохранение без фризов и встроенные кэши для Lithium, VMP, Ledger, InvRestore и Axiom.
+
+<details>
+<summary>Technical details / Технические подробности</summary>
+
 - **First stable release (`1.0.0`)** for Minecraft **26.3** and **26.2** (server-side Fabric, Java 25+), promoted from `0.1.24` after over 1,000 combined server-hours across three production Fabric 26.3 survival servers with different modpacks (over 700 hours with online players, up to 28 concurrent players) and zero parallel-phase crashes, timeouts, or stage fallbacks since `0.1.20`.
 - **Codebase parity with `0.1.24`** — full release feature set:
   - Parallel world ticking by 8×8-chunk areas with 3×3 locks (`stages.entities`), parallel mob counting alongside Lithium (`MobCountPass`, zero-allocation section iterator, `ChunkLookupCache`), flat `Brain` snapshots & sensor sorting, 3×3 `PathNavigation` guards, and off-thread `ChunkMap` tracking protection.
@@ -143,8 +205,7 @@
 - **Verification:**
   - Clean build and unit test suites (`./gradlew clean`, `./gradlew build --stacktrace`) re-verified on both MC 26.3 and MC 26.2 (460 tests each, 0 failures, 1 pre-existing skip: `ThreadsConfigTest.deployConfigsParseWithoutWarnings`).
 
-<details>
-<summary>По-русски</summary>
+#### По-русски
 
 - **Первый стабильный релиз (`1.0.0`)** для Minecraft **26.3** и **26.2** (серверный Fabric, Java 25+), повышенный с `0.1.24` после более чем 1 000 суммарных серверо-часов на трёх живых серверах выживания Fabric 26.3 с разными сборками модов (более 700 часов с игроками онлайн, до 28 игроков одновременно) при нуле падений параллельных фаз, таймаутов и отключений этапов начиная с `0.1.20`.
 - **Код совпадает с `0.1.24`** — полный состав возможностей релиза:
