@@ -280,6 +280,14 @@ public final class DebugReporter {
 			null, null, null);
 	}
 
+	/** Профиль типов сущностей (области и главный поток) за период отчёта: свой текст мода, без данных игроков. */
+	public static void entityProfile(String msg, long count) {
+		DebugReporter r = on;
+		if (r == null || count <= 0 || msg == null || msg.isEmpty()) return;
+		r.buffer.addEvent(r.clock.getAsLong(), "entityProfile", count, DebugText.clip(msg, DebugText.MAX_MSG), List.of(), null,
+			null, null, null);
+	}
+
 	/** Событие автосохранения: длительность {@code autoSave} / {@code startSpread} или опоздание прохода со сроком. */
 	public static void autosave(String msg) {
 		DebugReporter r = on;

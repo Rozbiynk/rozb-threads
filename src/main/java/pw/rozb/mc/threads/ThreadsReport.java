@@ -53,6 +53,8 @@ public final class ThreadsReport {
 			if (c != null) out.add("  " + c);
 			String why = pw.rozb.mc.threads.area.AreaGate.mainReasonsLine();
 			if (why != null) out.add("  " + why);
+			String ep = pw.rozb.mc.threads.area.AreaGate.entityProfileLine();
+			if (ep != null) out.add("  " + ep);
 			String inv = pw.rozb.mc.threads.area.AreaCheck.line();
 			if (inv != null) out.add("  " + inv);
 			String shake = pw.rozb.mc.threads.area.AreaRuntime.shakeLine();

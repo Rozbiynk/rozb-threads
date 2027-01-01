@@ -107,6 +107,13 @@ public final class AreaPhase implements AutoCloseable {
 		public Object ticking;
 		/** Ячейка потока для спавна (счётчики и памятка попытки, {@code AreaSpawn}); пишет только сам поток. */
 		public Object spawn;
+		/** Накопитель профиля типов сущностей (сэмплинг 1/16 тика); пишет только сам поток, сливает главный вне фазы. */
+		final AreaEntityProfile.WorkerAcc entityAcc = new AreaEntityProfile.WorkerAcc();
+
+		/** Накопитель замеров по id типов сущностей этого рабочего потока. */
+		public AreaEntityProfile.WorkerAcc entityAcc() {
+			return entityAcc;
+		}
 		/** Заготовки мобов Carpet {@code lagFreeSpawning} этого потока, по мирам. */
 		private java.util.IdentityHashMap<Object, java.util.Map<Object, Object>> precooked;
 		/** Экземпляры {@code CollectingNeighborUpdater} этого потока, по мирам. */
@@ -332,6 +339,14 @@ public final class AreaPhase implements AutoCloseable {
 			CacheStats s = new CacheStats(cacheHits, cacheMisses);
 			cacheHits = cacheMisses = 0;
 			return s;
+		}
+	}
+
+	/** Собрать и обнулить замеры типов сущностей со всех рабочих потоков (только вне фазы, когда {@code active == 0}). */
+	public void drainEntityProfile(AreaEntityProfile target) {
+		synchronized (mon) {
+			if (active != 0) return;
+			for (Worker w : workers) target.drain(w.entityAcc);
 		}
 	}
 

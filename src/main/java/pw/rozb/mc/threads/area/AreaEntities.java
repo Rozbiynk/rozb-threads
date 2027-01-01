@@ -3,9 +3,11 @@ package pw.rozb.mc.threads.area;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.CrashReport;
 import net.minecraft.ReportedException;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.entity.EntityTickList;
 import org.slf4j.Logger;
@@ -44,6 +46,11 @@ public final class AreaEntities {
 	private static final int REASONS_TOP = 24;
 	/** Пишет и читает только главный поток. */
 	private static final MainReasons REASONS = new MainReasons();
+	private static int lastServerTick = Integer.MIN_VALUE;
+	private static long periodServerTicks, profileServerTicks, sampledServerTicks;
+	private static boolean samplingThisTick;
+	private static final AreaEntityProfile AREA_PROFILE = new AreaEntityProfile();
+	private static final MainReasons PROFILE_MAIN = new MainReasons();
 
 	private static boolean dead;
 	/** Сколько дальних взрывов и соседских обновлений у края замка уже попало в журнал; пишет только главный поток. */
@@ -104,6 +111,14 @@ public final class AreaEntities {
 	static void reset() {
 		AreaEntityBuckets.releaseBuckets(false);
 		dead = false;
+		lastServerTick = Integer.MIN_VALUE;
+		periodServerTicks = profileServerTicks = sampledServerTicks = 0;
+		samplingThisTick = false;
+		AREA_PROFILE.reset();
+		PROFILE_MAIN.reset();
+		REASONS.reset();
+		ticks = entitiesSum = mainSum = deferredSum = barrierSum = mainNanos = 0;
+		WORK.reset();
 	}
 
 	/** Выключен ли этап до перезапуска (фаза сломалась). */
@@ -116,6 +131,13 @@ public final class AreaEntities {
 		if (dead) {
 			original.accept(consumer);
 			return;
+		}
+		int curTick = level.getServer().getTickCount();
+		if (curTick != lastServerTick) {
+			lastServerTick = curTick;
+			periodServerTicks++;
+			samplingThisTick = REASONS_ON && (curTick & (AreaEntityProfile.SAMPLE_STRIDE - 1)) == 0;
+			if (samplingThisTick) sampledServerTicks++;
 		}
 		int size = AreaRuntime.areaSize();
 		Long2ObjectLinkedOpenHashMap<Bucket> byArea = AreaEntityBuckets.byArea();
@@ -164,14 +186,17 @@ public final class AreaEntities {
 				}
 				phase.serial(mode == AreaSerial.Mode.SERIAL_WORKER);
 				if (debug) DebugReporter.phaseDim(dim);
+				final boolean sample = samplingThisTick && REASONS_ON;
 				try {
 					r = phase.run(areas, a -> {
 						Bucket mine = byArea.get(a);
-						// тип тикаемой сущности — для отладочной отправки нарушения замка
-						AreaPhase.Worker self = debug ? AreaPhase.currentWorker() : null;
+						// тип тикаемой сущности — для отладочной отправки нарушения замка и сэмплинга профиля
+						AreaPhase.Worker self = (debug || sample) ? AreaPhase.currentWorker() : null;
+						AreaEntityProfile.WorkerAcc acc = sample && self != null ? self.entityAcc() : null;
 						for (int i = 0; i < mine.size();) {
 							Entity e = mine.get(i);
-							if (self != null) self.ticking = e.getType();
+							EntityType<?> et = (debug || sample) ? e.getType() : null;
+							if (self != null && debug) self.ticking = et;
 							ChunkPos p = e.chunkPosition();
 							// к своей очереди сущность могли увести за замок или разогнать (взрыв соседа толкнул динамит к
 							// границе в этом же тике). В области с TNT не даём остатку списка обогнать отложенную сущность.
@@ -180,7 +205,9 @@ public final class AreaEntities {
 								i = AreaTntOrder.deferFrom(mine, i, mine.hasTnt, deferred);
 								continue;
 							}
+							long t0 = acc != null ? System.nanoTime() : 0L;
 							tick.accept(e);
+							if (acc != null) acc.record(BuiltInRegistries.ENTITY_TYPE.getId(et), System.nanoTime() - t0);
 							AreaMovedEntities.ticked(e);
 							i++;
 							// встряска (стенд): пауза между сущностями области
@@ -357,6 +384,37 @@ public final class AreaEntities {
 			reportedChains = chains;
 		}
 		if (DebugReporter.on()) debugFallbacks();
+		PROFILE_MAIN.mergeFrom(REASONS);
+		profileServerTicks += periodServerTicks;
+		periodServerTicks = 0;
+		AreaPhase existing = AreaRuntime.existing();
+		if (existing != null) existing.drainEntityProfile(AREA_PROFILE);
+		java.util.function.IntFunction<String> typeName = id -> {
+			EntityType<?> et = BuiltInRegistries.ENTITY_TYPE.byId(id);
+			return et == null ? "#" + id : AreaEntityProfile.shortName(String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(et)));
+		};
+		if (profileServerTicks >= AreaEntityProfile.PROFILE_PERIOD_TICKS) {
+			String areaLine = AREA_PROFILE.reportLine(sampledServerTicks, profileServerTicks, typeName, AreaEntityProfile.REPORT_TOP);
+			if (areaLine != null) ThreadsLog.detail(LOG, areaLine);
+			AreaGate.entityProfileLine(areaLine);
+			if (DebugReporter.on()) {
+				String dAreas = AREA_PROFILE.debugAreasLine(sampledServerTicks, typeName,
+					pw.rozb.mc.threads.debugreport.DebugText.MAX_MSG);
+				if (dAreas != null) {
+					DebugReporter.entityProfile(dAreas, Math.max(1L, AREA_PROFILE.totalCount() * AreaEntityProfile.SAMPLE_STRIDE));
+				}
+				String dMain = AreaEntityProfile.debugMainLine(PROFILE_MAIN, profileServerTicks,
+					pw.rozb.mc.threads.debugreport.DebugText.MAX_MSG);
+				if (dMain != null) DebugReporter.entityProfile(dMain, PROFILE_MAIN.count());
+			}
+			AREA_PROFILE.reset();
+			PROFILE_MAIN.reset();
+			profileServerTicks = 0;
+			sampledServerTicks = 0;
+		} else if (AreaGate.entityProfileLine() == null && sampledServerTicks > 0) {
+			AreaGate.entityProfileLine(AREA_PROFILE.reportLine(sampledServerTicks, profileServerTicks, typeName,
+				AreaEntityProfile.REPORT_TOP));
+		}
 		REASONS.reset();
 		ticks = entitiesSum = mainSum = deferredSum = barrierSum = mainNanos = 0;
 		WORK.reset();

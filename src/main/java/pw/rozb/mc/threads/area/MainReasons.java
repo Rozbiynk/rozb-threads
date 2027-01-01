@@ -148,6 +148,18 @@ public final class MainReasons {
 		for (Slot s : slots.values()) s.count = s.nanos = 0;
 	}
 
+	/** Прибавить счётчики другого экземпляра (не разделяя объекты {@link Slot} и {@link Key}). */
+	public void mergeFrom(MainReasons other) {
+		for (var e : other.slots.entrySet()) {
+			Slot s = e.getValue();
+			if (s.count == 0) continue;
+			Key k = e.getKey();
+			Slot dst = slot(k.kind, k.a, k.b, k.c);
+			dst.count += s.count;
+			dst.nanos += s.nanos;
+		}
+	}
+
 	/** Непустые ячейки: сначала самые дорогие по времени, при равном времени — где сущностей больше, затем по подписи. */
 	public List<Slot> sorted() {
 		List<Slot> out = new ArrayList<>();

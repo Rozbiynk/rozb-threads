@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.4 — 2027-01-01
+
+- **Per-entity-type profiling for parallel areas and main thread (`AreaEntityProfile`, `AreaPhase`, `AreaEntities`, `MainReasons`, `AreaGate`, `ThreadsReport`, `DebugReporter`):**
+  - Added lock-free, allocation-free per-worker `WorkerAcc` primitive arrays indexed by entity type registry ID, sampled on 1 of every 16 server ticks (`SAMPLE_STRIDE = 16`) during parallel area execution and drained on the main thread outside the phase via `AreaPhase.drainEntityProfile`.
+  - Added `MainReasons.mergeFrom` and server-tick-normalized aggregation over `PROFILE_PERIOD_TICKS = 1200` server ticks covering all `MainReasons.Kind` categories (not only fallback kinds).
+  - Exposed the area entity-type breakdown line in `/threads` (`AreaGate.entityProfileLine`) with an early warm preview before the first full 1200-tick window.
+  - Emitted compact `entityProfile` events in `debugReport` for both `areas` and `main` (bounded cleanly to `DebugText.MAX_MSG` without mid-entry truncation).
+  - Added unit tests in `AreaEntityProfileTest` and `DebugReportTest`.
+
+<details>
+<summary>По-русски</summary>
+
+- **Профиль по типам сущностей для областей и главного потока (`AreaEntityProfile`, `AreaPhase`, `AreaEntities`, `MainReasons`, `AreaGate`, `ThreadsReport`, `DebugReporter`):**
+  - Добавлен поточный накопитель `WorkerAcc` на примитивных массивах по id типа сущности из реестра без замков и аллокаций; замер идёт 1 тик из 16 серверных (`SAMPLE_STRIDE = 16`) в фазе областей и сливается на главном потоке вне фазы через `AreaPhase.drainEntityProfile`.
+  - Добавлен `MainReasons.mergeFrom` и сводка по серверным тикам (`PROFILE_PERIOD_TICKS = 1200`) по всем категориям `MainReasons.Kind`, а не только по отказам.
+  - Строка разбивки по типам сущностей в областях выводится в `/threads` (`AreaGate.entityProfileLine`), с предварительным заполнением до конца первого полного окна.
+  - В `debugReport` отправляются компактные события `entityProfile` для `areas` и `main` (с аккуратной обрезкой по границам записей до `DebugText.MAX_MSG`).
+  - Добавлены юнит-тесты в `AreaEntityProfileTest` и `DebugReportTest`.
+
+</details>
+
 ## 1.1.3 — 2027-01-01
 
 - **Off-lock read fixes observed in production telemetry (`AreaLodestoneCompassMixin`, `AreaPathNavigationMixin`, `AreaPrepareRamMixin`, `AreaFallLocationMixin`, `AreaNavigationGuard`):**

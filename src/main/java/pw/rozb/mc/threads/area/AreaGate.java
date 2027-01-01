@@ -30,7 +30,7 @@ public final class AreaGate {
 		return blocked;
 	}
 
-	private static volatile String entitiesLine, chunksLine, mainReasonsLine;
+	private static volatile String entitiesLine, chunksLine, mainReasonsLine, entityProfileLine;
 
 	/** Последние итоговые строки фаз областей (раз в 1200 тиков миров) — для сводки {@code /threads}. */
 	public static void entitiesLine(String line) {
@@ -50,6 +50,15 @@ public final class AreaGate {
 		return mainReasonsLine;
 	}
 
+	/** Профиль типов сущностей в областях (1/16 тика) для сводки {@code /threads}; {@code null} — пока нет. */
+	public static void entityProfileLine(String line) {
+		entityProfileLine = line;
+	}
+
+	public static String entityProfileLine() {
+		return entityProfileLine;
+	}
+
 	public static String entitiesLine() {
 		return entitiesLine;
 	}
@@ -63,5 +72,6 @@ public final class AreaGate {
 		entitiesLine = null;
 		chunksLine = null;
 		mainReasonsLine = null;
+		entityProfileLine = null;
 	}
 }
