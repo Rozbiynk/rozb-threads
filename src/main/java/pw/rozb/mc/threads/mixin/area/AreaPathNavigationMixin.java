@@ -1,5 +1,6 @@
 package pw.rozb.mc.threads.mixin.area;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.ChunkPos;
@@ -19,7 +20,8 @@ import pw.rozb.mc.threads.area.AreaPhase;
  * <ul>
  *   <li>{@code recomputePath}: мобов из внешнего кольца замка 3×3 переводит в отложенный пересчёт
  *       ({@code hasDelayedRecomputation}), чтобы {@code PathNavigationRegion} не выходил за замок 3×3;</li>
- *   <li>{@code getGroundY}: не читает блок под точкой пути, если следующая точка оказалась за замком 3×3.</li>
+ *   <li>{@code getGroundY}: не читает блок под точкой пути, если следующая точка оказалась за замком 3×3;</li>
+ *   <li>{@code isStableDestination}: не читает блок под целевой позицией, если она оказалась за замком 3×3.</li>
  * </ul>
  */
 @Mixin(PathNavigation.class)
@@ -49,5 +51,12 @@ public abstract class AreaPathNavigationMixin {
 		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
 		if (AreaNavigationGuard.canReadGroundY(w.area(), pos.x, pos.z, w.areaSize())) return;
 		cir.setReturnValue(pos.y);
+	}
+
+	@Inject(method = "isStableDestination(Lnet/minecraft/core/BlockPos;)Z", at = @At("HEAD"), cancellable = true, require = 1)
+	private void rozbThreads$guardStableDestination(BlockPos pos, CallbackInfoReturnable<Boolean> cir) {
+		if (!(Thread.currentThread() instanceof AreaPhase.Worker w) || !w.inWork()) return;
+		if (AreaNavigationGuard.canReadBlock(w.area(), pos.getX(), pos.getZ(), w.areaSize())) return;
+		cir.setReturnValue(false);
 	}
 }

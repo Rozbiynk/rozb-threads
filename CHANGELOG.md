@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.3 — 2027-01-01
+
+- **Off-lock read fixes observed in production telemetry (`AreaLodestoneCompassMixin`, `AreaPathNavigationMixin`, `AreaPrepareRamMixin`, `AreaFallLocationMixin`, `AreaNavigationGuard`):**
+  - Deferred off-lock `LodestoneTracker` POI checks inside `CompassItem.inventoryTick` (e.g., mobs/copper golems carrying a lodestone compass bound to a distant area) to the main thread via `AreaBarrier.world`, re-validating entity removal, non-empty stack, and unchanged tracker component before calling `LodestoneTracker.tick`.
+  - Guarded `PathNavigation.isStableDestination` against reading blocks outside the worker's 3×3 chunk lock (returning `false`).
+  - Guarded `PrepareRamNearestTarget.isWalkableBlock` (e.g., goats preparing a ram near area borders) using a 1-block XZ margin inside the 3×3 lock so `WalkNodeEvaluator.getPathTypeStatic` does not inspect neighboring blocks outside the lock.
+  - Guarded `FallLocation.getCurrentFallLocation` when `lastClimbablePos` lies outside the worker's 3×3 chunk lock (returning `FallLocation.OTHER_CLIMBABLE`).
+  - Added `AreaNavigationGuard.canReadBlock` and `canReadBlockWithNeighbors` with unit tests covering positive, negative, and `size=4` boundaries.
+
+<details>
+<summary>По-русски</summary>
+
+- **Исправления обращений вне замка 3×3 по данным телеметрии (`AreaLodestoneCompassMixin`, `AreaPathNavigationMixin`, `AreaPrepareRamMixin`, `AreaFallLocationMixin`, `AreaNavigationGuard`):**
+  - Проверка привязки компаса магнетита в `CompassItem.inventoryTick` (например, медные големы или другие мобы с компасом, привязанным к далёкой области) при цели вне замка 3×3 переносится на главный поток через `AreaBarrier.world` с повторной проверкой, что сущность жива, стак не пуст и компонент трекера не изменился.
+  - В `PathNavigation.isStableDestination` добавлена проверка границ замка 3×3 (вне замка возвращается `false`).
+  - В `PrepareRamNearestTarget.isWalkableBlock` (например, козы при выборе позиции для тарана у границы области) добавлена проверка с запасом в 1 блок по XZ, чтобы `WalkNodeEvaluator.getPathTypeStatic` не читал соседние блоки за границей замка.
+  - В `FallLocation.getCurrentFallLocation` добавлена проверка границ замка 3×3 для `lastClimbablePos` (вне замка возвращается `FallLocation.OTHER_CLIMBABLE`).
+  - Добавлены хелперы `AreaNavigationGuard.canReadBlock` и `canReadBlockWithNeighbors` и юнит-тесты для положительных, отрицательных границ и `size=4`.
+
+</details>
+
 ## 1.1.2 — 2027-01-01
 
 - Fixed lost InvRestore writes when shutdown is interrupted. The server waits for accepted writes to finish and logs a warning every 30 seconds if storage stalls.

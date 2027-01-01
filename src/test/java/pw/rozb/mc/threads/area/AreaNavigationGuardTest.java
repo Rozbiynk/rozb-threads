@@ -85,4 +85,57 @@ class AreaNavigationGuardTest {
 		assertFalse(AreaNavigationGuard.canReadGroundY(area, 0.0, Double.POSITIVE_INFINITY, size));
 		assertFalse(AreaNavigationGuard.canReadGroundY(area, Double.NEGATIVE_INFINITY, 0.0, size));
 	}
+
+	@Test
+	void canReadBlockRespects3x3ChunkLockBoundaries() {
+		long area = AreaGrid.key(0, 0);
+		int size = 8;
+		// Замок 3×3: чанки [-8..15] -> блоки [-128..255]
+		assertTrue(AreaNavigationGuard.canReadBlock(area, -128, -128, size));
+		assertTrue(AreaNavigationGuard.canReadBlock(area, 0, 0, size));
+		assertTrue(AreaNavigationGuard.canReadBlock(area, 255, 255, size));
+		assertTrue(AreaNavigationGuard.canReadBlock(area, -128, 255, size));
+		assertFalse(AreaNavigationGuard.canReadBlock(area, -129, 0, size));
+		assertFalse(AreaNavigationGuard.canReadBlock(area, 0, -129, size));
+		assertFalse(AreaNavigationGuard.canReadBlock(area, 256, 0, size));
+		assertFalse(AreaNavigationGuard.canReadBlock(area, 0, 256, size));
+
+		// Отрицательная область (-1,-1) size 8: чанки [-16..7] -> блоки [-256..127]
+		long areaNeg = AreaGrid.key(-1, -1);
+		assertTrue(AreaNavigationGuard.canReadBlock(areaNeg, -256, -256, size));
+		assertTrue(AreaNavigationGuard.canReadBlock(areaNeg, 127, 127, size));
+		assertFalse(AreaNavigationGuard.canReadBlock(areaNeg, -257, 0, size));
+		assertFalse(AreaNavigationGuard.canReadBlock(areaNeg, 128, 0, size));
+
+		// size = 4: область (0,0) -> чанки [-4..7] -> блоки [-64..127]
+		assertTrue(AreaNavigationGuard.canReadBlock(area, -64, 127, 4));
+		assertFalse(AreaNavigationGuard.canReadBlock(area, -65, 0, 4));
+		assertFalse(AreaNavigationGuard.canReadBlock(area, 0, 128, 4));
+	}
+
+	@Test
+	void canReadBlockWithNeighborsRequiresOneBlockMargin() {
+		long area = AreaGrid.key(0, 0);
+		int size = 8;
+		// Замок 3×3: блоки [-128..255], с запасом 1 блок по XZ -> [-127..254]
+		assertTrue(AreaNavigationGuard.canReadBlockWithNeighbors(area, -127, -127, size));
+		assertTrue(AreaNavigationGuard.canReadBlockWithNeighbors(area, 254, 254, size));
+		assertTrue(AreaNavigationGuard.canReadBlockWithNeighbors(area, -127, 254, size));
+		assertTrue(AreaNavigationGuard.canReadBlockWithNeighbors(area, 0, 0, size));
+
+		// На самой границе [-128, 255] сосед x±1/z±1 выходит в чужие чанки -9 / 16
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(area, -128, 0, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(area, 0, -128, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(area, 255, 0, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(area, 0, 255, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(area, -128, -128, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(area, 255, 255, size));
+
+		// Отрицательная область (-1,-1) size 8: [-256..127], с запасом -> [-255..126]
+		long areaNeg = AreaGrid.key(-1, -1);
+		assertTrue(AreaNavigationGuard.canReadBlockWithNeighbors(areaNeg, -255, -255, size));
+		assertTrue(AreaNavigationGuard.canReadBlockWithNeighbors(areaNeg, 126, 126, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(areaNeg, -256, 0, size));
+		assertFalse(AreaNavigationGuard.canReadBlockWithNeighbors(areaNeg, 0, 127, size));
+	}
 }

@@ -42,4 +42,15 @@ public final class AreaNavigationGuard {
 		int cz = Math.floorDiv((int) Math.floor(z), 16);
 		return AreaGrid.owns(area, cx, cz, size);
 	}
+
+	/** Можно ли потоку области {@code area} читать блок или POI с координатами {@code (blockX, blockZ)}. */
+	public static boolean canReadBlock(long area, int blockX, int blockZ, int size) {
+		return AreaGrid.owns(area, blockX >> 4, blockZ >> 4, size);
+	}
+
+	/** Можно ли потоку области {@code area} читать блок {@code (blockX, blockZ)} и его окрестность 3×3 по XZ. */
+	public static boolean canReadBlockWithNeighbors(long area, int blockX, int blockZ, int size) {
+		return AreaGrid.owns(area, (blockX - 1) >> 4, (blockZ - 1) >> 4, size)
+			&& AreaGrid.owns(area, (blockX + 1) >> 4, (blockZ + 1) >> 4, size);
+	}
 }
