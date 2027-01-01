@@ -24,11 +24,10 @@ final class InvRestoreMemoryCache {
 	static final long DEFAULT_MAX_TOTAL_BYTES = 32L * 1024L * 1024L;
 	static final long DEFAULT_MAX_PLAYER_BYTES = 4L * 1024L * 1024L;
 
-	static final class CachedState {
+	static final class CachedState extends WeakReference<Object> {
 		final UUID uuid;
 		int savedFormat;
-		int savedCount;
-		Object savedLastKey;
+		Object[] savedKeys;
 		volatile boolean savedOnDisk;
 		volatile long savedGeneration;
 		// После публикации список чанков не мутируется — читается без блокировки CACHE_LOCK, меняется только целиком.
@@ -45,37 +44,15 @@ final class InvRestoreMemoryCache {
 		List<Chunk> pendingRamChunks = List.of();
 		List<RawEntry> pendingTail = List.of();
 
-		CachedState(UUID uuid) {
+		CachedState(UUID uuid, Object settings) {
+			super(settings, CACHE_QUEUE);
 			this.uuid = uuid;
-		}
-	}
-
-	/** Слабый ключ по ссылке ({@code ==}): {@code PlayerSnapshotStorage} — record, и при добавлении в список меняется его {@code hashCode}. */
-	private static final class WeakIdentityKey extends WeakReference<Object> {
-		private final int hash;
-
-		WeakIdentityKey(Object referent, ReferenceQueue<Object> queue) {
-			super(referent, queue);
-			this.hash = System.identityHashCode(referent);
-		}
-
-		@Override
-		public int hashCode() {
-			return hash;
-		}
-
-		@Override
-		public boolean equals(Object obj) {
-			if (this == obj) return true;
-			if (!(obj instanceof WeakIdentityKey other)) return false;
-			Object a = get();
-			return a != null && a == other.get();
 		}
 	}
 
 	private static final Object CACHE_LOCK = new Object();
 	private static final ReferenceQueue<Object> CACHE_QUEUE = new ReferenceQueue<>();
-	private static final Map<WeakIdentityKey, CachedState> CACHE = new HashMap<>();
+	private static final Map<UUID, CachedState> CACHE = new HashMap<>();
 	private static final LinkedHashMap<UUID, CachedState> BY_UUID_LRU = new LinkedHashMap<>(32, 0.75f, true);
 	private static final Map<UUID, Long> PLAYER_EPOCH = new HashMap<>();
 	private static long nextEpoch = 1L;
@@ -106,17 +83,30 @@ final class InvRestoreMemoryCache {
 		}
 	}
 
+	/** Один файл на UUID. Только последний экземпляр хранилища может переиспользовать его префикс. */
 	static CachedState stateFor(UUID uuid, Object settings) {
 		synchronized (CACHE_LOCK) {
 			expungeCacheLocked();
-			return CACHE.computeIfAbsent(new WeakIdentityKey(settings, CACHE_QUEUE), ignored -> new CachedState(uuid));
+			CachedState current = CACHE.get(uuid);
+			if (current != null && current.refersTo(settings)) return current;
+			CachedState state = new CachedState(uuid, settings);
+			replaceLocked(state);
+			return state;
 		}
 	}
 
-	static void putState(Object settings, CachedState state) {
+	static void putState(CachedState state) {
 		synchronized (CACHE_LOCK) {
 			expungeCacheLocked();
-			CACHE.put(new WeakIdentityKey(settings, CACHE_QUEUE), state);
+			replaceLocked(state);
+		}
+	}
+
+	private static void replaceLocked(CachedState state) {
+		CachedState old = CACHE.put(state.uuid, state);
+		if (old != null) {
+			BY_UUID_LRU.remove(state.uuid, old);
+			clearStateBytesLocked(old, false);
 		}
 	}
 
@@ -137,23 +127,13 @@ final class InvRestoreMemoryCache {
 		}
 	}
 
-	/** Двухфазная инвалидация: сбор и очистка байтов под {@code CACHE_LOCK}, затем сброс полей под {@code state}. */
 	static void invalidateUuid(UUID uuid) {
-		List<CachedState> matching = new ArrayList<>();
 		synchronized (CACHE_LOCK) {
 			expungeCacheLocked();
 			PLAYER_EPOCH.remove(uuid);
+			CACHE.remove(uuid);
 			CachedState old = BY_UUID_LRU.remove(uuid);
 			if (old != null) clearStateBytesLocked(old, false);
-			for (CachedState st : CACHE.values()) {
-				if (uuid.equals(st.uuid)) {
-					clearStateBytesLocked(st, false);
-					matching.add(st);
-				}
-			}
-		}
-		for (CachedState st : matching) {
-			invalidateState(st);
 		}
 	}
 
@@ -175,6 +155,7 @@ final class InvRestoreMemoryCache {
 			Long cur = PLAYER_EPOCH.get(uuid);
 			if (stopped || cur == null || cur != cacheEpoch) return;
 			expungeCacheLocked();
+			if (CACHE.get(uuid) != state) return;
 			totalCachedBytes = Math.max(0L, totalCachedBytes - state.cachedBytes);
 			state.cachedBytes = 0L;
 			long playerLimit = maxPlayerBytes;
@@ -229,8 +210,8 @@ final class InvRestoreMemoryCache {
 	private static void expungeCacheLocked() {
 		Reference<?> ref;
 		while ((ref = CACHE_QUEUE.poll()) != null) {
-			CachedState removed = CACHE.remove(ref);
-			if (removed != null) {
+			CachedState removed = (CachedState) ref;
+			if (CACHE.remove(removed.uuid, removed)) {
 				if (BY_UUID_LRU.get(removed.uuid) == removed) {
 					BY_UUID_LRU.remove(removed.uuid);
 				}

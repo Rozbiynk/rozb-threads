@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2 — 2027-01-01
+
+- Fixed lost InvRestore writes when shutdown is interrupted. The server waits for accepted writes to finish and logs a warning every 30 seconds if storage stalls.
+- Fixed three false clean saves in the InvRestore cache. It now checks the full sequence of snapshot IDs and tracks the current storage instance separately for each player UUID.
+- Added regression tests for shutdown with an active write, a queued replacement and a second player, as well as all three cache cases. Verified the cache cases with InvRestore 0.2.2 on Fabric 26.3.
+
 ## 1.1.1 — 2027-01-01
 
 - **InvRestore cache safety & lifecycle (`InvRestoreCache`, `InvRestoreServerMixin`):**

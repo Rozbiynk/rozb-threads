@@ -1092,4 +1092,79 @@ class InvRestoreCacheTest {
 		assertTrue(Files.exists(b.fileFor(null, uuid)));
 		assertEquals(1, readVanilla(b.fileFor(null, uuid)).snapshots().size());
 	}
+
+	@Test
+	void interruptedShutdownDrainsInFlightReplacementAndQueuedPlayer(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("a", "old", 1))));
+		FakeStorageData queued = new FakeStorageData(2, List.of(new FakeSnapshot("c", "queued", 3)));
+		AtomicBoolean restored = new AtomicBoolean();
+		Thread shutdown = Thread.ofPlatform().daemon().unstarted(() -> {
+			Thread.currentThread().interrupt();
+			InvRestoreCache.flushAndShutdown();
+			restored.set(Thread.currentThread().isInterrupted());
+		});
+		// После rename писатель ждет этот монитор для коммита, второй UUID остается в очереди.
+		synchronized (InvRestoreMemoryCache.stateFor(first, data)) {
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, first, data));
+			long deadline = System.nanoTime() + 5_000_000_000L;
+			while (!Files.exists(b.fileFor(null, first)) && System.nanoTime() < deadline) Thread.sleep(5);
+			assertEquals(data, readVanilla(b.fileFor(null, first)));
+			data.snapshots().add(new FakeSnapshot("b", "latest", 2));
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, first, data));
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, second, queued));
+			shutdown.start();
+			deadline = System.nanoTime() + 5_000_000_000L;
+			while (shutdown.isAlive() && shutdown.getState() != Thread.State.TIMED_WAITING
+					&& System.nanoTime() < deadline) Thread.sleep(5);
+			assertEquals(Thread.State.TIMED_WAITING, shutdown.getState(), "shutdown must wait for the active write");
+			shutdown.interrupt();
+		}
+		shutdown.join(5000);
+		assertFalse(shutdown.isAlive());
+		assertTrue(restored.get());
+		assertEquals(0, InvRestoreCache.pendingCountForTest());
+		assertEquals(data, readVanilla(b.fileFor(null, first)));
+		assertEquals(queued, readVanilla(b.fileFor(null, second)));
+	}
+
+	private static void saveAndCheck(TestBinding binding, UUID uuid, FakeStorageData data) throws Exception {
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(binding.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(data, readVanilla(binding.fileFor(null, uuid)));
+	}
+
+	@Test
+	void changedPrefixWithSameLastSnapshotIsSaved(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(
+			new FakeSnapshot("a", "old", 1), new FakeSnapshot("z", "last", 3))));
+		saveAndCheck(b, uuid, data);
+		data.snapshots().set(0, new FakeSnapshot("b", "new", 2));
+		saveAndCheck(b, uuid, data);
+	}
+
+	@Test
+	void retainedStorageMustRewriteAfterAnotherStorageSaved(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData a = new FakeStorageData(2, List.of(new FakeSnapshot("a", "first", 1)));
+		saveAndCheck(b, uuid, a);
+		saveAndCheck(b, uuid, new FakeStorageData(2, List.of(new FakeSnapshot("b", "second", 2))));
+		saveAndCheck(b, uuid, a);
+	}
+
+	@Test
+	void sharedStorageMustSaveForBothPlayers(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		FakeStorageData data = new FakeStorageData(2, List.of(new FakeSnapshot("a", "first", 1)));
+		saveAndCheck(b, UUID.randomUUID(), data);
+		saveAndCheck(b, UUID.randomUUID(), data);
+	}
 }

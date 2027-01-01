@@ -21,7 +21,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -35,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * </ol>
  *
  * <p>Порядок блокировок: {@code synchronized (state) -> synchronized (CACHE_LOCK)};
- * {@code PENDING.compute -> synchronized (slot)}; {@code slot.writeLock} снаружи {@code synchronized (slot)}.
+ * {@code EXECUTOR_LOCK -> PENDING.compute -> synchronized (slot)}.
  */
 public final class InvRestoreCache {
 	static final long DEFAULT_MAX_TOTAL_BYTES = InvRestoreMemoryCache.DEFAULT_MAX_TOTAL_BYTES;
@@ -204,7 +203,7 @@ public final class InvRestoreCache {
 		if (!active()) return null;
 		Binding b = binding;
 		if (b == null || (b.requiresServer() && server == null) || uuid == null || !b.matchesStorage(storage)) return null;
-		onPlayerRemoved(uuid);
+		InvRestoreMemoryCache.invalidateUuid(uuid);
 		try {
 			InvRestoreAsyncWriter.awaitUuid(uuid);
 			Path file = b.fileFor(server, uuid);
@@ -218,18 +217,16 @@ public final class InvRestoreCache {
 				int format = b.format(decoded);
 				List<?> snaps = b.snapshots(decoded);
 				int size = snaps.size();
-				Object lastKey = size == 0 ? null : b.snapshotKey(snaps.get(size - 1));
 				Object[] allKeys = collectKeys(b, snaps, size);
-				CachedState state = new CachedState(uuid);
+				CachedState state = new CachedState(uuid, decoded);
 				state.savedFormat = format;
-				state.savedCount = size;
-				state.savedLastKey = lastKey;
+				state.savedKeys = allKeys;
 				state.savedOnDisk = true;
 				if (allKeys != null) {
 					state.committedDiskKeys = allKeys;
 					state.diskPrefixValid = true;
 				}
-				InvRestoreMemoryCache.putState(decoded, state);
+				InvRestoreMemoryCache.putState(state);
 				LOADS.incrementAndGet();
 			}
 			return new LoadResult(decoded);
@@ -264,9 +261,8 @@ public final class InvRestoreCache {
 			long reused = 0L;
 			synchronized (state) {
 				int size = snaps.size();
-				Object lastKey = size == 0 ? null : b.snapshotKey(snaps.get(size - 1));
-				if (state.savedOnDisk && state.savedFormat == format && state.savedCount == size
-						&& Objects.equals(state.savedLastKey, lastKey) && (size == 0 || lastKey != null)) {
+				if (state.savedOnDisk && state.savedFormat == format && state.savedKeys != null
+						&& state.savedKeys.length == size && matchingKeys(b, state.savedKeys, snaps, size) == size) {
 					SKIPPED_CLEAN.incrementAndGet();
 					return Boolean.TRUE;
 				}
@@ -320,8 +316,7 @@ public final class InvRestoreCache {
 					Object[] allKeys = collectKeys(b, snaps, size);
 					long gen = ++state.savedGeneration;
 					state.savedFormat = format;
-					state.savedCount = size;
-					state.savedLastKey = lastKey;
+					state.savedKeys = allKeys;
 					state.savedOnDisk = true;
 					state.pendingUsesDisk = usesDisk;
 					state.pendingBaseCount = baseCount;
@@ -346,6 +341,7 @@ public final class InvRestoreCache {
 				uuid, t.toString());
 			InvRestoreAsyncWriter.awaitUuid(uuid);
 			if (stateRef != null) InvRestoreMemoryCache.invalidateState(stateRef);
+			else InvRestoreMemoryCache.invalidateUuid(uuid);
 			return null;
 		}
 	}
@@ -384,7 +380,10 @@ public final class InvRestoreCache {
 
 	private static int matchDiskPrefix(Binding b, CachedState state, List<?> snaps, int size) {
 		if (!state.diskPrefixValid || state.committedDiskKeys == null) return 0;
-		Object[] diskKeys = state.committedDiskKeys;
+		return matchingKeys(b, state.committedDiskKeys, snaps, size);
+	}
+
+	private static int matchingKeys(Binding b, Object[] diskKeys, List<?> snaps, int size) {
 		int limit = Math.min(diskKeys.length, size);
 		int diskMatch = 0;
 		while (diskMatch < limit && diskKeys[diskMatch] != null

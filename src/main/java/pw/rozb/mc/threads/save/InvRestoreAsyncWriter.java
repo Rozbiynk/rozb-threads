@@ -8,15 +8,12 @@ import pw.rozb.mc.threads.save.InvRestoreMemoryCache.CachedState;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Выделенный фоновый I/O-исполнитель {@link InvRestoreCache} со схлопыванием по UUID и барьерами.
@@ -25,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * <ul>
  *     <li>{@code PENDING.compute(...)} всегда внешний по отношению к {@code synchronized (slot)}.</li>
  *     <li>{@code ex.execute(...)} всегда вызывается снаружи {@code PENDING.compute(...)}.</li>
- *     <li>{@code slot.writeLock} всегда захватывается снаружи {@code synchronized (slot)}.</li>
+ *     <li>{@code EXECUTOR_LOCK} защищает приём и остановку. Ожидание и I/O — за его пределами.</li>
  *     <li>Внутри {@code writeSync}: строго {@code synchronized (state) -> synchronized (CACHE_LOCK)}.</li>
  * </ul>
  */
@@ -37,10 +34,7 @@ final class InvRestoreAsyncWriter {
 	}
 
 	private static final class PendingSlot {
-		final ReentrantLock writeLock = new ReentrantLock();
 		WriteTask task;
-		WriteTask inFlight;
-		boolean scheduled;
 		boolean removed;
 	}
 
@@ -53,7 +47,7 @@ final class InvRestoreAsyncWriter {
 
 	private static final ConcurrentHashMap<UUID, PendingSlot> PENDING = new ConcurrentHashMap<>();
 	private static final Object EXECUTOR_LOCK = new Object();
-	private static volatile ExecutorService executor;
+	private static ExecutorService executor;
 	private static volatile boolean stopped;
 	static final AtomicLong IO_ERRORS = new AtomicLong();
 
@@ -61,7 +55,13 @@ final class InvRestoreAsyncWriter {
 	}
 
 	static void markStarted() {
-		stopped = false;
+		synchronized (EXECUTOR_LOCK) {
+			if (executor != null && executor.isShutdown() && !executor.isTerminated()) {
+				throw new IllegalStateException("InvRestore writer still shutting down");
+			}
+			if (executor != null && executor.isTerminated()) executor = null;
+			stopped = false;
+		}
 	}
 
 	static int pendingCount() {
@@ -69,129 +69,48 @@ final class InvRestoreAsyncWriter {
 	}
 
 	static void enqueue(UUID uuid, WriteTask task) {
-		if (stopped) {
-			awaitUuid(uuid);
-			writeSync(uuid, task);
-			return;
-		}
-		ExecutorService ex = executor();
-		if (ex == null || stopped) {
-			awaitUuid(uuid);
-			writeSync(uuid, task);
-			return;
-		}
-		PendingSlot[] holder = new PendingSlot[1];
-		boolean[] submit = new boolean[1];
-		PENDING.compute(uuid, (k, existing) -> {
-			PendingSlot s = existing != null ? existing : new PendingSlot();
-			synchronized (s) {
-				s.task = task;
-				if (!s.scheduled) {
-					s.scheduled = true;
-					submit[0] = true;
-				}
-			}
-			holder[0] = s;
-			return s;
-		});
-		if (submit[0]) {
-			PendingSlot slot = holder[0];
-			try {
-				ex.execute(() -> drainSlot(uuid, slot));
-			} catch (RejectedExecutionException ignored) {
-				boolean[] removed = new boolean[1];
-				PENDING.computeIfPresent(uuid, (k, s) -> {
-					if (s != slot) return s;
-					synchronized (s) {
-						s.scheduled = false;
-						s.task = null;
-						if (s.inFlight == null) {
-							removed[0] = true;
-							return null;
-						}
-						return s;
+		synchronized (EXECUTOR_LOCK) {
+			if (!stopped) {
+				ExecutorService ex = executor();
+				PendingSlot[] created = new PendingSlot[1];
+				PENDING.compute(uuid, (k, slot) -> {
+					if (slot == null) slot = created[0] = new PendingSlot();
+					synchronized (slot) {
+						slot.task = task;
 					}
+					return slot;
 				});
-				if (removed[0]) {
-					markSlotRemoved(slot);
-				}
-				awaitUuid(uuid);
-				writeSyncLocked(slot, uuid, task);
+				if (created[0] != null) ex.execute(() -> drainSlot(uuid, created[0]));
+				return;
 			}
 		}
+		awaitUuid(uuid);
+		writeSync(uuid, task);
 	}
 
 	private static void drainSlot(UUID uuid, PendingSlot slot) {
-		boolean cleanExit = false;
 		try {
 			while (true) {
 				WriteTask task;
 				synchronized (slot) {
 					task = slot.task;
-					if (task != null) {
-						slot.task = null;
-						slot.inFlight = task;
-					}
+					slot.task = null;
 				}
-				if (task == null) {
-					boolean[] done = new boolean[1];
-					boolean[] removed = new boolean[1];
-					PENDING.computeIfPresent(uuid, (k, s) -> {
-						if (s != slot) {
-							done[0] = true;
-							return s;
-						}
-						synchronized (s) {
-							if (s.task != null) return s;
-							s.scheduled = false;
-							s.inFlight = null;
-							done[0] = true;
-							removed[0] = true;
-							return null;
-						}
-					});
-					if (removed[0]) {
-						markSlotRemoved(slot);
-					}
-					if (done[0] || !PENDING.containsKey(uuid)) {
-						cleanExit = true;
-						if (!removed[0]) {
-							markSlotRemoved(slot);
-						}
-						return;
-					}
+				if (task != null) {
+					writeSync(uuid, task);
 					continue;
 				}
-				try {
-					writeSyncLocked(slot, uuid, task);
-				} finally {
+				// Между чтением и удалением могла прийти ещё одна запись.
+				if (PENDING.computeIfPresent(uuid, (k, current) -> {
+					if (current != slot) return current;
 					synchronized (slot) {
-						slot.inFlight = null;
+						return slot.task == null ? null : slot;
 					}
-				}
+				}) != slot) return;
 			}
 		} finally {
-			if (!cleanExit) {
-				PENDING.computeIfPresent(uuid, (k, s) -> {
-					if (s != slot) return s;
-					synchronized (s) {
-						s.scheduled = false;
-						s.task = null;
-						s.inFlight = null;
-						return null;
-					}
-				});
-				markSlotRemoved(slot);
-			}
-		}
-	}
-
-	private static void writeSyncLocked(PendingSlot slot, UUID uuid, WriteTask task) {
-		slot.writeLock.lock();
-		try {
-			writeSync(uuid, task);
-		} finally {
-			slot.writeLock.unlock();
+			PENDING.remove(uuid, slot);
+			markSlotRemoved(slot);
 		}
 	}
 
@@ -246,19 +165,16 @@ final class InvRestoreAsyncWriter {
 		}
 	}
 
+	/** Только под EXECUTOR_LOCK. */
 	private static ExecutorService executor() {
-		ExecutorService ex = executor;
-		if (ex != null) return ex;
-		synchronized (EXECUTOR_LOCK) {
-			if (executor == null && !stopped) {
-				executor = Executors.newSingleThreadExecutor(r -> {
-					Thread t = new Thread(r, "rozb-threads-invrestore-io");
-					t.setDaemon(true);
-					return t;
-				});
-			}
-			return executor;
+		if (executor == null) {
+			executor = Executors.newSingleThreadExecutor(r -> {
+				Thread t = new Thread(r, "rozb-threads-invrestore-io");
+				t.setDaemon(true);
+				return t;
+			});
 		}
+		return executor;
 	}
 
 	static void awaitUuid(UUID uuid) {
@@ -290,64 +206,36 @@ final class InvRestoreAsyncWriter {
 	}
 
 	static void flushAndShutdown() {
-		stopped = true;
 		ExecutorService ex;
 		synchronized (EXECUTOR_LOCK) {
+			stopped = true;
 			ex = executor;
-			executor = null;
-		}
-		if (ex != null) {
+			if (ex == null) return;
 			ex.shutdown();
-			try {
-				if (!ex.awaitTermination(30, TimeUnit.SECONDS)) {
-					RozbThreads.LOG.warn("Кэш InvRestore: фоновая запись не завершилась за 30 с, дописываем остаток синхронно");
-					ex.shutdownNow();
-					ex.awaitTermination(5, TimeUnit.SECONDS);
-				}
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
 		}
-		List<Map.Entry<UUID, PendingSlot>> entries = new ArrayList<>(PENDING.entrySet());
-		for (Map.Entry<UUID, PendingSlot> e : entries) {
-			UUID uuid = e.getKey();
-			PendingSlot slot = e.getValue();
-			WriteTask task;
-			synchronized (slot) {
-				task = slot.task;
-				slot.task = null;
-				slot.scheduled = false;
-			}
-			if (task != null) {
-				boolean locked = false;
+		// Только исполнитель владеет принятыми записями. Прерывание ожидания не отменяет запись.
+		boolean interrupted = false;
+		try {
+			long interval = TimeUnit.SECONDS.toNanos(30);
+			long deadline = System.nanoTime() + interval;
+			while (!ex.isTerminated()) {
+				long remaining = deadline - System.nanoTime();
+				if (remaining <= 0) {
+					RozbThreads.LOG.warn("Кэш InvRestore: продолжаем ждать завершения записи, осталось игроков: {}", pendingCount());
+					deadline = System.nanoTime() + interval;
+					continue;
+				}
 				try {
-					locked = slot.writeLock.tryLock(5, TimeUnit.SECONDS);
-					if (locked) {
-						writeSync(uuid, task);
-					} else {
-						RozbThreads.LOG.warn("Кэш InvRestore: не удалось дождаться записи {} за 5 с при остановке, пропуск", uuid);
-					}
-				} catch (InterruptedException ie) {
-					Thread.currentThread().interrupt();
-					RozbThreads.LOG.warn("Кэш InvRestore: ожидание записи {} при остановке прервано, пропуск", uuid);
-				} finally {
-					if (locked) slot.writeLock.unlock();
+					ex.awaitTermination(remaining, TimeUnit.NANOSECONDS);
+				} catch (InterruptedException e) {
+					interrupted = true;
 				}
 			}
-			boolean[] removed = new boolean[1];
-			PENDING.computeIfPresent(uuid, (k, s) -> {
-				if (s != slot) return s;
-				synchronized (s) {
-					if (s.task == null && s.inFlight == null && !s.scheduled) {
-						removed[0] = true;
-						return null;
-					}
-					return s;
-				}
-			});
-			if (removed[0]) {
-				markSlotRemoved(slot);
+		} finally {
+			synchronized (EXECUTOR_LOCK) {
+				if (executor == ex && ex.isTerminated()) executor = null;
 			}
+			if (interrupted) Thread.currentThread().interrupt();
 		}
 	}
 
