@@ -2,7 +2,7 @@
 
 *Русская версия — [REFERENCE.ru.md](REFERENCE.ru.md). Back to overview and installation — [README.md](../README.md).*
 
-Complete reference for all features, safety guards, execution modes, `config/rozb_threads/config.json` keys, admin commands, and JVM launch flags (`-Drozb.threads.*`). All defaults and bounds match release `1.1.0` for Minecraft **26.3** and **26.2** (Fabric, Java 25+).
+Complete reference for all features, safety guards, execution modes, `config/rozb_threads/config.json` keys, admin commands, and JVM launch flags (`-Drozb.threads.*`). All defaults and bounds match release `1.1.1` for Minecraft **26.3** and **26.2** (Fabric, Java 25+).
 
 ---
 

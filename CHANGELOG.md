@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.1.1 — 2027-01-01
+
+- **InvRestore cache safety & lifecycle (`InvRestoreCache`, `InvRestoreServerMixin`):**
+  - Fixed fallback and barrier edge cases, cleaned up temporary files on server shutdown, prevented per-player epoch/slot leaks, and wired shutdown cleanup via `InvRestoreServerMixin`.
+- **Area parallel tick fixes (`AreaSpawn`, `AreaChunks`, `AreaPhase`, `AreaRuntime`, `AreaNavigationSet`):**
+  - Fixed a mob cap refresh race in `AreaSpawn.begin` and ran small batches (`< 8`) serially in `AreaChunks`.
+  - Wired world unload cleanup via `ServerLevelEvents.UNLOAD` -> `AreaRuntime.forgetLevel`, added missing mutator overrides in `AreaNavigationSet`, and tightened interrupt barrier tracking (`workersStopped`).
+  - Migrated `AreaAlternateCurrentMixin` and `AreaNeighborUpdaterMixin` from `ThreadLocal` to per-worker fields on `AreaPhase.Worker`.
+- **Tracker, diagnostics & config hardening (`TrackerPhase`, `TrackerRuntime`, `TrackerPool`, `GhostViewers`, `DebugReporter`, `ThreadsConfig`, `RozbThreads`):**
+  - Added one-shot abandon cleanup and server/world unload cleanup, added quarantine checks in `GhostViewers`, and re-checked `cancel` after `beforeTask` in `TrackerPool`.
+  - Consolidated stall-clock publication to a single `volatile long activeTickStart` in `DebugReporter`, added atomic-move fallback and temp-file cleanup in `ThreadsConfig`, and hardened `RozbThreads.refreshSafely`.
+  - Documented `debugReport.spoolMaxMegabytes` and `debugReport.spoolMaxDays` as reserved keys.
+- **Structural refactoring:**
+  - Split the six largest classes (`InvRestoreCache`, `TrackerPhase`, `TrackerRuntime`, `AreaChunks`, `AreaPhase`, `AreaEntities`) into 14 focused collaborators while preserving existing facades and mixin/test contracts (keeping `AreaPhase` and `WorkerPhaseCache` pure Java), and deduplicated `SpreadSave` logging.
+- **Verification:**
+  - Clean build and unit test suites (`./gradlew clean build --stacktrace`) passed on both MC 26.3 and MC 26.2 (`517` tests each, 0 failures, 1 pre-existing skip without external deploy config dir; `35/35` in `ThreadsConfigTest` with deploy configs).
+  - Live Fabric 26.3 52-mod stand runs passed: `slowTick` detection, byte-identical tracker dumps across `off` / `compute` / `compute-pool`, and strict parallel area tick + parallel mob count + TNT + `save-all flush` with 0 invariant violations.
+
+<details>
+<summary>По-русски</summary>
+
+- **Надёжность и жизненный цикл кэша InvRestore (`InvRestoreCache`, `InvRestoreServerMixin`):**
+  - Исправлены граничные случаи fallback и барьеров, добавлена очистка временных файлов при остановке сервера, устранены утечки эпох/слотов игроков, подключена очистка при остановке через `InvRestoreServerMixin`.
+- **Исправления параллельного тика областей (`AreaSpawn`, `AreaChunks`, `AreaPhase`, `AreaRuntime`, `AreaNavigationSet`):**
+  - Исправлена гонка обновления лимита мобов в `AreaSpawn.begin`, малые батчи (`< 8`) в `AreaChunks` переведены в последовательный проход.
+  - Подключена очистка при выгрузке мира через `ServerLevelEvents.UNLOAD` -> `AreaRuntime.forgetLevel`, добавлены недостающие переопределения мутаторов в `AreaNavigationSet`, усилен учёт барьера при прерывании (`workersStopped`).
+  - `AreaAlternateCurrentMixin` и `AreaNeighborUpdaterMixin` перенесены с `ThreadLocal` на поля `AreaPhase.Worker`.
+- **Укрепление трекера, диагностики и конфига (`TrackerPhase`, `TrackerRuntime`, `TrackerPool`, `GhostViewers`, `DebugReporter`, `ThreadsConfig`, `RozbThreads`):**
+  - Добавлены однократная очистка при abandon и очистка при остановке сервера/выгрузке мира, проверка карантина в `GhostViewers` и повторная проверка `cancel` после `beforeTask` в `TrackerPool`.
+  - Публикация часов зависания в `DebugReporter` сведена к одному `volatile long activeTickStart`, в `ThreadsConfig` добавлены запасной путь атомарной записи и очистка временных файлов, укреплён `RozbThreads.refreshSafely`.
+  - Ключи `debugReport.spoolMaxMegabytes` и `debugReport.spoolMaxDays` помечены в документации как зарезервированные.
+- **Структурный рефакторинг:**
+  - Шесть крупнейших классов (`InvRestoreCache`, `TrackerPhase`, `TrackerRuntime`, `AreaChunks`, `AreaPhase`, `AreaEntities`) разделены на 14 сфокусированных классов-помощников с сохранением существующих фасадов и контрактов миксинов/тестов (`AreaPhase` и `WorkerPhaseCache` остались на чистой Java), устранено дублирование логирования в `SpreadSave`.
+- **Проверка:**
+  - Чистая сборка и юнит-тесты (`./gradlew clean build --stacktrace`) пройдены на MC 26.3 и MC 26.2 (по `517` тестов, 0 падений, 1 существующий пропуск без внешнего каталога конфигов деплоя; с ним `ThreadsConfigTest` — `35/35`).
+  - Живые прогоны на стенде Fabric 26.3 (52 мода) пройдены: детектор `slowTick`, побайтно одинаковые дампы трекера в `off` / `compute` / `compute-pool` и строгий прогон параллельного тика областей + параллельного счёта мобов + TNT + `save-all flush` с 0 нарушений инвариантов.
+
+</details>
+
 ## 1.1.0 — 2026-12-31
 
 - **Vanilla TNT tick ordering (`AreaTntOrder`) & `MAIN_FIFO` for Carpet counters/loggers (`AreaSerial`):**
