@@ -930,6 +930,7 @@ class InvRestoreCacheTest {
 			}
 			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
 			InvRestoreCache.awaitUuid(uuid);
+			assertEquals(0, InvRestoreCache.pendingCountForTest(), "pending slot must be removed before awaitUuid returns at i=" + i);
 			List<FakeSnapshot> onDisk = readVanilla(file).snapshots();
 			int expectedSize = (i & 1) == 0 ? 2 : 1;
 			assertEquals(expectedSize, onDisk.size(), "size mismatch after await at i=" + i);

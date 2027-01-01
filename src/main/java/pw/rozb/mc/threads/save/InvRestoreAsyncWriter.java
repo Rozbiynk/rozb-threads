@@ -41,6 +41,14 @@ final class InvRestoreAsyncWriter {
 		WriteTask task;
 		WriteTask inFlight;
 		boolean scheduled;
+		boolean removed;
+	}
+
+	private static void markSlotRemoved(PendingSlot slot) {
+		synchronized (slot) {
+			slot.removed = true;
+			slot.notifyAll();
+		}
 	}
 
 	private static final ConcurrentHashMap<UUID, PendingSlot> PENDING = new ConcurrentHashMap<>();
@@ -91,15 +99,22 @@ final class InvRestoreAsyncWriter {
 			try {
 				ex.execute(() -> drainSlot(uuid, slot));
 			} catch (RejectedExecutionException ignored) {
+				boolean[] removed = new boolean[1];
 				PENDING.computeIfPresent(uuid, (k, s) -> {
 					if (s != slot) return s;
 					synchronized (s) {
 						s.scheduled = false;
 						s.task = null;
-						s.notifyAll();
-						return s.inFlight == null ? null : s;
+						if (s.inFlight == null) {
+							removed[0] = true;
+							return null;
+						}
+						return s;
 					}
 				});
+				if (removed[0]) {
+					markSlotRemoved(slot);
+				}
 				awaitUuid(uuid);
 				writeSyncLocked(slot, uuid, task);
 			}
@@ -120,6 +135,7 @@ final class InvRestoreAsyncWriter {
 				}
 				if (task == null) {
 					boolean[] done = new boolean[1];
+					boolean[] removed = new boolean[1];
 					PENDING.computeIfPresent(uuid, (k, s) -> {
 						if (s != slot) {
 							done[0] = true;
@@ -129,13 +145,19 @@ final class InvRestoreAsyncWriter {
 							if (s.task != null) return s;
 							s.scheduled = false;
 							s.inFlight = null;
-							s.notifyAll();
 							done[0] = true;
+							removed[0] = true;
 							return null;
 						}
 					});
+					if (removed[0]) {
+						markSlotRemoved(slot);
+					}
 					if (done[0] || !PENDING.containsKey(uuid)) {
 						cleanExit = true;
+						if (!removed[0]) {
+							markSlotRemoved(slot);
+						}
 						return;
 					}
 					continue;
@@ -156,10 +178,10 @@ final class InvRestoreAsyncWriter {
 						s.scheduled = false;
 						s.task = null;
 						s.inFlight = null;
-						s.notifyAll();
 						return null;
 					}
 				});
+				markSlotRemoved(slot);
 			}
 		}
 	}
@@ -246,7 +268,7 @@ final class InvRestoreAsyncWriter {
 				PendingSlot slot = PENDING.get(uuid);
 				if (slot == null) break;
 				synchronized (slot) {
-					while (slot.scheduled || slot.task != null || slot.inFlight != null) {
+					while (!slot.removed) {
 						try {
 							slot.wait();
 						} catch (InterruptedException e) {
@@ -254,8 +276,6 @@ final class InvRestoreAsyncWriter {
 						}
 					}
 				}
-				if (PENDING.get(uuid) != slot) continue;
-				break;
 			}
 		} finally {
 			if (interrupted) Thread.currentThread().interrupt();
@@ -297,7 +317,6 @@ final class InvRestoreAsyncWriter {
 				task = slot.task;
 				slot.task = null;
 				slot.scheduled = false;
-				slot.notifyAll();
 			}
 			if (task != null) {
 				boolean locked = false;
@@ -315,12 +334,20 @@ final class InvRestoreAsyncWriter {
 					if (locked) slot.writeLock.unlock();
 				}
 			}
+			boolean[] removed = new boolean[1];
 			PENDING.computeIfPresent(uuid, (k, s) -> {
 				if (s != slot) return s;
 				synchronized (s) {
-					return (s.task == null && s.inFlight == null && !s.scheduled) ? null : s;
+					if (s.task == null && s.inFlight == null && !s.scheduled) {
+						removed[0] = true;
+						return null;
+					}
+					return s;
 				}
 			});
+			if (removed[0]) {
+				markSlotRemoved(slot);
+			}
 		}
 	}
 
