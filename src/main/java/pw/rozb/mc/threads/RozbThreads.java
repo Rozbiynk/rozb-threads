@@ -141,7 +141,7 @@ public final class RozbThreads implements ModInitializer {
 			ThreadsLog.detail(LOG, "Этап 2.2: тик сущностей и чанков по областям включён (stages.entities) — область {} чанков, пул {}{}",
 				c.areaSizeChunks(), AreaRuntime.poolThreads(), c.globalMobCap() ? ", общий лимит мобов мира включён (globalMobCap)" : "");
 			AreaEntities.configure(c.mainThreadEntities());
-			ServerLevelEvents.UNLOAD.register((server, level) -> AreaSpawn.forget(level));
+			ServerLevelEvents.UNLOAD.register((server, level) -> AreaRuntime.forgetLevel(level));
 			ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> AreaSpawn.forget(handler.player.level()));
 			ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, from, to) -> AreaSpawn.forget(from));
 			pw.rozb.mc.threads.area.AreaChunks.configure(c.globalMobCap());

@@ -44,22 +44,15 @@ public abstract class AreaAlternateCurrentMixin {
 	@Unique
 	private boolean rozbThreads$ofThread;
 	@Unique
-	private ThreadLocal<Object> rozbThreads$perThread;
-	@Unique
 	private static volatile Method rozbThreads$updated, rozbThreads$added, rozbThreads$removed;
 
 	/** Обработчик этого потока области; {@code null} — вызов идёт своим путём (не поток области или уже свой экземпляр). */
 	@Unique
 	private Object rozbThreads$mine() throws ReflectiveOperationException {
 		if (rozbThreads$ofThread || !AreaBarrier.worker()) return null;
-		ThreadLocal<Object> local = rozbThreads$perThread;
-		if (local == null) {
-			synchronized (this) {
-				local = rozbThreads$perThread;
-				if (local == null) rozbThreads$perThread = local = new ThreadLocal<>();
-			}
-		}
-		Object mine = local.get();
+		AreaPhase.Worker w = AreaPhase.currentWorker();
+		if (w == null) return null;
+		Object mine = w.wireHandler(level);
 		if (mine == null) {
 			Class<?> type = getClass();
 			if (rozbThreads$updated == null) {
@@ -70,7 +63,7 @@ public abstract class AreaAlternateCurrentMixin {
 			LevelStorageSource.LevelStorageAccess storage = ((AreaServerStorageAccess) level.getServer()).rozbThreads$storage();
 			mine = type.getConstructor(ServerLevel.class, LevelStorageSource.LevelStorageAccess.class).newInstance(level, storage);
 			((AreaAlternateCurrentMixin) mine).rozbThreads$ofThread = true;
-			local.set(mine);
+			w.wireHandler(level, mine);
 		}
 		return mine;
 	}

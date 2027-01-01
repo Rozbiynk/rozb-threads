@@ -359,7 +359,7 @@ public final class AreaEntities {
 					DebugReporter.phase(TickStats.Phase.ENTITIES, r.nanos());
 					DebugReporter.hot(dim, r.maxArea(), r.maxAreaNanos());
 				}
-				if (r.outcome() == AreaPhase.Outcome.TIMEOUT) timedOut = true;
+				if (!r.workersStopped()) timedOut = true;
 				barrierSum += barrier(r, "тик сущностей по областям");
 				if (r.outcome() != AreaPhase.Outcome.DONE) failed("тик сущностей по областям", r);
 			} else {
@@ -505,7 +505,7 @@ public final class AreaEntities {
 	 * ({@link AreaBarrier#applyAfterTimeout}), отброшенное — числом в журнал. Главный поток; возвращает число применённых.
 	 */
 	static int barrier(AreaPhase.Result r, String what) {
-		if (r.outcome() != AreaPhase.Outcome.TIMEOUT) return AreaBarrier.apply();
+		if (r.workersStopped()) return AreaBarrier.apply();
 		AreaBarrier.Partial p = AreaBarrier.applyAfterTimeout();
 		if (p.dropped() > 0) {
 			LOG.error("rozb-threads, {}: таймаут фазы — отброшено записей барьера, которые пишут мир (блоки, взрывы, далёкие "

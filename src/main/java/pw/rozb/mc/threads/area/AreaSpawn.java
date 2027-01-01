@@ -146,13 +146,18 @@ public final class AreaSpawn {
 		for (MobCategory m : categories) c[m.ordinal()] = m.getMaxInstancesPerChunk();
 		caps = c;
 		players = snapshot(level);
+		List<ServerPlayer> ps = level.players();
+		int n = ps.size();
+		if (rows != null) {
+			for (int i = 0; i < n; i++) {
+				rows.computeIfAbsent(ps.get(i), k -> new net.minecraft.world.level.LocalMobCapCalculator.MobCounts());
+			}
+		}
 		if (!skip) {
 			skipSnap = null;
 			EPOCH.incrementAndGet();
 			return;
 		}
-		List<ServerPlayer> ps = level.players();
-		int n = ps.size();
 		if (skipXBuf.length < n) {
 			int nc = Math.max(n, skipXBuf.length * 2);
 			skipXBuf = new double[nc];

@@ -1,17 +1,22 @@
 package pw.rozb.mc.threads.area;
 
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
+import it.unimi.dsi.fastutil.objects.ObjectSpliterator;
+import it.unimi.dsi.fastutil.objects.ObjectSpliterators;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.ChunkPos;
 import pw.rozb.mc.threads.mixin.area.AreaPathNavigationAccess;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.Spliterator;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Набор активных навигаций Lithium ({@code entity.inactive_navigations}) для фазы областей .
@@ -55,6 +60,45 @@ public final class AreaNavigationSet extends ReferenceOpenHashSet<PathNavigation
 	@Override
 	public void clear() {
 		set.clear();
+	}
+
+	@Override
+	public boolean addAll(Collection<? extends PathNavigation> c) {
+		boolean changed = false;
+		for (PathNavigation n : c) {
+			if (set.add(n)) changed = true;
+		}
+		return changed;
+	}
+
+	@Override
+	public void forEach(Consumer<? super PathNavigation> action) {
+		for (PathNavigation n : this) {
+			action.accept(n);
+		}
+	}
+
+	@Override
+	public ObjectSpliterator<PathNavigation> spliterator() {
+		return ObjectSpliterators.asSpliteratorUnknownSize(iterator(), Spliterator.DISTINCT);
+	}
+
+	@Override
+	public ReferenceOpenHashSet<PathNavigation> clone() {
+		ReferenceOpenHashSet<PathNavigation> copy = new ReferenceOpenHashSet<>();
+		for (PathNavigation n : this) {
+			copy.add(n);
+		}
+		return copy;
+	}
+
+	@Override
+	public int hashCode() {
+		int h = 0;
+		for (PathNavigation n : this) {
+			if (n != null) h += System.identityHashCode(n);
+		}
+		return h;
 	}
 
 	@Override

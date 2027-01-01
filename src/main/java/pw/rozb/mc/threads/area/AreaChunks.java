@@ -152,6 +152,14 @@ public final class AreaChunks {
 	/** Переиспользуемый кэш поиска чанков для {@link Counting} на главном потоке; очищается в {@code finally} и {@link #reset}. */
 	private static final ChunkLookupCache<LevelChunk> COUNTING_CACHE = new ChunkLookupCache<>();
 
+	/** Освободить кэши выгружаемого мира. Главный поток. */
+	public static void forget(ServerLevel level) {
+		if (level == null) return;
+		SPAWN.remove(level);
+		LAYOUTS.remove(level);
+		PASSES.remove(level);
+	}
+
 	/** Освободить кэши и буферы фазы чанков при остановке сервера (явный lifecycle). */
 	static void reset() {
 		SPAWN.clear();
@@ -554,6 +562,8 @@ public final class AreaChunks {
 		boolean doSpawn = global != null && level.getGameRules().get(GameRules.SPAWN_MOBS);
 		// фаза в один поток (счётчики Carpet): решается до отбора, от неё зависит и отсечение спавна
 		boolean serial = AreaSerial.now();
+		// при области < 8 чанков две параллельные области могут быть в радиусе 128 блоков от одного игрока (общий MobCounts)
+		if (doSpawn && size < 8) serial = true;
 		boolean skip = false;
 		boolean trackGlobalCap = false;
 		LevelSpawn activeSpawn = null;
@@ -634,7 +644,7 @@ public final class AreaChunks {
 				if (delta > 0) activeSpawn.globalAdded[ord] += delta;
 			}
 		}
-		if (r.outcome() != AreaPhase.Outcome.TIMEOUT) {
+		if (r.workersStopped()) {
 			java.util.Arrays.fill(states, 0, areaCount, null);
 			java.util.Arrays.fill(cats, 0, areaCount, null);
 		} else {

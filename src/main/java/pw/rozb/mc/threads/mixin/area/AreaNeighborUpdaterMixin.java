@@ -35,8 +35,6 @@ public abstract class AreaNeighborUpdaterMixin {
 	/** Экземпляр потока области: создан этим миксином, дальше не делится. */
 	@Unique
 	private boolean rozbThreads$ofThread;
-	@Unique
-	private ThreadLocal<CollectingNeighborUpdater> rozbThreads$perThread;
 
 	@WrapMethod(method = "addAndRun", require = 1)
 	private void rozbThreads$perThread(BlockPos pos, CollectingNeighborUpdater.NeighborUpdates update, Operation<Void> original) {
@@ -57,18 +55,16 @@ public abstract class AreaNeighborUpdaterMixin {
 			original.call(pos, update);
 			return;
 		}
-		ThreadLocal<CollectingNeighborUpdater> local = rozbThreads$perThread;
-		if (local == null) {
-			synchronized (this) {
-				local = rozbThreads$perThread;
-				if (local == null) rozbThreads$perThread = local = new ThreadLocal<>();
-			}
+		AreaPhase.Worker w = AreaPhase.currentWorker();
+		if (w == null) {
+			original.call(pos, update);
+			return;
 		}
-		CollectingNeighborUpdater mine = local.get();
+		CollectingNeighborUpdater mine = (CollectingNeighborUpdater) w.neighborUpdater(level);
 		if (mine == null) {
 			mine = new CollectingNeighborUpdater(level, maxChainedNeighborUpdates);
 			((AreaNeighborUpdaterMixin) (Object) mine).rozbThreads$ofThread = true;
-			local.set(mine);
+			w.neighborUpdater(level, mine);
 		}
 		((AreaNeighborUpdaterAccess) mine).rozbThreads$addAndRun(pos, update);
 	}

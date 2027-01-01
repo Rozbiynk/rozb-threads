@@ -516,4 +516,67 @@ class AreaPhaseTest {
 		assertEquals(new AreaPhase.CacheStats(4, 21), phase.takeChunkCacheStats());
 		assertEquals(new AreaPhase.CacheStats(0, 0), phase.takeChunkCacheStats());
 	}
+
+	@Test
+	void interruptWhileWorkerActiveReportsWorkersNotStoppedAndStacks() throws Exception {
+		phase = new AreaPhase(1, "t-int-");
+		CountDownLatch started = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		Thread mainCaller = Thread.currentThread();
+		AtomicReference<AreaPhase.Result> resRef = new AtomicReference<>();
+		Thread runner = new Thread(() -> {
+			AreaPhase.Result r = phase.run(new long[] {AreaGrid.key(0, 0)}, a -> {
+				started.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}, NO_PUMP, 10 * SECOND);
+			resRef.set(r);
+			// сбросить interrupt флаг runner'а перед завершением
+			Thread.interrupted();
+		}, "t-main-runner");
+		runner.start();
+		assertTrue(started.await(5, TimeUnit.SECONDS));
+		runner.interrupt();
+		runner.join(5000);
+		release.countDown();
+		AreaPhase.Result r = resRef.get();
+		assertNotNull(r);
+		assertEquals(AreaPhase.Outcome.FAILED, r.outcome());
+		assertFalse(r.workersStopped());
+		assertNotNull(r.report());
+		assertTrue(phase.broken());
+		assertFalse(mainCaller.isInterrupted());
+	}
+
+	@Test
+	void forgetLevelClearsPerWorldWorkerMapsWhenIdle() {
+		phase = new AreaPhase(1, "t-forget-");
+		Object level = new Object();
+		Object other = new Object();
+		Object upd = new Object();
+		Object wire = new Object();
+		AreaPhase.Result r1 = phase.run(new long[] {AreaGrid.key(0, 0)}, a -> {
+			AreaPhase.Worker w = AreaPhase.currentWorker();
+			w.neighborUpdater(level, upd);
+			w.wireHandler(level, wire);
+			w.precooked(level).put("k", "v");
+			w.neighborUpdater(other, upd);
+		}, NO_PUMP, 10 * SECOND);
+		assertEquals(AreaPhase.Outcome.DONE, r1.outcome());
+
+		phase.forgetLevel(level);
+		List<String> errs = java.util.Collections.synchronizedList(new ArrayList<>());
+		AreaPhase.Result r2 = phase.run(new long[] {AreaGrid.key(0, 0)}, a -> {
+			AreaPhase.Worker w = AreaPhase.currentWorker();
+			if (w.neighborUpdater(level) != null) errs.add("neighborUpdater not forgotten");
+			if (w.wireHandler(level) != null) errs.add("wireHandler not forgotten");
+			if (!w.precooked(level).isEmpty()) errs.add("precooked not forgotten");
+			if (w.neighborUpdater(other) != upd) errs.add("other level evicted");
+		}, NO_PUMP, 10 * SECOND);
+		assertEquals(AreaPhase.Outcome.DONE, r2.outcome());
+		assertEquals(List.of(), errs);
+	}
 }

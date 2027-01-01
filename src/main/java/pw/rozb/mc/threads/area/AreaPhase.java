@@ -73,7 +73,13 @@ public final class AreaPhase implements AutoCloseable {
 	 * стеки потоков при таймауте, {@code maxArea} — ключ самой долгой области ({@code maxAreaNanos}).
 	 */
 	public record Result(Outcome outcome, Throwable error, int areas, int safepoints, int requests, long pumpNanos,
-			long stallNanos, int maxParallel, long nanos, String report, long workNanos, long maxAreaNanos, long maxArea) {
+			long stallNanos, int maxParallel, long nanos, String report, long workNanos, long maxAreaNanos, long maxArea,
+			boolean workersStopped) {
+		public Result(Outcome outcome, Throwable error, int areas, int safepoints, int requests, long pumpNanos,
+				long stallNanos, int maxParallel, long nanos, String report, long workNanos, long maxAreaNanos, long maxArea) {
+			this(outcome, error, areas, safepoints, requests, pumpNanos, stallNanos, maxParallel, nanos, report, workNanos,
+				maxAreaNanos, maxArea, outcome != Outcome.TIMEOUT);
+		}
 	}
 
 	/** Поток пула: по классу потока миксины узнают, что код идёт в потоке области, и какой областью он владеет. */
@@ -101,14 +107,50 @@ public final class AreaPhase implements AutoCloseable {
 		public Object ticking;
 		/** Ячейка потока для спавна (счётчики и памятка попытки, {@code AreaSpawn}); пишет только сам поток. */
 		public Object spawn;
-		/** Заготовки мобов Carpet {@code lagFreeSpawning} этого потока, по мирам (ключ — мир, слабая ссылка). */
-		private java.util.WeakHashMap<Object, java.util.Map<Object, Object>> precooked;
+		/** Заготовки мобов Carpet {@code lagFreeSpawning} этого потока, по мирам. */
+		private java.util.IdentityHashMap<Object, java.util.Map<Object, Object>> precooked;
+		/** Экземпляры {@code CollectingNeighborUpdater} этого потока, по мирам. */
+		private java.util.IdentityHashMap<Object, Object> neighborUpdaters;
+		/** Экземпляры обработчика проводов Alternate Current этого потока, по мирам. */
+		private java.util.IdentityHashMap<Object, Object> wireHandlers;
 
 		/** Карта заготовок мобов этого потока для мира; читает и пишет только сам поток. */
 		@SuppressWarnings("unchecked")
 		public <K, V> java.util.Map<K, V> precooked(Object level) {
-			if (precooked == null) precooked = new java.util.WeakHashMap<>();
+			if (precooked == null) precooked = new java.util.IdentityHashMap<>();
 			return (java.util.Map<K, V>) precooked.computeIfAbsent(level, k -> new java.util.HashMap<>());
+		}
+
+		/** Экземпляр {@code CollectingNeighborUpdater} этого потока для мира; читает и пишет только сам поток. */
+		public Object neighborUpdater(Object level) {
+			return neighborUpdaters == null ? null : neighborUpdaters.get(level);
+		}
+
+		public void neighborUpdater(Object level, Object updater) {
+			if (neighborUpdaters == null) neighborUpdaters = new java.util.IdentityHashMap<>();
+			neighborUpdaters.put(level, updater);
+		}
+
+		/** Экземпляр обработчика проводов этого потока для мира; читает и пишет только сам поток. */
+		public Object wireHandler(Object level) {
+			return wireHandlers == null ? null : wireHandlers.get(level);
+		}
+
+		public void wireHandler(Object level, Object handler) {
+			if (wireHandlers == null) wireHandlers = new java.util.IdentityHashMap<>();
+			wireHandlers.put(level, handler);
+		}
+
+		void forgetLevel(Object level) {
+			if (precooked != null) precooked.remove(level);
+			if (neighborUpdaters != null) neighborUpdaters.remove(level);
+			if (wireHandlers != null) wireHandlers.remove(level);
+		}
+
+		void clearPerWorld() {
+			if (precooked != null) precooked.clear();
+			if (neighborUpdaters != null) neighborUpdaters.clear();
+			if (wireHandlers != null) wireHandlers.clear();
 		}
 
 		// Памятка чанков потока — как ванильный кэш последних чанков у главного потока, которым поток области не
@@ -468,24 +510,26 @@ public final class AreaPhase implements AutoCloseable {
 						String report = stacks();
 						mon.notifyAll();
 						return new Result(Outcome.TIMEOUT, null, areas.length, safepoints, served, pumpNanos, stallNanos,
-							maxParallel, System.nanoTime() - start, report, workNanos, maxAreaNanos, maxArea);
+							maxParallel, System.nanoTime() - start, report, workNanos, maxAreaNanos, maxArea, false);
 					}
 					TimeUnit.NANOSECONDS.timedWait(mon, left);
 				}
 				if (failure != null) {
 					broken = true;
 					return new Result(Outcome.FAILED, failure, areas.length, safepoints, served, pumpNanos, stallNanos,
-						maxParallel, System.nanoTime() - start, null, workNanos, maxAreaNanos, maxArea);
+						maxParallel, System.nanoTime() - start, null, workNanos, maxAreaNanos, maxArea, true);
 				}
 				return new Result(Outcome.DONE, null, areas.length, safepoints, served, pumpNanos, stallNanos, maxParallel,
-					System.nanoTime() - start, null, workNanos, maxAreaNanos, maxArea);
+					System.nanoTime() - start, null, workNanos, maxAreaNanos, maxArea, true);
 			} catch (InterruptedException e) {
+				boolean stopped = active == 0;
+				String report = stopped ? null : stacks();
 				broken = true;
 				stop = true;
 				mon.notifyAll();
 				Thread.currentThread().interrupt();
 				return new Result(Outcome.FAILED, e, areas.length, safepoints, served, pumpNanos, stallNanos, maxParallel,
-					System.nanoTime() - start, null, workNanos, maxAreaNanos, maxArea);
+					System.nanoTime() - start, report, workNanos, maxAreaNanos, maxArea, stopped);
 			} finally {
 				work = null;
 				// конец фазы: между фазами главный поток меняет мир и выгружает чанки — кэши потоков устарели
@@ -689,6 +733,15 @@ public final class AreaPhase implements AutoCloseable {
 		return sb.toString();
 	}
 
+	/** Удалить ссылки на выгруженный мир из per-worker карт, если фаза не занята и не сломана. */
+	void forgetLevel(Object level) {
+		if (level == null) return;
+		synchronized (mon) {
+			if (active != 0 || work != null || broken) return;
+			for (Worker w : workers) w.forgetLevel(level);
+		}
+	}
+
 	@Override
 	public void close() {
 		synchronized (mon) {
@@ -696,6 +749,7 @@ public final class AreaPhase implements AutoCloseable {
 			stop = true;
 			handlers.waiters = null;
 			handlers.shake = null;
+			for (Worker w : workers) w.clearPerWorld();
 			mon.notifyAll();
 		}
 	}

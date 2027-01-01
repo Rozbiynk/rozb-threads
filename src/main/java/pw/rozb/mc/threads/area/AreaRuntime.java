@@ -149,6 +149,14 @@ public final class AreaRuntime {
 			+ ", доля попаданий " + (all == 0 ? "—" : String.format(java.util.Locale.ROOT, "%.1f %%", 100.0 * s.hits() / all));
 	}
 
+	/** Освободить все ссылки на выгруженный мир. Главный поток. */
+	public static void forgetLevel(net.minecraft.server.level.ServerLevel level) {
+		AreaSpawn.forget(level);
+		AreaChunks.forget(level);
+		AreaPhase p = phase;
+		if (p != null) p.forgetLevel(level);
+	}
+
 	public static void close() {
 		synchronized (AreaRuntime.class) {
 			AreaPhase p = phase;
