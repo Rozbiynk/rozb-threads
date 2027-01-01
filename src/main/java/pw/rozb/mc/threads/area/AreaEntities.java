@@ -3,32 +3,18 @@ package pw.rozb.mc.threads.area;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.CrashReport;
 import net.minecraft.ReportedException;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
-import net.minecraft.world.entity.item.PrimedTnt;
-import net.minecraft.world.entity.monster.Vex;
-import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.entity.vehicle.minecart.MinecartSpawner;
-import net.minecraft.world.entity.vehicle.minecart.MinecartTNT;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.entity.EntityTickList;
-import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pw.rozb.mc.threads.ThreadsLog;
 import pw.rozb.mc.threads.ThreadsProps;
 import pw.rozb.mc.threads.ThreadsState;
-import pw.rozb.mc.threads.area.EntityClassRules.Rule;
 import pw.rozb.mc.threads.debugreport.DebugReporter;
 import pw.rozb.mc.threads.debugreport.TickStats;
-import pw.rozb.mc.threads.mixin.area.AreaPrimedTntAccess;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,14 +25,10 @@ import static pw.rozb.mc.threads.area.EntityClassRules.RULES;
 
 /**
  * Тик сущностей по областям (этап 2.2). Заменяет обход
- * списка тика в {@code ServerLevel.tick}: главный поток раскладывает сущности по областям их чанка, пул тикает области
- * под замком 3×3, после барьера главный поток тикает сущности главного потока. Работа одной сущности — ванильная:
- * тот же обработчик, что получал {@code EntityTickList.forEach} (проверка исчезновения, транспорт, {@code tick}).
- *
- * <p>Сущности главного потока: правила {@link #classify} (игроки, снаряды, дракон и прочее по плану) и
- * те, кого к началу своей очереди увёл за пределы замка 3×3 чужой поток (страховка перед тиком из списка).
- * До запуска пула {@link AreaTntOrder} переносит целые области, которым нужен общий порядок с динамитом.
- * При активном счётчике Carpet главный поток исполняет исходный обход целиком, без раскладки и барьера.
+ * списка тика в {@code ServerLevel.tick}: главный поток раскладывает сущности по областям их чанка
+ * ({@link AreaEntityClassifier}, {@link AreaEntityBuckets}), пул тикает области под замком 3×3, после барьера главный
+ * поток тикает сущности главного потока. Работа одной сущности — ванильная: тот же обработчик, что получал
+ * {@code EntityTickList.forEach} (проверка исчезновения, транспорт, {@code tick}).
  *
  * <p>Сколько сущностей и времени главного потока приходится на каждую причину, считает {@link MainReasons} — вторая
  * строка отчёта. Замер — {@code System.nanoTime} после тика каждой сущности главного потока (около 25 нс на
@@ -69,115 +51,6 @@ public final class AreaEntities {
 	private static long ticks, entitiesSum, mainSum, deferredSum, barrierSum, mainNanos;
 	private static final AreaWorkStats WORK = new AreaWorkStats();
 
-	private AreaEntities() {
-	}
-
-	// Карту поколения заполняет только главный поток. configure публикует новую вместе с набором типов.
-	private static volatile EntityTypeRules<EntityType<?>> types = new EntityTypeRules<>(List.of(), REASONS,
-		t -> BuiltInRegistries.ENTITY_TYPE.getKey(t));
-
-	public static void configure(List<String> mainThreadEntities) {
-		types = new EntityTypeRules<>(mainThreadEntities, REASONS, t -> BuiltInRegistries.ENTITY_TYPE.getKey(t));
-	}
-
-	/** Класс и состояние до раздачи областям. На работнике проверяем скорость заново. */
-	private static MainReasons.Slot classify(Entity e, Rule rule, double speedLimit, int areaSize) {
-		MainReasons.Slot s = early(e, rule, speedLimit, areaSize);
-		if (s != null) return s;
-		Vec3 v = e.getDeltaMovement();
-		if (fast(e, v, speedLimit)) return REASONS.slot(MainReasons.Kind.FAST, rule.name);
-		if (rule.border && nearBorder(e, v, areaSize)) return REASONS.slot(MainReasons.Kind.BORDER, rule.name);
-		return null;
-	}
-
-	private static MainReasons.Slot early(Entity e, Rule rule, double speedLimit, int areaSize) {
-		// перенос проверяется у каждой сущности, какой бы ни была причина: снимок старого места заводится в первую же
-		// раскладку после переноса, даже если в этот тик сущность и так на главном потоке (у границы, пассажир)
-		boolean moved = AreaMovedEntities.check(e, speedLimit, areaSize);
-		Entity vehicle = e.getVehicle();
-		if (vehicle != null) return REASONS.slot(MainReasons.Kind.PASSENGER, rule.name, RULES.get(vehicle.getClass()).name, null);
-		if (rule.group != null) {
-			Entity rider = e.getFirstPassenger();
-			if (rider != null) return REASONS.slot(MainReasons.Kind.CLASS, rule.group, rule.name, RULES.get(rider.getClass()).name);
-			if (rule.plain == null) rule.plain = REASONS.slot(MainReasons.Kind.CLASS, rule.group, rule.name, null);
-			return rule.plain;
-		}
-		if (e.portalProcess != null) return REASONS.slot(MainReasons.Kind.PORTAL, rule.name);
-		MainReasons.Slot byType = types.reason(e.getType());
-		if (byType != null) return byType;
-		// вагонетка-спавнер ставит моба в Pos из данных спавна — где угодно в мире, мимо предела SpawnRange (AreaRanges)
-		if (rule.spawner && ((MinecartSpawner) e).getSpawner() instanceof AreaSpawnerData d && d.rozbThreads$absolutePos()) {
-			return REASONS.slot(MainReasons.Kind.CLASS, "спавнер с Pos", rule.name, null);
-		}
-		// VexRandomMoveGoal читает блоки в радиусе 7 от boundOrigin — при далёкой привязке (улетел/портал) это вне замка 3×3
-		if (rule.vex) {
-			BlockPos bound = ((Vex) e).getBoundOrigin();
-			if (bound != null) {
-				ChunkPos cp = e.chunkPosition();
-				if (!vexBoundInsideLock(cp.x(), cp.z(), bound.getX(), bound.getZ(), areaSize)) {
-					return REASONS.slot(MainReasons.Kind.CLASS, "привязка Vex", rule.name, null);
-				}
-			}
-		}
-		// перенесена и несёт старое место (путь, опорный блок, поля целей за замком) — AreaMoved
-		if (moved) return REASONS.slot(MainReasons.Kind.MOVED, rule.name);
-		if (!e.isVehicle()) return null;
-		if (PASSENGERS.collect(e.getIndirectPassengers(), ServerPlayer.class))
-			return REASONS.slot(MainReasons.Kind.PLAYER_VEHICLE, rule.name);
-		try {
-			// Только после исключения игрока можно менять состояние переноса пассажиров.
-			for (int i = 0; i < PASSENGERS.size(); i++) {
-				Entity p = PASSENGERS.get(i);
-				Rule pr = RULES.get(p.getClass());
-				if (pr.tnt || pr.group != null || types.reason(p.getType()) != null)
-					return REASONS.slot(MainReasons.Kind.CLASS, "транспорт", rule.name, pr.name);
-				if (AreaMovedEntities.check(p, speedLimit, areaSize))
-					return REASONS.slot(MainReasons.Kind.MOVED, rule.name, pr.name, null);
-			}
-			return null;
-		} finally {
-			PASSENGERS.clear();
-		}
-	}
-
-	private static final PassengerScan<Entity> PASSENGERS = new PassengerScan<>();
-
-	/** Влезает ли вся область чтения {@code VexRandomMoveGoal} ({@code bound ± 7} блоков) в замок 3×3 области сущности. */
-	static boolean vexBoundInsideLock(int entityCx, int entityCz, int boundX, int boundZ, int areaSize) {
-		long area = AreaGrid.ofChunk(entityCx, entityCz, areaSize);
-		return AreaGrid.owns(area, (boundX - 7) >> 4, (boundZ - 7) >> 4, areaSize)
-			&& AreaGrid.owns(area, (boundX + 7) >> 4, (boundZ + 7) >> 4, areaSize);
-	}
-
-	private static boolean nearBorder(Entity e, Vec3 v, int areaSize) {
-		return AreaSpeed.nearBorder(e.getX(), e.getZ(), v.x, v.z, areaSize,
-			e instanceof AreaPrimedTntAccess tnt ? 2.0 * tnt.rozbThreads$explosionPower() + 1 : 0);
-	}
-
-	/**
-	 * Скорость сущности больше запаса замка; у моба — с тем, что он наберёт и пройдёт в своём же тике
-	 * ({@link AreaSpeed#fast(double, double, double, double, double)}: атрибут скорости из команды). Одна мера и для
-	 * раскладки, и для проверки перед тиком.
-	 */
-	private static boolean fast(Entity e, Vec3 v, double speedLimit) {
-		if (e instanceof LivingEntity le) {
-			double attr = ((AreaSpeedCache) le.getAttributes()).rozbThreads$maxSpeedAttr();
-			return AreaSpeed.fast(v.x, v.z, le.getSpeed(), attr, speedLimit);
-		}
-		return AreaSpeed.fast(v.x, v.z, speedLimit);
-	}
-
-	/**
-	 * Проверка перед самым тиком сущности в потоке области: скорость, набранная в этом тике до её очереди (толчок
-	 * взрыва, удар, поршень), больше запаса замка, или сущность с полосой у границы ({@link Rule#border}) с этой
-	 * скоростью уже в полосе. Раскладка видела скорость до тика; пушка из сотни динамитов разгоняет снаряд за один тик.
-	 * Мера скорости — та же, что у раскладки ({@link #fast}), с добавкой моба за собственный тик.
-	 */
-	private static boolean pushedOut(Entity e, boolean border, double speedLimit, int areaSize) {
-		Vec3 v = e.getDeltaMovement();
-		return fast(e, v, speedLimit) || (border && nearBorder(e, v, areaSize));
-	}
-
 	/**
 	 * Порядок раздачи областей по времени прошлого тика (ключ {@code "areaOrderByTime": true}, поле
 	 * {@link pw.rozb.mc.threads.ThreadsConfig#areaOrderByTime}, или свойство JVM
@@ -191,34 +64,15 @@ public final class AreaEntities {
 	// Фаза копирует порядок в pending. При неизменном числе областей буфер годится и для следующего мира.
 	private static long[] areaIds = new long[0];
 	private static boolean orderLogged;
-
-	/** Освободить буферы раскладки при остановке сервера (явный lifecycle). */
-	static void reset() {
-		releaseBuckets(false);
-		dead = false;
-	}
-
-	/** Выключен ли этап до перезапуска (фаза сломалась). */
-	public static boolean dead() {
-		return dead;
-	}
-
-	// переиспользуемые буферы раскладки главного потока (миры тикают по очереди; очищаются в конце тика, чтобы не держать сущности)
-	private static Long2ObjectLinkedOpenHashMap<Bucket> byAreaBuf = new Long2ObjectLinkedOpenHashMap<>(256);
-	private static ArrayList<Bucket> bucketPool = new ArrayList<>(256);
-	private static int bucketsUsed;
-	private static final ArrayList<Entity> mainBuf = new ArrayList<>(128);
-	private static final ArrayList<MainReasons.Slot> whyBuf = new ArrayList<>(128);
-	private static final AreaTntOrder TNT_ORDER = new AreaTntOrder();
-	private static final ArrayList<Entity> mergedMain = new ArrayList<>(128);
-	private static final ArrayList<MainReasons.Slot> mergedWhy = new ArrayList<>(128);
 	private static final long[] NO_AREAS = new long[0];
-	private static ConcurrentLinkedQueue<Entity> deferredBuf = new ConcurrentLinkedQueue<>();
+
+	private AreaEntities() {
+	}
 
 	/** Сохраняем неизменный признак класса. Скорость и координаты работник проверяет заново. */
 	static final class Bucket extends ArrayList<Entity> {
 		private final java.util.BitSet borders = new java.util.BitSet();
-		private boolean hasTnt;
+		boolean hasTnt;
 
 		boolean border(int index) {
 			return borders.get(index);
@@ -237,43 +91,24 @@ public final class AreaEntities {
 		}
 	}
 
-	private static Bucket bucketFor(Long2ObjectLinkedOpenHashMap<Bucket> byArea, long area) {
-		Bucket b = byArea.get(area);
-		if (b != null) return b;
-		if (bucketsUsed < bucketPool.size()) {
-			b = bucketPool.get(bucketsUsed);
-		} else {
-			b = new Bucket();
-			bucketPool.add(b);
-		}
-		bucketsUsed++;
-		byArea.put(area, b);
-		return b;
+	public static void configure(List<String> mainThreadEntities) {
+		AreaEntityClassifier.configure(mainThreadEntities, REASONS);
 	}
 
-	private static void releaseBuckets(boolean keep) {
-		mainBuf.clear();
-		whyBuf.clear();
-		if (TNT_ORDER.active()) {
-			mergedMain.clear();
-			mergedWhy.clear();
-			TNT_ORDER.clear();
-		}
-		if (!keep) {
-			// таймаут фазы: зависший поток мог остаться со старыми списками — отдаём их GC и заводим чистые
-			byAreaBuf = new Long2ObjectLinkedOpenHashMap<>(256);
-			bucketPool = new ArrayList<>(256);
-			deferredBuf = new ConcurrentLinkedQueue<>();
-			bucketsUsed = 0;
-			return;
-		}
-		for (int i = 0; i < bucketsUsed; i++) {
-			ArrayList<Entity> b = bucketPool.get(i);
-			b.clear();
-		}
-		bucketsUsed = 0;
-		byAreaBuf.clear();
-		deferredBuf.clear();
+	/** Влезает ли вся область чтения {@code VexRandomMoveGoal} ({@code bound ± 7} блоков) в замок 3×3 области сущности. */
+	static boolean vexBoundInsideLock(int entityCx, int entityCz, int boundX, int boundZ, int areaSize) {
+		return AreaEntityClassifier.vexBoundInsideLock(entityCx, entityCz, boundX, boundZ, areaSize);
+	}
+
+	/** Освободить буферы раскладки при остановке сервера (явный lifecycle). */
+	static void reset() {
+		AreaEntityBuckets.releaseBuckets(false);
+		dead = false;
+	}
+
+	/** Выключен ли этап до перезапуска (фаза сломалась). */
+	public static boolean dead() {
+		return dead;
 	}
 
 	/** Обход списка тика сущностей мира. {@code original} — ванильный обход (с тем, что в нём стоит от других модов). */
@@ -283,8 +118,8 @@ public final class AreaEntities {
 			return;
 		}
 		int size = AreaRuntime.areaSize();
-		Long2ObjectLinkedOpenHashMap<Bucket> byArea = byAreaBuf;
-		ConcurrentLinkedQueue<Entity> deferred = deferredBuf;
+		Long2ObjectLinkedOpenHashMap<Bucket> byArea = AreaEntityBuckets.byArea();
+		ConcurrentLinkedQueue<Entity> deferred = AreaEntityBuckets.deferred();
 		boolean timedOut = false;
 		try {
 			double speedLimit = AreaSpeed.limit(size);
@@ -296,15 +131,15 @@ public final class AreaEntities {
 				mainFifo(level, list, tick, original, speedLimit, size, counted);
 				return;
 			}
-			int count = layoutDirect(list, speedLimit, size, byArea, mainBuf, whyBuf);
-			int moved = TNT_ORDER.promote(byArea, mainBuf, AreaEntities::checkTntTarget);
+			int count = AreaEntityBuckets.layoutDirect(list, speedLimit, size, REASONS_ON, REASONS);
+			int moved = AreaEntityBuckets.promoteTnt();
 			boolean promoted = moved != 0;
 			if (promoted) {
-				mergeMain(list, size, moved);
+				AreaEntityBuckets.mergeMain(list, size, moved, REASONS_ON, REASONS);
 				count -= moved;
 			}
-			ArrayList<Entity> main = promoted ? mergedMain : mainBuf;
-			ArrayList<MainReasons.Slot> why = promoted ? mergedWhy : whyBuf;
+			ArrayList<Entity> main = AreaEntityBuckets.main(promoted);
+			ArrayList<MainReasons.Slot> why = AreaEntityBuckets.why(promoted);
 			AreaPhase.Result r = null;
 			boolean debug = DebugReporter.on();
 			String dim = debug ? level.dimension().identifier().toString() : null;
@@ -340,7 +175,8 @@ public final class AreaEntities {
 							ChunkPos p = e.chunkPosition();
 							// к своей очереди сущность могли увести за замок или разогнать (взрыв соседа толкнул динамит к
 							// границе в этом же тике). В области с TNT не даём остатку списка обогнать отложенную сущность.
-							if (!AreaGrid.owns(a, p.x(), p.z(), size) || pushedOut(e, mine.border(i), speedLimit, size)) {
+							if (!AreaGrid.owns(a, p.x(), p.z(), size)
+									|| AreaEntityClassifier.pushedOut(e, mine.border(i), speedLimit, size)) {
 								i = AreaTntOrder.deferFrom(mine, i, mine.hasTnt, deferred);
 								continue;
 							}
@@ -395,7 +231,7 @@ public final class AreaEntities {
 				AreaInvariants.parts(byArea.values(), main), r == null ? NO_AREAS : byArea.keySet().toLongArray());
 			finish(level);
 		} finally {
-			releaseBuckets(!timedOut);
+			AreaEntityBuckets.releaseBuckets(!timedOut);
 		}
 	}
 
@@ -403,6 +239,7 @@ public final class AreaEntities {
 	private static void mainFifo(ServerLevel level, EntityTickList list, Consumer<Entity> tick, Consumer<Consumer<Entity>> original,
 			double speedLimit, int size, AreaCheck.Ticks<Entity> counted) {
 		if (ORDER_BY_TIME) ORDER.idle(level);
+		ArrayList<Entity> mainBuf = AreaEntityBuckets.mainBuf();
 		list.forEach(e -> {
 			AreaMovedEntities.check(e, speedLimit, size);
 			if (counted != null) mainBuf.add(e);
@@ -444,59 +281,6 @@ public final class AreaEntities {
 		AreaMovedEntities.check(e, speedLimit, size);
 		consumer.accept(e);
 		AreaMovedEntities.ticked(e);
-	}
-
-	/** Один проход по списку мира, без промежуточного снимка и барьера пула. */
-	private static int layoutDirect(EntityTickList list, double speedLimit, int size, Long2ObjectLinkedOpenHashMap<Bucket> byArea,
-			ArrayList<Entity> main, ArrayList<MainReasons.Slot> why) {
-		int[] count = {0};
-		list.forEach(e -> {
-			Rule rule = RULES.get(e.getClass());
-			MainReasons.Slot reason = classify(e, rule, speedLimit, size);
-			Bucket bucket = null;
-			if (reason != null) {
-				main.add(e);
-				if (REASONS_ON) why.add(reason);
-			} else {
-				ChunkPos p = e.chunkPosition();
-				bucket = bucketFor(byArea, AreaGrid.ofChunk(p.x(), p.z(), size));
-				bucket.append(e, rule.border);
-				count[0]++;
-			}
-			if (rule.tnt) {
-				if (bucket != null) bucket.hasTnt = true;
-				Entity root = e.getRootVehicle();
-				Vec3 v = root.getDeltaMovement();
-				TNT_ORDER.tnt(size, bucket == null, root.getX(), root.getY(), root.getZ(), v.x, v.y, v.z,
-					((AreaPrimedTntAccess) e).rozbThreads$explosionPower());
-			}
-		});
-		return count[0];
-	}
-
-	/** У пассажира тоже есть очередь в списке: после взрыва он может потерять транспорт и тикнуть сам. */
-	private static void checkTntTarget(Entity e, long from) {
-		if (e instanceof PrimedTnt) return;
-		double extra = 0;
-		if (e instanceof ServerPlayer || e instanceof Projectile) extra = 8;
-		else if (e instanceof EndCrystal) extra = 16;
-		else if (e instanceof MinecartTNT cart) extra = AreaTntOrder.minecartExtra(cart.explosionPowerBase, cart.explosionSpeedFactor);
-		Vec3 v = e.getDeltaMovement();
-		TNT_ORDER.entity(from, e.getX(), e.getZ(), v.x, v.z, e.getBbWidth(), extra);
-	}
-
-	private static void mergeMain(EntityTickList list, int size, int moved) {
-		// Между раскладкой и этим обходом тиков не было. У оставшихся в областях не трогаем ни список, ни биты полосы.
-		TNT_ORDER.merge(list::forEach, mainBuf, e -> {
-			ChunkPos p = e.chunkPosition();
-			return AreaGrid.ofChunk(p.x(), p.z(), size);
-		}, (e, mi) -> {
-			mergedMain.add(e);
-			if (REASONS_ON) mergedWhy.add(mi >= 0 ? whyBuf.get(mi)
-				: REASONS.slot(MainReasons.Kind.TNT_ORDER, RULES.get(e.getClass()).name));
-		});
-		if (mergedMain.size() != mainBuf.size() + moved)
-			throw new IllegalStateException("Не сошлось число сущностей при переносе областей с TNT");
 	}
 
 	/**
