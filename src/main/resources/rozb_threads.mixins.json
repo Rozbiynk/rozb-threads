@@ -8,6 +8,7 @@
 		"AxiomServerMixin",
 		"InvRestoreJoinMixin",
 		"InvRestorePlayerListMixin",
+		"InvRestoreServerMixin",
 		"InvRestoreStorageMixin",
 		"area.AreaAlternateCurrentMixin",
 		"area.AreaAttributeMapMixin",

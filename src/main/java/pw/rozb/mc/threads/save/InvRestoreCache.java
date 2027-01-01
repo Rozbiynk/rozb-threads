@@ -43,6 +43,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -171,7 +172,9 @@ public final class InvRestoreCache {
 	}
 
 	private static final class PendingSlot {
+		final ReentrantLock writeLock = new ReentrantLock();
 		WriteTask task;
+		WriteTask inFlight;
 		boolean scheduled;
 	}
 
@@ -203,11 +206,13 @@ public final class InvRestoreCache {
 	private static final Map<WeakIdentityKey, CachedState> CACHE = new HashMap<>();
 	private static final LinkedHashMap<UUID, CachedState> BY_UUID_LRU = new LinkedHashMap<>(32, 0.75f, true);
 	private static final Map<UUID, Long> PLAYER_EPOCH = new HashMap<>();
+	private static long nextEpoch = 1L;
 	private static long totalCachedBytes;
 
 	private static final ConcurrentHashMap<UUID, PendingSlot> PENDING = new ConcurrentHashMap<>();
 	private static final Object EXECUTOR_LOCK = new Object();
 	private static final ThreadLocal<UUID> JOINING_UUID = new ThreadLocal<>();
+	private static final ThreadLocal<Integer> AUTO_SAVE_DEPTH = ThreadLocal.withInitial(() -> 0);
 
 	private static volatile long maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES;
 	private static volatile long maxPlayerBytes = DEFAULT_MAX_PLAYER_BYTES;
@@ -272,6 +277,22 @@ public final class InvRestoreCache {
 		return uuid != null && uuid.equals(JOINING_UUID.get());
 	}
 
+	/** Отметить начало планового {@code MinecraftServer.autoSave}, чтобы {@link #drainAll()} не тормозил его. */
+	public static void beginAutoSave() {
+		AUTO_SAVE_DEPTH.set(AUTO_SAVE_DEPTH.get() + 1);
+	}
+
+	/** Снять отметку {@code MinecraftServer.autoSave}. */
+	public static void endAutoSave() {
+		int next = AUTO_SAVE_DEPTH.get() - 1;
+		if (next <= 0) AUTO_SAVE_DEPTH.remove();
+		else AUTO_SAVE_DEPTH.set(next);
+	}
+
+	public static boolean inAutoSave() {
+		return AUTO_SAVE_DEPTH.get() > 0;
+	}
+
 	private static boolean isPlayerOnline(MinecraftServer server, UUID uuid) {
 		if (server == null || uuid == null) return false;
 		var list = server.getPlayerList();
@@ -310,9 +331,20 @@ public final class InvRestoreCache {
 		if (uuid == null) return;
 		synchronized (CACHE_LOCK) {
 			expungeCacheLocked();
-			PLAYER_EPOCH.merge(uuid, 1L, Long::sum);
+			PLAYER_EPOCH.remove(uuid);
 			CachedState old = BY_UUID_LRU.remove(uuid);
 			if (old != null) clearStateBytesLocked(old, false);
+		}
+	}
+
+	private static void invalidateState(CachedState state) {
+		synchronized (state) {
+			state.savedOnDisk = false;
+			state.diskPrefixValid = false;
+			state.committedDiskKeys = null;
+			state.pendingTail = List.of();
+			state.pendingRamChunks = List.of();
+			state.diskResetGen = Math.max(state.diskResetGen, state.savedGeneration + 1);
 		}
 	}
 
@@ -382,27 +414,45 @@ public final class InvRestoreCache {
 		Binding b = binding;
 		if (b == null || (b.requiresServer() && server == null) || uuid == null || !b.matchesStorage(storage)) return null;
 		if (settings == null) {
-			// Удаление файла отдаём оригиналу, предварительно дождавшись фоновой записи для этого UUID.
+			// Удаление файла отдаём оригиналу, предварительно дождавшись фоновой записи и сбросив кэш (строгий порядок: CACHE_LOCK, затем state вне CACHE_LOCK).
 			awaitUuid(uuid);
-			onPlayerRemoved(uuid);
+			List<CachedState> matching = new ArrayList<>();
+			synchronized (CACHE_LOCK) {
+				expungeCacheLocked();
+				PLAYER_EPOCH.remove(uuid);
+				CachedState old = BY_UUID_LRU.remove(uuid);
+				if (old != null) clearStateBytesLocked(old, false);
+				for (CachedState st : CACHE.values()) {
+					if (uuid.equals(st.uuid)) {
+						clearStateBytesLocked(st, false);
+						matching.add(st);
+					}
+				}
+			}
+			for (CachedState st : matching) {
+				invalidateState(st);
+			}
 			return null;
 		}
 		if (!b.isExpectedData(settings)) return null;
+		CachedState stateRef = null;
 		try {
 			int format = b.format(settings);
 			List<?> snaps = b.snapshots(settings);
 			CachedState state = stateFor(uuid, settings);
+			stateRef = state;
 			boolean cacheAllowed = b.shouldCachePlayer(server, uuid);
 			long cacheEpoch;
 			if (cacheAllowed) {
 				synchronized (CACHE_LOCK) {
-					cacheEpoch = PLAYER_EPOCH.getOrDefault(uuid, 0L);
+					cacheEpoch = PLAYER_EPOCH.computeIfAbsent(uuid, k -> ++nextEpoch);
 				}
 			} else {
 				cacheEpoch = 0L;
 			}
 			int size;
-			WriteTask task;
+			WriteTask task = null;
+			boolean encodeFailed = false;
 			long newlyEncoded = 0L;
 			long reused = 0L;
 			synchronized (state) {
@@ -476,8 +526,8 @@ public final class InvRestoreCache {
 						Object snap = snaps.get(i);
 						Optional<Tag> encoded = snapCodec.encodeStart(ops, snap).result();
 						if (encoded.isEmpty() || !(encoded.get() instanceof CompoundTag ct)) {
-							state.savedOnDisk = false;
-							return null;
+							encodeFailed = true;
+							break;
 						}
 						newlyEncoded++;
 						rawBuf.reset();
@@ -487,27 +537,34 @@ public final class InvRestoreCache {
 					}
 				}
 
-				Object[] allKeys = new Object[size];
-				for (int i = 0; i < size; i++) {
-					Object key = b.snapshotKey(snaps.get(i));
-					if (key == null) {
-						allKeys = null;
-						break;
+				if (!encodeFailed) {
+					Object[] allKeys = new Object[size];
+					for (int i = 0; i < size; i++) {
+						Object key = b.snapshotKey(snaps.get(i));
+						if (key == null) {
+							allKeys = null;
+							break;
+						}
+						allKeys[i] = key;
 					}
-					allKeys[i] = key;
-				}
 
-				long gen = ++state.savedGeneration;
-				state.savedFormat = format;
-				state.savedCount = size;
-				state.savedLastKey = lastKey;
-				state.savedOnDisk = true;
-				state.pendingUsesDisk = usesDisk;
-				state.pendingBaseCount = baseCount;
-				state.pendingRamChunks = List.copyOf(baseRamChunks);
-				state.pendingTail = List.copyOf(newTail);
-				task = new WriteTask(b.fileFor(server, uuid), format, size, usesDisk, baseCount,
-					state.pendingRamChunks, state.pendingTail, allKeys, cacheAllowed, cacheEpoch, state, gen);
+					long gen = ++state.savedGeneration;
+					state.savedFormat = format;
+					state.savedCount = size;
+					state.savedLastKey = lastKey;
+					state.savedOnDisk = true;
+					state.pendingUsesDisk = usesDisk;
+					state.pendingBaseCount = baseCount;
+					state.pendingRamChunks = List.copyOf(baseRamChunks);
+					state.pendingTail = List.copyOf(newTail);
+					task = new WriteTask(b.fileFor(server, uuid), format, size, usesDisk, baseCount,
+						state.pendingRamChunks, state.pendingTail, allKeys, cacheAllowed, cacheEpoch, state, gen);
+				}
+			}
+			if (encodeFailed) {
+				awaitUuid(uuid);
+				invalidateState(state);
+				return null;
 			}
 			if (newlyEncoded > 0L) ENCODED_NEW.addAndGet(newlyEncoded);
 			if (reused > 0L) REUSED_TAGS.addAndGet(reused);
@@ -517,6 +574,8 @@ public final class InvRestoreCache {
 		} catch (Exception t) {
 			RozbThreads.LOG.warn("Кэш InvRestore: не удалось подготовить запись для {}, передаём оригиналу ({})",
 				uuid, t.toString());
+			awaitUuid(uuid);
+			if (stateRef != null) invalidateState(stateRef);
 			return null;
 		}
 	}
@@ -647,24 +706,37 @@ public final class InvRestoreCache {
 			writeSync(uuid, task);
 			return;
 		}
-		PendingSlot slot = PENDING.computeIfAbsent(uuid, ignored -> new PendingSlot());
-		boolean needSubmit;
-		synchronized (slot) {
-			slot.task = task;
-			needSubmit = !slot.scheduled;
-			if (needSubmit) slot.scheduled = true;
-		}
-		if (needSubmit) {
+		// Строгий порядок замков: PENDING.compute -> synchronized (slot). ex.execute всегда снаружи compute.
+		PendingSlot[] holder = new PendingSlot[1];
+		boolean[] submit = new boolean[1];
+		PENDING.compute(uuid, (k, existing) -> {
+			PendingSlot s = existing != null ? existing : new PendingSlot();
+			synchronized (s) {
+				s.task = task;
+				if (!s.scheduled) {
+					s.scheduled = true;
+					submit[0] = true;
+				}
+			}
+			holder[0] = s;
+			return s;
+		});
+		if (submit[0]) {
+			PendingSlot slot = holder[0];
 			try {
 				ex.execute(() -> drainSlot(uuid, slot));
 			} catch (RejectedExecutionException ignored) {
-				synchronized (slot) {
-					slot.scheduled = false;
-					slot.task = null;
-					slot.notifyAll();
-				}
+				PENDING.computeIfPresent(uuid, (k, s) -> {
+					if (s != slot) return s;
+					synchronized (s) {
+						s.scheduled = false;
+						s.task = null;
+						s.notifyAll();
+						return s.inFlight == null ? null : s;
+					}
+				});
 				awaitUuid(uuid);
-				writeSync(uuid, task);
+				writeSyncLocked(slot, uuid, task);
 			}
 		}
 	}
@@ -676,24 +748,63 @@ public final class InvRestoreCache {
 				WriteTask task;
 				synchronized (slot) {
 					task = slot.task;
-					if (task == null) {
-						slot.scheduled = false;
-						slot.notifyAll();
+					if (task != null) {
+						slot.task = null;
+						slot.inFlight = task;
+					}
+				}
+				if (task == null) {
+					boolean[] done = new boolean[1];
+					PENDING.computeIfPresent(uuid, (k, s) -> {
+						if (s != slot) {
+							done[0] = true;
+							return s;
+						}
+						synchronized (s) {
+							if (s.task != null) return s;
+							s.scheduled = false;
+							s.inFlight = null;
+							s.notifyAll();
+							done[0] = true;
+							return null;
+						}
+					});
+					if (done[0] || !PENDING.containsKey(uuid)) {
 						cleanExit = true;
 						return;
 					}
-					slot.task = null;
+					continue;
 				}
-				writeSync(uuid, task);
+				try {
+					writeSyncLocked(slot, uuid, task);
+				} finally {
+					synchronized (slot) {
+						slot.inFlight = null;
+					}
+				}
 			}
 		} finally {
 			if (!cleanExit) {
-				synchronized (slot) {
-					slot.scheduled = false;
-					slot.task = null;
-					slot.notifyAll();
-				}
+				PENDING.computeIfPresent(uuid, (k, s) -> {
+					if (s != slot) return s;
+					synchronized (s) {
+						s.scheduled = false;
+						s.task = null;
+						s.inFlight = null;
+						s.notifyAll();
+						return null;
+					}
+				});
 			}
+		}
+	}
+
+	private static void writeSyncLocked(PendingSlot slot, UUID uuid, WriteTask task) {
+		slot.writeLock.lock();
+		try {
+			writeSync(uuid, task);
+		} finally {
+			slot.writeLock.unlock();
 		}
 	}
 
@@ -723,7 +834,8 @@ public final class InvRestoreCache {
 					task.state().chunksGeneration = task.generation();
 					// Строгий порядок захвата: state -> CACHE_LOCK.
 					synchronized (CACHE_LOCK) {
-						if (!stopped && task.cacheEpoch() == PLAYER_EPOCH.getOrDefault(uuid, 0L)) {
+						Long cur = PLAYER_EPOCH.get(uuid);
+						if (!stopped && cur != null && cur == task.cacheEpoch()) {
 							expungeCacheLocked();
 							totalCachedBytes = Math.max(0L, totalCachedBytes - task.state().cachedBytes);
 							task.state().cachedBytes = 0L;
@@ -844,8 +956,9 @@ public final class InvRestoreCache {
 		int format = task.format();
 		int snapshotCount = task.snapshotCount();
 		Path parent = file.getParent();
-		if (parent != null) Files.createDirectories(parent);
-		Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+		Path dir = parent != null ? parent : file.toAbsolutePath().getParent();
+		if (dir != null) Files.createDirectories(dir);
+		Path tmp = Files.createTempFile(dir, "invrestore.", ".tmp");
 		Inflater inflater = new Inflater(true);
 		byte[] buf = new byte[8192];
 		try {
@@ -905,17 +1018,33 @@ public final class InvRestoreCache {
 
 	/** Дождаться завершения отложенной записи по данному UUID (если она есть). */
 	static void awaitUuid(UUID uuid) {
-		PendingSlot slot = PENDING.get(uuid);
-		if (slot == null) return;
-		synchronized (slot) {
-			while (slot.scheduled || slot.task != null) {
-				try {
-					slot.wait();
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					break;
+		boolean interrupted = false;
+		try {
+			while (true) {
+				PendingSlot slot = PENDING.get(uuid);
+				if (slot == null) break;
+				synchronized (slot) {
+					while (slot.scheduled || slot.task != null || slot.inFlight != null) {
+						try {
+							slot.wait();
+						} catch (InterruptedException e) {
+							interrupted = true;
+						}
+					}
 				}
+				if (PENDING.get(uuid) != slot) continue;
+				break;
 			}
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt();
+		}
+	}
+
+	/** Дождаться всех текущих отложенных записей (барьер для {@code /save-all}). */
+	public static void drainAll() {
+		if (PENDING.isEmpty()) return;
+		for (UUID uuid : new ArrayList<>(PENDING.keySet())) {
+			awaitUuid(uuid);
 		}
 	}
 
@@ -933,12 +1062,15 @@ public final class InvRestoreCache {
 				if (!ex.awaitTermination(30, TimeUnit.SECONDS)) {
 					RozbThreads.LOG.warn("Кэш InvRestore: фоновая запись не завершилась за 30 с, дописываем остаток синхронно");
 					ex.shutdownNow();
+					ex.awaitTermination(5, TimeUnit.SECONDS);
 				}
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 			}
 		}
-		for (Map.Entry<UUID, PendingSlot> e : PENDING.entrySet()) {
+		List<Map.Entry<UUID, PendingSlot>> entries = new ArrayList<>(PENDING.entrySet());
+		for (Map.Entry<UUID, PendingSlot> e : entries) {
+			UUID uuid = e.getKey();
 			PendingSlot slot = e.getValue();
 			WriteTask task;
 			synchronized (slot) {
@@ -948,8 +1080,37 @@ public final class InvRestoreCache {
 				slot.notifyAll();
 			}
 			if (task != null) {
-				writeSync(e.getKey(), task);
+				boolean locked = false;
+				try {
+					locked = slot.writeLock.tryLock(5, TimeUnit.SECONDS);
+					if (locked) {
+						writeSync(uuid, task);
+					} else {
+						RozbThreads.LOG.warn("Кэш InvRestore: не удалось дождаться записи {} за 5 с при остановке, пропуск", uuid);
+					}
+				} catch (InterruptedException ie) {
+					Thread.currentThread().interrupt();
+					RozbThreads.LOG.warn("Кэш InvRestore: ожидание записи {} при остановке прервано, пропуск", uuid);
+				} finally {
+					if (locked) slot.writeLock.unlock();
+				}
 			}
+			PENDING.computeIfPresent(uuid, (k, s) -> {
+				if (s != slot) return s;
+				synchronized (s) {
+					return (s.task == null && s.inFlight == null && !s.scheduled) ? null : s;
+				}
+			});
+		}
+	}
+
+	static int pendingCountForTest() {
+		return PENDING.size();
+	}
+
+	static int epochCountForTest() {
+		synchronized (CACHE_LOCK) {
+			return PLAYER_EPOCH.size();
 		}
 	}
 
@@ -977,10 +1138,12 @@ public final class InvRestoreCache {
 		maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES;
 		maxPlayerBytes = DEFAULT_MAX_PLAYER_BYTES;
 		JOINING_UUID.remove();
+		AUTO_SAVE_DEPTH.remove();
 		synchronized (CACHE_LOCK) {
 			CACHE.clear();
 			BY_UUID_LRU.clear();
 			PLAYER_EPOCH.clear();
+			nextEpoch = 1L;
 			totalCachedBytes = 0L;
 			while (CACHE_QUEUE.poll() != null) {
 				// дренируем старые WeakReference

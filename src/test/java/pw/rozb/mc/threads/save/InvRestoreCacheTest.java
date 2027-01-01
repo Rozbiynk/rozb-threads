@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -99,7 +100,7 @@ class InvRestoreCacheTest {
 		}
 	}
 
-	private static final class TestBinding implements InvRestoreCache.Binding {
+	private static class TestBinding implements InvRestoreCache.Binding {
 		final Object targetStorage = new Object();
 		final Path root;
 		final CountingSnapCodec snapCodec = new CountingSnapCodec();
@@ -937,5 +938,157 @@ class InvRestoreCacheTest {
 			}
 		}
 		assertEquals(0L, InvRestoreCache.snapshot().ioErrors());
+	}
+
+	@Test
+	void encodeErrorAwaitsInFlightWriteAndInvalidatesPrefixAndCleanFlag(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("e-1", "first", 1))));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		// Добавляем второй снапшот (уходит в фон), затем сразу форсируем сбой кодирования третьего.
+		data.snapshots().add(new FakeSnapshot("e-2", "second", 2));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		data.snapshots().add(new FakeSnapshot("e-3", "third", 3));
+		b.snapCodec.failNext = true;
+		assertNull(InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		// К моменту возврата null фоновая запись обязана завершиться.
+		assertEquals(0, InvRestoreCache.pendingCountForTest());
+		assertEquals(2, readVanilla(b.fileFor(null, uuid)).snapshots().size());
+
+		// Следующий trySave с тем же списком не должен быть пропущен как SKIPPED_CLEAN.
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(0L, InvRestoreCache.snapshot().skippedClean());
+		assertEquals(3, readVanilla(b.fileFor(null, uuid)).snapshots().size());
+	}
+
+	@Test
+	void exceptionInFileForAwaitsAndInvalidatesSavedOnDisk(@TempDir Path dir) throws Exception {
+		UUID uuid = UUID.randomUUID();
+		AtomicBoolean throwFileFor = new AtomicBoolean(false);
+		TestBinding b = new TestBinding(dir) {
+			@Override
+			public Path fileFor(MinecraftServer server, UUID u) {
+				if (throwFileFor.getAndSet(false)) throw new IllegalStateException("fileFor boom");
+				return super.fileFor(server, u);
+			}
+		};
+		InvRestoreCache.configureForTest(b, true);
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("ex-1", "ok", 1))));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		data.snapshots().add(new FakeSnapshot("ex-2", "boom", 2));
+		throwFileFor.set(true);
+		assertNull(InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+
+		// Повтор с тем же списком не должен скипнуться — предыдущая попытка упала до enqueue.
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(0L, InvRestoreCache.snapshot().skippedClean());
+		assertEquals(2, readVanilla(superFileFor(dir, uuid)).snapshots().size());
+	}
+
+	private static Path superFileFor(Path dir, UUID uuid) {
+		return dir.resolve(uuid.toString()).resolve("invrestore.dat");
+	}
+
+	@Test
+	void awaitUuidIgnoresInterruptUntilWriteFinishesAndRestoresFlag(@TempDir Path dir) throws Exception {
+		UUID uuid = UUID.randomUUID();
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		List<FakeSnapshot> snaps = new ArrayList<>(120);
+		for (int i = 0; i < 120; i++) snaps.add(new FakeSnapshot("ir-" + i, "payload-" + i + "x".repeat(200), i));
+		FakeStorageData data = new FakeStorageData(2, snaps);
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		Thread.currentThread().interrupt();
+		try {
+			InvRestoreCache.awaitUuid(uuid);
+			assertTrue(Thread.currentThread().isInterrupted(), "interrupt flag must be restored");
+		} finally {
+			Thread.interrupted();
+		}
+		assertEquals(0, InvRestoreCache.pendingCountForTest());
+		assertEquals(120, readVanilla(b.fileFor(null, uuid)).snapshots().size());
+	}
+
+	@Test
+	void uniqueTempFileWorksForSingleCharFilename(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir) {
+			@Override
+			public Path fileFor(MinecraftServer server, UUID u) {
+				return dir.resolve("a");
+			}
+		};
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("s1", "short", 1))));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(1, readVanilla(dir.resolve("a")).snapshots().size());
+	}
+
+	@Test
+	void pendingAndPlayerEpochAreCleanedAndLogoutPreventsRepopulation(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("ep-1", "hi", 1))));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		// Сразу выходим до завершения фоновой записи — первая сессия не должна залить BY_UUID_LRU после logout.
+		InvRestoreCache.onPlayerRemoved(uuid);
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(0, InvRestoreCache.pendingCountForTest());
+		assertEquals(0, InvRestoreCache.epochCountForTest());
+		assertEquals(0L, InvRestoreCache.snapshot().cachedBytes());
+	}
+
+	@Test
+	void drainAllAndAutoSaveDepthWork(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		assertFalse(InvRestoreCache.inAutoSave());
+		InvRestoreCache.beginAutoSave();
+		assertTrue(InvRestoreCache.inAutoSave());
+		InvRestoreCache.endAutoSave();
+		assertFalse(InvRestoreCache.inAutoSave());
+
+		List<UUID> uuids = new ArrayList<>();
+		for (int i = 0; i < 4; i++) {
+			UUID u = UUID.randomUUID();
+			uuids.add(u);
+			FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("d-" + i, "drain", i))));
+			assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, u, data));
+		}
+		InvRestoreCache.drainAll();
+		assertEquals(0, InvRestoreCache.pendingCountForTest());
+		for (UUID u : uuids) {
+			assertEquals(1, readVanilla(b.fileFor(null, u)).snapshots().size());
+		}
+	}
+
+	@Test
+	void nullSaveInvalidatesRetainedSettingsObject(@TempDir Path dir) throws Exception {
+		TestBinding b = new TestBinding(dir);
+		InvRestoreCache.configureForTest(b, true);
+		UUID uuid = UUID.randomUUID();
+		FakeStorageData data = new FakeStorageData(2, new ArrayList<>(List.of(new FakeSnapshot("del-1", "one", 1))));
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+
+		// Удаление с null обязано сбросить savedOnDisk даже для удерживаемого экземпляра settings.
+		assertNull(InvRestoreCache.trySave(b.targetStorage, null, uuid, null));
+		Files.deleteIfExists(b.fileFor(null, uuid));
+
+		assertEquals(Boolean.TRUE, InvRestoreCache.trySave(b.targetStorage, null, uuid, data));
+		InvRestoreCache.awaitUuid(uuid);
+		assertEquals(0L, InvRestoreCache.snapshot().skippedClean());
+		assertTrue(Files.exists(b.fileFor(null, uuid)));
+		assertEquals(1, readVanilla(b.fileFor(null, uuid)).snapshots().size());
 	}
 }
