@@ -237,16 +237,13 @@ public final class SpreadSave {
 		spreadStartNanos += Math.max(0L, startNanos);
 		spreadStartChunks += chunks;
 		spreadStartWorlds++;
-		LOG.debug("Автосохранение со сроком: мир {} — {} изменённых чанков{}, срок {} с", level.dimension().identifier(),
-			chunks, added == chunks ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
-			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
+		logStarted("мир " + level.dimension().identifier(), chunks, "изменённых чанков", added, pending);
 	}
 
 	/** Проход мира дописан. */
 	public static void finished(ServerLevel level, SpreadSchedule s, int saved, long nowNanos) {
-		ThreadsLog.detail(LOG, "Автосохранение со сроком: мир {} — {} чанков в наборе, записано {} за {} с{}", level.dimension().identifier(),
-			s.added(), saved, seconds(nowNanos - s.start()),
-			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
+		logFinished("", "мир " + level.dimension().identifier() + " — " + s.added() + " чанков в наборе", saved,
+			nowNanos - s.start(), s.pausedNanos());
 	}
 
 	/** Запись мира выключена ({@code /save-off}) посреди прохода: проход стоит, срок не идёт. */
@@ -273,24 +270,20 @@ public final class SpreadSave {
 
 	/** Срок вышел, а сверх последней порции осталось {@code late} чанков: пишутся разом. Не чаще раза в полчаса. */
 	public static void late(ServerLevel level, int late, int left) {
-		DebugReporter.autosave("опоздание прохода: " + level.dimension().identifier() + " — осталось " + left
-			+ " чанков (сверх расписания " + late + ")");
-		warnLate("мир " + level.dimension().identifier(), left + " чанков", late);
+		logLate("опоздание прохода: " + level.dimension().identifier() + " — осталось " + left
+			+ " чанков (сверх расписания " + late + ")", "мир " + level.dimension().identifier(), left + " чанков", late);
 	}
 
 	// ---- сущности (PersistentEntitySectionManager) ----
 
 	public static void entitiesStarted(int chunks, int added, int pending) {
 		spreadEntitiesChunks += chunks;
-		LOG.debug("Автосохранение со сроком (сущности): {} чанков{}, срок {} с", chunks,
-			added == chunks ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
-			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
+		logStarted("(сущности)", chunks, "чанков", added, pending);
 	}
 
 	public static void entitiesFinished(ServerLevel level, SpreadSchedule s, int saved, long nowNanos) {
-		ThreadsLog.detail(LOG, "Автосохранение со сроком (сущности): мир {} — {} чанков в наборе, записано {} за {} с{}",
-			level.dimension().identifier(), s.added(), saved, seconds(nowNanos - s.start()),
-			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
+		logFinished("(сущности) ", "мир " + level.dimension().identifier() + " — " + s.added() + " чанков в наборе",
+			saved, nowNanos - s.start(), s.pausedNanos());
 	}
 
 	public static void entitiesPaused(ServerLevel level, int left) {
@@ -308,24 +301,20 @@ public final class SpreadSave {
 	}
 
 	public static void entitiesLate(ServerLevel level, int late, int left) {
-		DebugReporter.autosave("опоздание сущностей: " + level.dimension().identifier() + " — осталось " + left
-			+ " чанков (сверх расписания " + late + ")");
-		warnLate("сущности мира " + level.dimension().identifier(), left + " чанков", late);
+		logLate("опоздание сущностей: " + level.dimension().identifier() + " — осталось " + left
+			+ " чанков (сверх расписания " + late + ")", "сущности мира " + level.dimension().identifier(),
+			left + " чанков", late);
 	}
 
 	// ---- игроки (PlayerList) ----
 
 	public static void playersStarted(int count, int added, int pending) {
 		spreadPlayersCount += count;
-		LOG.debug("Автосохранение со сроком (игроки): {} игроков{}, срок {} с", count,
-			added == count ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
-			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
+		logStarted("(игроки)", count, "игроков", added, pending);
 	}
 
 	public static void playersFinished(SpreadPlayers s, int saved, long nowNanos) {
-		ThreadsLog.detail(LOG, "Автосохранение со сроком (игроки): {} в наборе, записано {} за {} с{}",
-			s.added(), saved, seconds(nowNanos - s.start()),
-			s.pausedNanos() > 0 ? " (из них " + seconds(s.pausedNanos()) + " с запись была выключена /save-off)" : "");
+		logFinished("(игроки) ", s.added() + " в наборе", saved, nowNanos - s.start(), s.pausedNanos());
 	}
 
 	public static void playersPaused(int left) {
@@ -342,8 +331,25 @@ public final class SpreadSave {
 	}
 
 	public static void playersLate(int late, int left) {
-		DebugReporter.autosave("опоздание игроков: осталось " + left + " (сверх расписания " + late + ")");
-		warnLate("игроки", left + " игроков", late);
+		logLate("опоздание игроков: осталось " + left + " (сверх расписания " + late + ")",
+			"игроки", left + " игроков", late);
+	}
+
+	private static void logStarted(String label, int count, String unit, int added, int pending) {
+		LOG.debug("Автосохранение со сроком: {} — {} {}{}, срок {} с", label, count, unit,
+			added == count ? "" : " (новых в недописанном проходе " + added + ", всего ждут " + pending + ")",
+			TimeUnit.NANOSECONDS.toSeconds(durationNanos));
+	}
+
+	private static void logFinished(String tag, String subject, int saved, long elapsedNanos, long pausedNanos) {
+		ThreadsLog.detail(LOG, "Автосохранение со сроком {}: {}, записано {} за {} с{}", tag.trim(), subject, saved,
+			seconds(elapsedNanos),
+			pausedNanos > 0 ? " (из них " + seconds(pausedNanos) + " с запись была выключена /save-off)" : "");
+	}
+
+	private static void logLate(String debugMsg, String subject, String leftLabel, int late) {
+		DebugReporter.autosave(debugMsg);
+		warnLate(subject, leftLabel, late);
 	}
 
 	private static void warnLate(String subject, String leftLabel, int late) {
