@@ -154,16 +154,15 @@ class TrackerPoolTest {
 		CountDownLatch release = new CountDownLatch(1);
 		CountDownLatch entered = new CountDownLatch(1);
 		// рабочий «зависает» на первой своей задаче
-		pool = new TrackerPool(1, "t-", (step, i) -> {
-			if (entered.getCount() == 1) {
-				entered.countDown();
-				release.await();
-			}
-		});
+		pool = new TrackerPool(1, "t-", null);
 		AtomicIntegerArray runs = new AtomicIntegerArray(10);
 		Thread main = Thread.currentThread();
 		// главный не начинает свою долю, пока рабочий не взял свой кусок (иначе главный успел бы взять оба)
 		TrackerPool.StepResult r = pool.run("s2", 10, 5, i -> {
+			if (Thread.currentThread() != main && entered.getCount() == 1) {
+				entered.countDown();
+				release.await();
+			}
 			if (Thread.currentThread() == main) entered.await();
 			runs.incrementAndGet(i);
 		}, 200_000_000L);
@@ -347,5 +346,39 @@ class TrackerPoolTest {
 	private static boolean spinThreadsAlive() {
 		for (Thread t : Thread.getAllStackTraces().keySet()) if (t.getName().startsWith("spin-") && t.isAlive()) return true;
 		return false;
+	}
+
+	@Test
+	void cancelDuringBeforeTaskHookSkipsTaskExecution() {
+		CountDownLatch hookEntered = new CountDownLatch(1);
+		CountDownLatch allowHookExit = new CountDownLatch(1);
+		AtomicIntegerArray ran = new AtomicIntegerArray(8);
+		Thread main = Thread.currentThread();
+		pool = new TrackerPool(1, "cancel-hook-", (step, i) -> {
+			if (hookEntered.getCount() == 1) {
+				hookEntered.countDown();
+				try {
+					allowHookExit.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
+		});
+		TrackerPool.StepResult r = pool.run("s1", 8, 4, i -> {
+			if (Thread.currentThread() == main) {
+				try {
+					hookEntered.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
+			ran.incrementAndGet(i);
+		}, SECOND / 20);
+		assertEquals(TrackerPool.Outcome.TIMEOUT, r.outcome());
+		int workerStart = r.inFlight()[0];
+		allowHookExit.countDown();
+		long deadline = System.nanoTime() + SECOND * 2;
+		while (!r.settled().test(workerStart) && System.nanoTime() < deadline) Thread.onSpinWait();
+		assertEquals(0, ran.get(workerStart), "задача не должна выполняться после отмены в beforeTask");
 	}
 }

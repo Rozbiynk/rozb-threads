@@ -55,10 +55,9 @@ public final class DebugReporter {
 	/** Мир идущей фазы областей: его читают события потоков областей. Пишет главный поток перед фазой. */
 	private volatile String phaseDim;
 
-	// часы тика: пишет главный поток, читает поток отправки (зависший тик)
+	// часы тика: пишет главный поток, читает поток отправки (зависший тик); 0 — не в тике
 	private volatile Thread serverThread;
-	private volatile long tickStart;
-	private volatile boolean inTick;
+	private volatile long activeTickStart;
 	private long stallReported = Long.MIN_VALUE;
 	private long slowTickReported = Long.MIN_VALUE;
 	private long lastSlowTickMs = Long.MIN_VALUE / 2;
@@ -166,16 +165,18 @@ public final class DebugReporter {
 		DebugReporter r = on;
 		if (r == null) return;
 		r.serverThread = Thread.currentThread();
-		r.tickStart = r.nanoClock.getAsLong();
-		r.inTick = true;
+		long t = r.nanoClock.getAsLong();
+		r.activeTickStart = (t == 0L) ? 1L : t;
 	}
 
 	/** Конец тика сервера; {@code true} — закрыт промежуток сводки (вызывающий может обновить brand). */
 	public static boolean tickEnd() {
 		DebugReporter r = on;
-		if (r == null || !r.inTick) return false;
-		r.inTick = false;
-		r.ticks.tick(r.nanoClock.getAsLong() - r.tickStart);
+		if (r == null) return false;
+		long start = r.activeTickStart;
+		if (start == 0L) return false;
+		r.activeTickStart = 0L;
+		r.ticks.tick(r.nanoClock.getAsLong() - start);
 		long now = r.clock.getAsLong();
 		if (now - r.intervalStart < SUMMARY_MILLIS) return false;
 		r.closeInterval(now);
@@ -309,9 +310,10 @@ public final class DebugReporter {
 	 * {@link #SLOW_TICK_NANOS} (не чаще раза в {@link #SLOW_TICK_COOLDOWN_MILLIS}) — обезличенный стек в обычный буфер.
 	 */
 	void checkStall() {
+		long start = activeTickStart;
+		if (start == 0L) return;
 		Thread main = serverThread;
-		long start = tickStart;
-		if (main == null || !inTick) return;
+		if (main == null) return;
 		long elapsed = nanoClock.getAsLong() - start;
 		if (elapsed >= STALL_NANOS && start != stallReported) {
 			stallReported = start;

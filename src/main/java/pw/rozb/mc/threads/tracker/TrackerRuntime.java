@@ -76,7 +76,7 @@ public final class TrackerRuntime {
 	private static MethodHandle polymerHolders, polymerRidden;
 	private static Class<?> polymerEntity;
 
-	private record Quarantined(IntPredicate settled, int index) {
+	private record Quarantined(ServerLevel level, IntPredicate settled, int index) {
 	}
 
 	private TrackerRuntime() {
@@ -300,6 +300,24 @@ public final class TrackerRuntime {
 		if (p != null) p.close();
 	}
 
+	public static void onServerStopped() {
+		PHASES.clear();
+		QUARANTINE.clear();
+		STATS.quarantine(0);
+	}
+
+	public static void forgetLevel(ServerLevel level) {
+		if (level == null) return;
+		PHASES.removeIf(ph -> ph.level() == level);
+		if (!QUARANTINE.isEmpty()) {
+			for (Iterator<Quarantined> it = QUARANTINE.values().iterator(); it.hasNext(); ) {
+				Quarantined q = it.next();
+				if (q.level() == level && q.settled().test(q.index())) it.remove();
+			}
+			STATS.quarantine(QUARANTINE.size());
+		}
+	}
+
 	/** Вход из миксина: один тик фазы трекера мира. Главный поток. */
 	public static void tick(TrackerHost host, ChunkMap.DistanceManager dm, Runnable original) {
 		// обёртка встала, а аксессоры VMP — нет, или этап не включён: фаза не создаётся, исходный путь VMP
@@ -398,12 +416,12 @@ public final class TrackerRuntime {
 		}
 	}
 
-	static void quarantine(ChunkMap.TrackedEntity t, IntPredicate settled, int index) {
-		QUARANTINE.put(t, new Quarantined(settled, index));
+	static void quarantine(ChunkMap.TrackedEntity t, ServerLevel level, IntPredicate settled, int index) {
+		QUARANTINE.put(t, new Quarantined(level, settled, index));
 		STATS.quarantine(QUARANTINE.size());
 	}
 
-	static boolean quarantined(ChunkMap.TrackedEntity t) {
+	public static boolean quarantined(ChunkMap.TrackedEntity t) {
 		return !QUARANTINE.isEmpty() && QUARANTINE.containsKey(t);
 	}
 

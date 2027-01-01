@@ -45,6 +45,7 @@ public final class GhostViewers {
 		// копия: removePlayer зовёт чужие обработчики (removePairing), карта трекеров при этом меняться не должна, но
 		// у VMP она без замков — не рискуем ConcurrentModificationException посреди выхода игрока
 		for (ChunkMap.TrackedEntity t : trackers.toArray(new ChunkMap.TrackedEntity[0])) {
+			if (pw.rozb.mc.threads.tracker.TrackerRuntime.quarantined(t)) continue;
 			if (((VmpFixTrackedAccess) t).rozbThreads$fixSeenBy().contains(conn)) {
 				t.removePlayer(player);
 				n++;

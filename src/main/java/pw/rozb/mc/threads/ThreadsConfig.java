@@ -407,8 +407,19 @@ public record ThreadsConfig(
 
 	private static void writeAtomically(Path file, String text) throws IOException {
 		Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-		Files.writeString(tmp, text, StandardCharsets.UTF_8);
-		Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+		try {
+			Files.writeString(tmp, text, StandardCharsets.UTF_8);
+			try {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			} catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			try {
+				Files.deleteIfExists(tmp);
+			} catch (IOException ignored) {
+			}
+		}
 	}
 
 	/** Конфиг с заданным {@code debugReport.serverName}. */

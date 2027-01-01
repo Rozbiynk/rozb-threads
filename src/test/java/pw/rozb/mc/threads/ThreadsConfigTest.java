@@ -645,4 +645,13 @@ class ThreadsConfigTest {
 			new ThreadsConfig.Autosave(true, 30), l.config().debugReport(), false);
 		assertEquals(expected, c);
 	}
+
+	@Test
+	void loadLeavesNoTempFileBehind(@TempDir Path dir) {
+		Path file = dir.resolve("config.json");
+		ThreadsConfig.Result r = ThreadsConfig.load(file);
+		assertEquals(List.of(), r.warnings());
+		assertTrue(Files.isRegularFile(file));
+		assertFalse(Files.exists(dir.resolve("config.json.tmp")));
+	}
 }

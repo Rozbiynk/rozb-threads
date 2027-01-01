@@ -95,7 +95,7 @@ rozb-threads — серверный мод для Fabric под Minecraft 26.3 �
 | `debugReport.enabled` | `false` | отладочная отправка анонимной статистики разработчику раз в 5 минут (opt-in); по умолчанию выключена — ни одного сетевого запроса (ниже) |
 | `debugReport.serverName` | пусто (авто `.instance-id`) | имя, по которому отличается ваш сервер при включённой отправке; если не задано — анонимное `auto-xxxxxxxx` хранится в `config/rozb_threads/.instance-id` |
 | `debugReport.endpoint`, `debugReport.periodSeconds` | `https://threads.rozb.pw/api/report`, `300` | куда и раз в сколько секунд |
-| `debugReport.spoolMaxMegabytes`, `debugReport.spoolMaxDays` | `32`, `7` | лимит дискового спула неотправленных пачек в МиБ (`0` — выключен) и срок хранения в днях |
+| `debugReport.spoolMaxMegabytes`, `debugReport.spoolMaxDays` | `32`, `7` | зарезервировано (пока не реализовано; неотправленные пачки остаются в кольцевом буфере в памяти) |
 | `debugReport.slowTickMillis`, `debugReport.slowAutosaveMillis` | `500`, `2000` | порог медленного тика и автосохранения для снимка стеков (200–60000 мс) |
 
 При несовместимом моде (таблица выше) конфликтующие части не включаются, даже если в конфиге `true`.

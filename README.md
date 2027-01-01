@@ -99,7 +99,7 @@ at all, the mod runs with the defaults. The mod never overwrites an existing `co
 | `debugReport.enabled` | `false` | opt-in anonymous debug reporting every 5 minutes; off by default — makes no network requests unless set to `true` (see below) |
 | `debugReport.serverName` | empty (auto `.instance-id`) | name used to tell your server apart when enabled; if omitted, an anonymous `auto-xxxxxxxx` id is stored in `config/rozb_threads/.instance-id` |
 | `debugReport.slowTickMillis`, `debugReport.slowAutosaveMillis` | `500`, `2000` | a main-thread tick (or an autosave tick) longer than this is reported with the main-thread stack and the stacks of busy area workers; 200–60000 |
-| `debugReport.spoolMaxMegabytes`, `debugReport.spoolMaxDays` | `32`, `7` | disk spool cap in MiB (`0` disables spool) and retention in days |
+| `debugReport.spoolMaxMegabytes`, `debugReport.spoolMaxDays` | `32`, `7` | reserved (not implemented yet; failed batches stay in the in-memory buffer) |
 | `debugReport.endpoint`, `debugReport.periodSeconds` | `https://threads.rozb.pw/api/report`, `300` | collector address and interval in seconds |
 
 With an incompatible mod installed (table above) the conflicting parts are not enabled even if the config says `true`.

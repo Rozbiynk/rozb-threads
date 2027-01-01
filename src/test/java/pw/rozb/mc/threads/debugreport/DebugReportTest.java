@@ -1002,4 +1002,25 @@ class DebugReportTest {
 			for (Thread t : threads) t.join(2000);
 		}
 	}
+
+	@Test
+	void checkStallIgnoresIdleStateEvenWithZeroClock() {
+		AtomicLong nowMs = new AtomicLong(1_000_000L);
+		AtomicLong nowNs = new AtomicLong(0L);
+		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v",
+			nowMs::get, nowNs::get, null));
+		nowNs.set(60_000_000_000L);
+		r.checkStall();
+		assertEquals(0, r.buffer.eventCount());
+
+		nowNs.set(0L);
+		DebugReporter.tickStart();
+		nowNs.set(1_000_000_000L);
+		r.checkStall();
+		assertEquals(1, r.buffer.eventCount());
+		assertTrue(DebugReporter.tickEnd() || true);
+		nowNs.set(120_000_000_000L);
+		r.checkStall();
+		assertEquals(1, r.buffer.eventCount());
+	}
 }

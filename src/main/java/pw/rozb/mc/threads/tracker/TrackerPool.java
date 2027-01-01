@@ -243,6 +243,7 @@ public final class TrackerPool implements AutoCloseable {
 			try {
 				for (; i < to && !s.cancel; i++) {
 					if (!isMain && hook != null) hook.beforeTask(s.name, i);
+					if (s.cancel) break;
 					s.task.run(i);
 					s.progress.lazySet(c, i + 1 - from);
 				}

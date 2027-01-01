@@ -94,6 +94,8 @@ public final class RozbThreads implements ModInitializer {
 		// этап 1: проверки VMP и миксинов, пул — к запуску сервера; пул гасится при остановке
 		ServerLifecycleEvents.SERVER_STARTED.register(s -> TrackerRuntime.onServerStarted());
 		ServerLifecycleEvents.SERVER_STOPPING.register(s -> TrackerRuntime.onServerStopping());
+		ServerLifecycleEvents.SERVER_STOPPED.register(s -> TrackerRuntime.onServerStopped());
+		ServerLevelEvents.UNLOAD.register((server, level) -> TrackerRuntime.forgetLevel(level));
 
 		refresher = Executors.newSingleThreadScheduledExecutor(run -> {
 			Thread t = new Thread(run, "rozb-threads-status");
@@ -584,7 +586,7 @@ public final class RozbThreads implements ModInitializer {
 		try {
 			AxiomPerms.prune();
 			ThreadsState.refresh();
-		} catch (RuntimeException e) {
+		} catch (RuntimeException | LinkageError e) {
 			if (refreshWarnCount < 3) {
 				refreshWarnCount++;
 				LOG.warn("Не удалось обновить сводку: {}{}", e.toString(),

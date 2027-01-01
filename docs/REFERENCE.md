@@ -123,7 +123,7 @@ Controlled through `ThreadsLog`:
 - **`debugReport`** is **off by default** (`"enabled": false`, opt-in): no network requests are sent.
 - When enabled, posts anonymous summary batches every `periodSeconds` seconds (and immediately on failure) to `endpoint` (`https://`, or `http://` on `127.0.0.1` / `localhost` / `[::1]` only): tick/phase timings, area/entity/player counts, violations, sanitized failure stacks, mod/JVM/OS versions, sanitized JVM flags (secret-like flags and paths redacted), config, and server brand. Player names, UUIDs, IPs, MOTD, hostname, chat, commands, and coordinates are never sent.
 - Leaving `serverName` empty generates a random `auto-<8 hex>` ID stored in `config/rozb_threads/.instance-id` without touching `config.json`.
-- Failed uploads buffer into a disk spool bounded by `spoolMaxMegabytes` and `spoolMaxDays`.
+- Failed uploads remain in the in-memory ring buffer and retry on the next batch (`spoolMaxMegabytes` and `spoolMaxDays` are reserved keys; disk spooling is not implemented yet).
 - **`statsOnly: true`** disables all mixins, stages, caches, fixes, and spread autosave; only Fabric API tick measurement (and `debugReport`, if enabled) runs. Two `fabric.mod.json` declarations still load before config: Lithium's `mixin.alloc.chunk_random: false` and the read-only access widener.
 
 ### 1.9. Automatic Compatibility and Conflicts
@@ -188,8 +188,8 @@ Read once at startup; restart after editing. Missing file is created with defaul
 | `debugReport.serverName` | `string` `[A-Za-z0-9_.-]{1,40}` | `""` (auto `.instance-id`) | Server label; empty/null generates `auto-xxxxxxxx` |
 | `debugReport.endpoint` | `string` (≤200) | `https://threads.rozb.pw/api/report` | HTTPS collector (`http://` allowed only for loopback) |
 | `debugReport.periodSeconds` | `int` `60..3600` | `300` | Batch upload interval in seconds (clamped) |
-| `debugReport.spoolMaxMegabytes` | `int` `0..512` | `32` | Disk spool cap in MiB (`0` disables spool) |
-| `debugReport.spoolMaxDays` | `int` `1..30` | `7` | Max age of spooled batches in days |
+| `debugReport.spoolMaxMegabytes` | `int` `0..512` | `32` | Reserved (disk spool not implemented yet; accepted and preserved in config) |
+| `debugReport.spoolMaxDays` | `int` `1..30` | `7` | Reserved (disk spool not implemented yet; accepted and preserved in config) |
 | `debugReport.slowTickMillis` | `int` `200..60000` | `500` | Slow-tick threshold for stack capture, ms |
 | `debugReport.slowAutosaveMillis` | `int` `200..60000` | `2000` | Slow-autosave threshold for stack capture, ms |
 | `debugReport.includeProfile` | `boolean` | `false` | Reserved (no spark profile is collected or sent) |

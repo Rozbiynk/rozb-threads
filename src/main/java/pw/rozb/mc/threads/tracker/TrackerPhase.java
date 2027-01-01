@@ -127,6 +127,7 @@ public final class TrackerPhase {
 	/** Рабочие шага 1 бросают работу (таймаут: главный уже доделывает тик сам). */
 	private volatile boolean abort;
 	private boolean abandoned;
+	private boolean abandonedCleared;
 	/** Пар в прошлом тике (сумма размеров наборов игроков) — для порога «мало работы». */
 	private int prevPairs = Integer.MAX_VALUE;
 	private final TrackerDispatchGate gate;
@@ -228,6 +229,12 @@ public final class TrackerPhase {
 				}
 				if (!parallel) st.discardStaged();
 				for (int p = 0; p < playerCount; p++) acts[p].clear();
+			} else if (!abandonedCleared) {
+				abandonedCleared = true;
+				slots = new ChunkMap.TrackedEntity[0];
+				slotCount = 0;
+				acts = new PlayerActions[0];
+				st = new TrackerStaging(level, chunkMap, acc);
 			}
 			forgetPlayers();
 		}
@@ -974,7 +981,7 @@ public final class TrackerPhase {
 			// трекеры зависшего куска — в карантин; что с ними дальше, см. SendRoute
 			for (int i : r.inFlight()) {
 				ChunkMap.TrackedEntity t = i < zoneCount ? slots[tickList[i]] : sg.staged[stagedTickList[i - zoneCount]];
-				TrackerRuntime.quarantine(t, r.settled(), i);
+				TrackerRuntime.quarantine(t, level, r.settled(), i);
 			}
 			TrackerRuntime.fail("таймаут барьера: тик трекеров, в карантине трекеров " + r.inFlight().length, null, null);
 			abandoned = true;
