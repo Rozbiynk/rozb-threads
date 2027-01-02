@@ -50,6 +50,7 @@ public final class DebugReporter {
 	private String brand;
 	private Map<String, Boolean> activeStages;
 	private final String target;
+	private final long periodMillis;
 	private volatile Function<Object, String> entityNames;
 	private volatile Supplier<String> stallContext;
 	/** Мир идущей фазы областей: его читают события потоков областей. Пишет главный поток перед фазой. */
@@ -79,6 +80,7 @@ public final class DebugReporter {
 		this.statics = base == null ? null : DebugStatic.json(base, null);
 		this.target = cfg.endpoint() + " под именем «" + cfg.serverName() + "», раз в " + cfg.periodSeconds() + " с";
 		long period = cfg.periodSeconds() * 1000L;
+		this.periodMillis = period;
 		this.buffer = new DebugBuffer(period + 2 * SUMMARY_MILLIS, SUMMARY_MILLIS);
 		this.sender = new DebugSender(buffer, () -> statics, cfg.serverName(), cfg.endpoint(), version, period, clock, log,
 			this::checkStall);
@@ -280,11 +282,23 @@ public final class DebugReporter {
 			null, null, null);
 	}
 
-	/** Профиль типов сущностей (области и главный поток) за период отчёта: свой текст мода, без данных игроков. */
-	public static void entityProfile(String msg, long count) {
+	/** Период отправки отчётов (мс); выключен — {@code 0}. */
+	public static long periodMillis() {
 		DebugReporter r = on;
-		if (r == null || count <= 0 || msg == null || msg.isEmpty()) return;
-		r.buffer.addEvent(r.clock.getAsLong(), "entityProfile", count, DebugText.clip(msg, DebugText.MAX_MSG), List.of(), null,
+		return r == null ? 0L : r.periodMillis;
+	}
+
+	/** Текущие часы отчётчика (мс). */
+	public static long clockMillis() {
+		DebugReporter r = on;
+		return r == null ? System.currentTimeMillis() : r.clock.getAsLong();
+	}
+
+	/** Профиль типов сущностей (области и главный поток) за период отчёта: свой текст мода, без данных игроков. */
+	public static void entityProfile(String msg) {
+		DebugReporter r = on;
+		if (r == null || msg == null || msg.isEmpty()) return;
+		r.buffer.addEvent(r.clock.getAsLong(), "entityProfile", 1L, DebugText.clip(msg, DebugText.MAX_MSG), List.of(), null,
 			null, null, null);
 	}
 

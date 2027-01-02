@@ -51,6 +51,7 @@ public final class AreaEntities {
 	private static boolean samplingThisTick;
 	private static final AreaEntityProfile AREA_PROFILE = new AreaEntityProfile();
 	private static final MainReasons PROFILE_MAIN = new MainReasons();
+	private static final AreaEntityProfile.DebugAccumulator DEBUG_PROFILE = new AreaEntityProfile.DebugAccumulator();
 
 	private static boolean dead;
 	/** Сколько дальних взрывов и соседских обновлений у края замка уже попало в журнал; пишет только главный поток. */
@@ -116,6 +117,7 @@ public final class AreaEntities {
 		samplingThisTick = false;
 		AREA_PROFILE.reset();
 		PROFILE_MAIN.reset();
+		DEBUG_PROFILE.reset();
 		REASONS.reset();
 		ticks = entitiesSum = mainSum = deferredSum = barrierSum = mainNanos = 0;
 		WORK.reset();
@@ -138,6 +140,7 @@ public final class AreaEntities {
 			periodServerTicks++;
 			samplingThisTick = REASONS_ON && (curTick & (AreaEntityProfile.SAMPLE_STRIDE - 1)) == 0;
 			if (samplingThisTick) sampledServerTicks++;
+			if (DebugReporter.on() && !DEBUG_PROFILE.hasStart()) DEBUG_PROFILE.markStartIfUnset(DebugReporter.clockMillis());
 		}
 		int size = AreaRuntime.areaSize();
 		Long2ObjectLinkedOpenHashMap<Bucket> byArea = AreaEntityBuckets.byArea();
@@ -398,14 +401,9 @@ public final class AreaEntities {
 			if (areaLine != null) ThreadsLog.detail(LOG, areaLine);
 			AreaGate.entityProfileLine(areaLine);
 			if (DebugReporter.on()) {
-				String dAreas = AREA_PROFILE.debugAreasLine(sampledServerTicks, typeName,
-					pw.rozb.mc.threads.debugreport.DebugText.MAX_MSG);
-				if (dAreas != null) {
-					DebugReporter.entityProfile(dAreas, Math.max(1L, AREA_PROFILE.totalCount() * AreaEntityProfile.SAMPLE_STRIDE));
-				}
-				String dMain = AreaEntityProfile.debugMainLine(PROFILE_MAIN, profileServerTicks,
-					pw.rozb.mc.threads.debugreport.DebugText.MAX_MSG);
-				if (dMain != null) DebugReporter.entityProfile(dMain, PROFILE_MAIN.count());
+				DEBUG_PROFILE.accumulateAndMaybeEmit(AREA_PROFILE, PROFILE_MAIN, sampledServerTicks, profileServerTicks,
+					DebugReporter.clockMillis(), DebugReporter.periodMillis(), typeName,
+					pw.rozb.mc.threads.debugreport.DebugText.MAX_MSG, DebugReporter::entityProfile);
 			}
 			AREA_PROFILE.reset();
 			PROFILE_MAIN.reset();

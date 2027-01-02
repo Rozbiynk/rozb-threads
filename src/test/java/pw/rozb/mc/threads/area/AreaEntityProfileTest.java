@@ -3,6 +3,8 @@ package pw.rozb.mc.threads.area;
 import org.junit.jupiter.api.Test;
 import pw.rozb.mc.threads.debugreport.DebugText;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -118,6 +120,92 @@ class AreaEntityProfileTest {
 		assertTrue(line.contains("у границы области ItemEntity"));
 		assertTrue(line.length() <= DebugText.MAX_MSG);
 		assertTrue(line.endsWith("%)"));
+	}
+
+	@Test
+	void mergeFromAccumulatesWithoutClearingSource() {
+		AreaEntityProfile dst = new AreaEntityProfile();
+		dst.record(1, 1_000_000L);
+		dst.record(2, 2_000_000L);
+		AreaEntityProfile src = new AreaEntityProfile();
+		src.record(2, 3_000_000L);
+		src.record(7, 4_000_000L);
+
+		dst.mergeFrom(src);
+		dst.mergeFrom(null);
+
+		assertEquals(4L, dst.totalCount());
+		assertEquals(10_000_000L, dst.totalNanos());
+		// источник не очищен и не изменён
+		assertEquals(2L, src.totalCount());
+		assertEquals(7_000_000L, src.totalNanos());
+		// повторный слив удваивает вклад источника
+		dst.mergeFrom(src);
+		assertEquals(6L, dst.totalCount());
+		assertEquals(17_000_000L, dst.totalNanos());
+	}
+
+	@Test
+	void debugAccumulatorThrottlesByWallClockAndMergesSprintWindows() {
+		AreaEntityProfile.DebugAccumulator acc = new AreaEntityProfile.DebugAccumulator();
+		List<String> out = new ArrayList<>();
+		java.util.function.Consumer<String> sink = out::add;
+		java.util.function.IntFunction<String> nameOf = id -> "e" + id;
+		acc.markStartIfUnset(1_000_000L);
+		// 5 окон по 1200 тиков сервера (75 замеров) в пределах двух минут — отправки нет
+		for (int i = 0; i < 5; i++) {
+			acc.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_000_000L + i * 30_000L, 300_000L, nameOf,
+				DebugText.MAX_MSG, sink);
+		}
+		assertEquals(0, out.size(), out.toString());
+		// шестое окно через 5 минут — две сводки по объединённым средним
+		acc.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_300_000L, 300_000L, nameOf, DebugText.MAX_MSG, sink);
+		assertEquals(2, out.size(), out.toString());
+		assertTrue(out.get(0).startsWith("areas ("), out.get(0));
+		assertTrue(out.get(1).startsWith("main ("), out.get(1));
+		assertTrue(out.get(0).contains("1.0 cpu-мс/тик, 1 шт"), out.get(0));
+		assertTrue(out.get(1).contains("1.0 мс/тик, 1 шт"), out.get(1));
+		// накопитель сброшен: следующее окно через 10 с отправку не даёт
+		out.clear();
+		acc.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_310_000L, 300_000L, nameOf, DebugText.MAX_MSG, sink);
+		assertEquals(0, out.size(), out.toString());
+
+		// откат часов: windowStartMs сбрасывается на nowMs, преждевременно не отправляем
+		AreaEntityProfile.DebugAccumulator rolled = new AreaEntityProfile.DebugAccumulator();
+		List<String> out2 = new ArrayList<>();
+		rolled.markStartIfUnset(1_000_000L);
+		rolled.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_200_000L, 300_000L, nameOf, DebugText.MAX_MSG,
+			out2::add);
+		assertEquals(0, out2.size(), out2.toString());
+		rolled.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 900_000L, 300_000L, nameOf, DebugText.MAX_MSG,
+			out2::add);
+		assertEquals(0, out2.size(), out2.toString());
+		rolled.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_200_000L, 300_000L, nameOf, DebugText.MAX_MSG,
+			out2::add);
+		assertEquals(2, out2.size(), out2.toString());
+
+		// нижняя граница minPeriod: при periodMillis 10 с всё равно ждём не меньше 60 с
+		AreaEntityProfile.DebugAccumulator floored = new AreaEntityProfile.DebugAccumulator();
+		List<String> out3 = new ArrayList<>();
+		floored.markStartIfUnset(1_000_000L);
+		floored.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_010_000L, 10_000L, nameOf, DebugText.MAX_MSG,
+			out3::add);
+		assertEquals(0, out3.size(), out3.toString());
+		floored.accumulateAndMaybeEmit(windowAreas(), windowMain(), 75L, 1200L, 1_060_000L, 10_000L, nameOf, DebugText.MAX_MSG,
+			out3::add);
+		assertEquals(2, out3.size(), out3.toString());
+	}
+
+	private static AreaEntityProfile windowAreas() {
+		AreaEntityProfile p = new AreaEntityProfile();
+		for (int i = 0; i < 75; i++) p.record(1, 1_000_000L);
+		return p;
+	}
+
+	private static MainReasons windowMain() {
+		MainReasons m = new MainReasons();
+		for (int i = 0; i < 1200; i++) m.slot(MainReasons.Kind.CLASS, "игрок", "ServerPlayer", null).add(1_000_000L);
+		return m;
 	}
 
 	@Test

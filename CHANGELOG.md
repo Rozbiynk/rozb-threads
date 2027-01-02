@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.1.5 — 2027-01-02
+
+### Summary (for server admins)
+- Reduced `debugReport` telemetry volume for entity profiles: reports now send `count: 1` per summary instead of raw entity-tick totals and follow the configured `periodSeconds` interval (at least 60 s), merging accelerated tick windows cleanly. `/threads` still updates every 1200 server ticks.
+
+### Кратко (для админов)
+- Снижен объём отладочных отчётов `debugReport` для профиля сущностей: вместо суммы сущность-тиков отправляется `count: 1`, а сводки уходят не чаще `periodSeconds` (минимум 60 с), объединяя ускоренные окна тиков. `/threads` по-прежнему обновляется каждые 1200 тиков сервера.
+
+<details>
+<summary>Technical details / Технические подробности</summary>
+
+- **Entity profile telemetry throttling and count fix (`AreaEntityProfile`, `AreaEntities`, `DebugReporter`):**
+  - Changed `DebugReporter.entityProfile(String)` to emit `count = 1` instead of raw entity-tick totals (averages and counts remain in the message text).
+  - Added `AreaEntityProfile.mergeFrom` and `AreaEntityProfile.DebugAccumulator` to merge 1200-tick windows (including `/tick sprint`) and emit `entityProfile` summaries only once per `max(60_000, periodMillis)` wall-clock interval, resetting `windowStartMs` on clock rollback.
+  - Exposed `DebugReporter.periodMillis()` and `DebugReporter.clockMillis()` and cleared `DEBUG_PROFILE` in `AreaEntities.reset()`.
+  - Kept `/threads` (`AreaGate.entityProfileLine`) and `ThreadsLog.detail` updates at the existing 1200-server-tick cadence.
+  - Added unit tests in `AreaEntityProfileTest` and updated `DebugReportTest`.
+
+#### По-русски
+
+- **Троттлинг и `count: 1` для телеметрии профиля сущностей (`AreaEntityProfile`, `AreaEntities`, `DebugReporter`):**
+  - `DebugReporter.entityProfile(String)` теперь отправляет `count = 1` вместо суммы сущность-тиков (средние значения и количество остаются в тексте сообщения).
+  - Добавлены `AreaEntityProfile.mergeFrom` и `AreaEntityProfile.DebugAccumulator`: окна по 1200 тиков (включая `/tick sprint`) объединяются и отправляются не чаще `max(60_000, periodMillis)` мс реального времени; при откате часов `windowStartMs` сбрасывается.
+  - Добавлены `DebugReporter.periodMillis()` и `DebugReporter.clockMillis()`, в `AreaEntities.reset()` добавлен сброс `DEBUG_PROFILE`.
+  - Обновление `/threads` (`AreaGate.entityProfileLine`) и `ThreadsLog.detail` сохранено раз в 1200 тиков сервера.
+  - Добавлены юнит-тесты в `AreaEntityProfileTest` и обновлён `DebugReportTest`.
+
+</details>
+
 ## 1.1.4 — 2027-01-01
 
 ### Summary (for server admins)

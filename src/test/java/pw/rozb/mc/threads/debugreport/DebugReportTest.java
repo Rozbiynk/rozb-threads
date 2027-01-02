@@ -907,11 +907,13 @@ class DebugReportTest {
 		AtomicLong now = new AtomicLong(1_000_000L);
 		DebugReporter r = DebugReporter.install(new DebugReporter(cfg("http://127.0.0.1:1/x", 60), "soft", base(), "v", now::get, null));
 		String msg = "areas (12.4 cpu-мс/тик, 840 шт): villager 412/8.2мс (66%); zombie 180/2.1мс (17%)";
-		DebugReporter.entityProfile(msg, 12800L);
+		DebugReporter.entityProfile(msg);
+		assertEquals(60_000L, DebugReporter.periodMillis());
+		assertEquals(now.get(), DebugReporter.clockMillis());
 		DebugBuffer.Snapshot snap = r.buffer.take(true, now.get());
 		assertEquals(1, snap.events().size());
 		assertEquals("entityProfile", snap.events().get(0).type());
-		assertEquals(12800L, snap.events().get(0).count());
+		assertEquals(1L, snap.events().get(0).count());
 		assertEquals(msg, snap.events().get(0).msg());
 	}
 

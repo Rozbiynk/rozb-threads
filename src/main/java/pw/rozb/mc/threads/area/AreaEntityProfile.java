@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.function.IntFunction;
 
 /**
@@ -94,6 +95,19 @@ public final class AreaEntityProfile {
 		counts[typeId]++;
 		nanos[typeId] += took;
 		if (typeId > maxId) maxId = typeId;
+	}
+
+	/** Слить другой профиль в этот без очистки источника. */
+	public void mergeFrom(AreaEntityProfile other) {
+		if (other == null || other.maxId < 0) return;
+		ensureCapacity(other.maxId);
+		for (int i = 0; i <= other.maxId; i++) {
+			long c = other.counts[i];
+			if (c == 0) continue;
+			counts[i] += c;
+			nanos[i] += other.nanos[i];
+		}
+		if (other.maxId > maxId) maxId = other.maxId;
 	}
 
 	public void reset() {
@@ -247,5 +261,56 @@ public final class AreaEntityProfile {
 
 	private static String clip(String s, int max) {
 		return s.length() <= max ? s : s.substring(0, Math.max(0, max - 1)) + "…";
+	}
+
+	/**
+	 * Накопитель срезов профиля сущностей для отладочной отправки: объединяет окна по 1200 тиков
+	 * (в том числе при ускоренном тике) и отправляет сводку не чаще {@code max(60_000, periodMillis)} мс.
+	 */
+	public static final class DebugAccumulator {
+		private final AreaEntityProfile areas = new AreaEntityProfile();
+		private final MainReasons main = new MainReasons();
+		private long sampledTicks;
+		private long serverTicks;
+		private long windowStartMs;
+
+		public boolean hasStart() {
+			return windowStartMs != 0L;
+		}
+
+		public void markStartIfUnset(long nowMs) {
+			if (windowStartMs == 0L) windowStartMs = nowMs;
+		}
+
+		public void reset() {
+			areas.reset();
+			main.reset();
+			sampledTicks = 0L;
+			serverTicks = 0L;
+			windowStartMs = 0L;
+		}
+
+		public void accumulateAndMaybeEmit(AreaEntityProfile periodAreas, MainReasons periodMain,
+				long periodSampledTicks, long periodServerTicks, long nowMs, long periodMillis,
+				IntFunction<String> nameOf, int maxLen, Consumer<String> sink) {
+			areas.mergeFrom(periodAreas);
+			main.mergeFrom(periodMain);
+			sampledTicks += periodSampledTicks;
+			serverTicks += periodServerTicks;
+			if (windowStartMs == 0L || nowMs < windowStartMs) {
+				windowStartMs = nowMs;
+			}
+			long minPeriod = Math.max(60_000L, periodMillis);
+			if (nowMs - windowStartMs < minPeriod) return;
+			String dAreas = areas.debugAreasLine(sampledTicks, nameOf, maxLen);
+			if (dAreas != null && !dAreas.isEmpty()) sink.accept(dAreas);
+			String dMain = debugMainLine(main, serverTicks, maxLen);
+			if (dMain != null && !dMain.isEmpty()) sink.accept(dMain);
+			areas.reset();
+			main.reset();
+			sampledTicks = 0L;
+			serverTicks = 0L;
+			windowStartMs = nowMs;
+		}
 	}
 }
